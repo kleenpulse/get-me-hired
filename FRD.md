@@ -1167,6 +1167,36 @@ The welcome screen and the Data screen show: "You decide how to use these contac
        - The first two runs' unexplained second-read drops on thesaasnews.com were the date. The listing's date and the date the article prints differ by 2 to 12 weeks. The run didn't record whether the article's page data agrees with the listing or with the printed date, or whether the model copied the date of another item on the article page. Either way the check did its job: a round whose own article dates it months back isn't "just raised".
        - Every hunt now reads all 9 pages when the listings give that many candidates, which is the limit the cap estimate already assumes (`FUNDING_ESTIMATE`).
 
+       **Fourth and fifth smoke tests, 2026-11-29: one listing each** (owner's go-ahead, at most 7 credits each; same set-up, with `fundingListings` holding one listing, so the cap of 6 second reads went to that listing alone). The script printed no names, and recorded each second read's date two ways: the date the article prints, and the publish time in its page data.
+
+       | Measure | techcrunch.com/category/venture | thesaasnews.com |
+       |---|---|---|
+       | Whole stage | 20 seconds, completed | 21 seconds, completed |
+       | Firecrawl | 3 credits (listing fresh, not cached) | 4 credits (listing fresh, not cached) |
+       | Model | 3 calls in 5 requests, 22,215 tokens in, 686 out. $0 on the free tier, about $0.007 at the paid list price | 4 calls in 5 requests, 9,844 tokens in, 1,629 out. $0, about $0.005 at list price |
+       | Rounds copied | 5, no stage on any. Ages 11, 14, 19, 27 and 31 days | 17: 12 later, 4 seed, 1 no stage. 4 of them 54 days old, the rest 2 to 5 days |
+       | Left out on the list | 3 older than 14 days | 12 Series A or later, 1 company not in the text, 1 older than 14 days |
+       | Second reads | 2. One article named a Series round (left out as later stage), one named no stage (left out as no stage). Company and date matched in both | 3 (2 listed as seed, 1 with no stage). All 3 named the company, and the 2 seed ones named seed. All 3 were dropped as unverifiable on the date |
+       | Kept | 0 | 0 |
+
+       Each thesaasnews.com second read, as a gap in days from the listing's date (minus means earlier):
+
+       | Second read | Printed date | Page-data publish date |
+       |---|---|---|
+       | 1 (seed on the listing) | −87 | 0 |
+       | 2 (seed on the listing) | −51 | 0 |
+       | 3 (no stage on the listing) | −14 | 0 |
+
+       These are the same 3 articles as in the third run, read from Firecrawl's cache, with the same printed gaps.
+
+       A plain fetch of 5 articles from the same front page cost no credits and printed only masked text and label words. It shows why the gaps differ. Each thesaasnews.com article carries two dates. One is in the byline, "Updated *date*", which is the day the article was posted: it equals the page data's publish time and the date on the listing. The other is a "Funding Date: *date*" line in a fact box beside "Round: Seed" (or "Series A"), which is the day the round happened. The model copies the Funding Date as the article's date line. In those 5 articles it was 0, 1, 1, 4 and 17 days before the post date.
+
+       What it shows:
+       - **TechCrunch's articles can name the stage.** Of the 2 read, one named a Series round and the other named no stage in the round's own words. Two reads are too few to say how often. Its venture page is slow: 5 rounds over a month, and only 2 inside 14 days. At best it adds a round now and then.
+       - **For thesaasnews.com, trust the printed date.** The Funding Date is when the round happened, which is what "just raised" means. The listing's date and the page-data date are the day the site posted it, which can be weeks later. So the check is right to compare against the printed date. Where it goes wrong is what it compares it with: today it requires the printed date to equal the listing's date. A seed round posted 1 to 4 days after its Funding Date, still well inside 14 days, is dropped as unverifiable. A round posted weeks late is dropped as unverifiable too, when it is really stale.
+       - **Proposed change, not built yet (it waits for the owner).** On the second read, an article's printed full date becomes the round's date. It must fall on or before the listing's date, since a site posts a round on or after the day it happens. A later printed date is unverifiable. The 14-day test runs again on the printed date: older is stale, and inside 14 days is kept, with `postedAt` set from it. An article that prints no date keeps today's rule: its page-data date must be within a day of the listing's. Filtering on the listing's date first stays safe, because the listing's date is never earlier than the round's, so no round inside 14 days is shut out before its second read. This doesn't change what a round has to prove. It only swaps the post date for the date the round happened. In this run the 3 rounds would be stale (16, 53 and 89 days old by their Funding Date) rather than unverifiable, so the run report would give the right cause. Fresh rounds whose Funding Date is a few days before the post date would be kept.
+       - **tech.eu gave no confirmable round in three runs.** Neither its listing nor its articles print a stage. A plain-fetch survey of candidate listings (no credits, counts only) found one that prints the stage: **finsmes.com**. Its front page had 8 funding headlines, 6 naming the stage in the headline (3 pre-seed, 3 seed, no later rounds), each dated, the newest 2 days old and the oldest 4. Each of the 6 articles checked prints exactly one full date, equal to its page-data publish time, and 4 of the 6 headlines name seed or pre-seed. Others were ruled out: eu-startups.com refused a plain fetch (403), techfundingnews.com printed no stage in any of 12 funding headlines, news.crunchbase.com's venture section had 2 funding headlines and no stage, and Silicon Canals' funding category was last updated in 2020. finsmes.com is global, not European, so tech.eu's place as the EU source would stay open (open question 3, "Funding regions"). Swapping it into `FUNDING_LISTINGS` and running it through Firecrawl both wait for the owner's go-ahead.
+
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?
 4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.
