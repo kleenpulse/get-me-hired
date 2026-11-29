@@ -253,7 +253,9 @@ export type DraftResult =
 export async function draftProfile(document: DocumentText, options: DraftOptions): Promise<DraftResult> {
   if (!hasText(document)) return { kind: 'no-text' };
   const truncated = document.text.length > MAX_DRAFT_TEXT;
-  const text = truncated ? document.text.slice(0, MAX_DRAFT_TEXT) : document.text;
+  // Cut at a space, so no word or address is cut short into a shorter one the text seems to hold.
+  const head = document.text.slice(0, MAX_DRAFT_TEXT + 1);
+  const text = truncated ? head.slice(0, /\s\S*$/.exec(head)?.index ?? MAX_DRAFT_TEXT) : document.text;
   const prompt = `${ASK}\n\n<text>\n${text.replace(/<(\/?)text\b/gi, '‹$1text')}\n</text>`;
   const bound = knownPromptBound([SYSTEM, prompt], MAX_OUTPUT_TOKENS);
   if (!options.allows(bound)) return { kind: 'failed', problem: 'cap-reached' };
