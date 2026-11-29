@@ -116,7 +116,7 @@ function ProofLinks({
             const number = index + 1;
             return (
               // Rows have no stable id, and their order is the order the user typed them.
-              <li key={index} className="flex flex-col gap-2 rounded-tile bg-card-nested p-3">
+              <li key={index} className="flex flex-col gap-2 rounded-tile bg-background p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-ink-2 type-small">{p.item(number)}</span>
                   <IconButton
