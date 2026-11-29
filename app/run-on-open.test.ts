@@ -62,7 +62,16 @@ describe('run on open (FR-4.2)', () => {
   });
 
   it("doesn't start when every source is off, so no empty run blocks the day (FR-10.3)", () => {
-    expect(shouldRunOnOpen(ready({ sources: { community: false } }), ['gemini'], TODAY)).toBe(false);
+    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: true } }), ['gemini'], TODAY)).toBe(false);
+    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: false } }), ['gemini', 'firecrawl'], TODAY)).toBe(false);
+  });
+
+  it('starts with only funding news on, once a Firecrawl key is saved (FR-2.3)', () => {
+    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: true } }), ['gemini', 'firecrawl'], TODAY)).toBe(true);
+  });
+
+  it('never takes a Firecrawl key for an AI provider key', () => {
+    expect(shouldRunOnOpen(ready(), ['firecrawl'], TODAY)).toBe(false);
   });
 
   it("doesn't start when the monthly cap would stop it (AC-4.13)", () => {

@@ -122,6 +122,36 @@ describe('the run report (FR-8.1)', () => {
     expect(report).toContain("- 1 call didn't report its tokens, so the figures below leave it out.");
   });
 
+  it('names Firecrawl as the page reader, with its credits kept apart from the cap (AC-2.3)', () => {
+    const report = writeRunReport({ ...INPUT, reader: { credits: 7 } });
+    expect(report).toContain(
+      "- Provider: Google Gemini, model gemini-3.1-flash-lite.\n- Page reader: Firecrawl. 7 credits used, from your Firecrawl plan. They don't count toward your monthly cap.",
+    );
+    expect(writeRunReport(INPUT)).not.toContain('Firecrawl');
+  });
+
+  it('lists the funding rounds that stopped before a second read, one line per listing, under Not searched', () => {
+    const report = writeRunReport({
+      ...INPUT,
+      fundingSkips: [
+        { host: 'news.example', reason: 'no-full-date', count: 2 },
+        { host: 'news.example', reason: 'later-stage', count: 3 },
+        { host: 'tracker.example', reason: 'link-not-on-page', count: 1 },
+      ],
+    });
+    const notSearched = report.split('## Not searched\n\n')[1]?.split('\n\n')[0] ?? '';
+    expect(notSearched.split('\n').slice(-2)).toEqual([
+      '- Funding news, news.example: 5 rounds stopped before a second read: 3 Series A or later, 2 no full date.',
+      '- Funding news, tracker.example: 1 round stopped before a second read: 1 link not on the page.',
+    ]);
+    expect(writeRunReport(INPUT)).not.toContain('stopped before a second read');
+  });
+
+  it('says when Firecrawl stopped partway, under what it could not search', () => {
+    const report = writeRunReport({ ...INPUT, reader: { credits: 1, problem: 'no-credit' } });
+    expect(report).toContain("## Couldn't search today\n\n- Funding news stopped partway: your Firecrawl plan is out of credits.");
+  });
+
   it('says a free model costs nothing, and a sample hunt called nothing', () => {
     expect(writeRunReport({ ...INPUT, provider: 'openrouter' })).toContain('- Cost: nothing. This model is free.');
     const sample = writeRunReport({ ...INPUT, sample: true, provider: null, usage: NO_USAGE });

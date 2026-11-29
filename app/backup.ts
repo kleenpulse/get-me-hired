@@ -25,7 +25,7 @@ import { looksLikeProfileMd, readProfileMd, writeProfileMd, type Profile } from 
 import { isProviderId } from '@/core/providers';
 import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/zip';
 import { FORMAT_VERSION, type AppData, type RunRecord } from './data';
-import { isSourceSwitches, type SourceSwitches } from './sources';
+import { readSources, type SourceSwitches } from './sources';
 
 export const APP_VERSION = '0.1.0';
 
@@ -272,6 +272,7 @@ function readRun(value: unknown, reports: Map<string, string>): RunRecord | null
  */
 function readSettings(value: unknown): Incoming['settings'] {
   if (!isObject(value) || !isValidDailyTarget(value.daily_target) || !isValidCadence(value.cadence)) return null;
+  const sources = readSources(value.sources);
   return {
     dailyTarget: value.daily_target,
     cadence: { followupDelays: [...value.cadence.followupDelays], closeAfter: value.cadence.closeAfter },
@@ -280,7 +281,8 @@ function readSettings(value: unknown): Incoming['settings'] {
     // Only a real true or false. Anything else leaves the setting here as it is.
     ...(typeof value.run_on_open === 'boolean' ? { runOnOpen: value.run_on_open } : {}),
     // Each switch only as a real true or false. Anything else leaves the switches here as they are.
-    ...(isSourceSwitches(value.sources) ? { sources: { community: value.sources.community } } : {}),
+    // An older backup has no funding switch: it comes in on, as in a fresh browser.
+    ...(sources ? { sources } : {}),
     ...(isValidRetentionDays(value.retention_days) ? { retentionDays: value.retention_days } : {}),
   };
 }

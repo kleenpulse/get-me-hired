@@ -3,10 +3,10 @@
 // is as close to a schedule as it gets. Real scheduling comes with the desktop app.
 
 import { missingFields } from '@/core/profile';
-import type { ProviderId } from '@/core/providers';
+import type { KeyId } from '@/core/providers';
 import { capAllowsStart, capState } from './cap';
 import type { AppData } from './data';
-import { anySourceOn } from './sources';
+import { anySourceOn, huntSources } from './sources';
 
 /**
  * True when opening the app should start today's hunt: the setting is on, a
@@ -18,18 +18,20 @@ import { anySourceOn } from './sources';
  */
 export function shouldRunOnOpen(
   data: Pick<AppData, 'settings' | 'profile' | 'runs' | 'huntInProgress'>,
-  keyProviders: readonly ProviderId[],
+  /** What has a key this tab can use: AI providers, and Firecrawl. */
+  keyIds: readonly KeyId[],
   today: string,
 ): boolean {
   const { settings, profile, runs } = data;
   if (!settings.runOnOpen || !settings.welcomeDone || settings.sampleMode) return false;
   // Every source off: a hunt would search nothing, and its empty run would block the day.
-  if (!anySourceOn(settings)) return false;
+  const readerKey = keyIds.includes('firecrawl');
+  if (!anySourceOn(settings, readerKey)) return false;
   const provider = settings.provider;
-  if (!provider || !keyProviders.includes(provider)) return false;
+  if (!provider || !keyIds.includes(provider)) return false;
   if (!profile || missingFields(profile).length > 0) return false;
   if (runs.some((run) => !run.sample && run.date === today)) return false;
   // A hunt that stopped partway waits for the user to choose what to do with it (FR-4.15).
   if (data.huntInProgress) return false;
-  return capAllowsStart(capState(data, provider, today));
+  return capAllowsStart(capState(data, provider, today, huntSources(settings, readerKey).funding));
 }

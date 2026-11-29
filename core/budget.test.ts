@@ -80,6 +80,15 @@ describe('starting a hunt under the cap', () => {
     expect(estimate).toBeLessThan(0.1);
   });
 
+  it('counts the funding stage only when it will run, measured on 2026-11-29 (FRD D23)', () => {
+    const withFunding = huntEstimate(GEMINI, true) ?? 0;
+    expect(withFunding).toBeCloseTo(estimate + (0.25 * 40_000 + 1.5 * 5_000) / 1_000_000);
+    // Just under the cap for a Hacker News hunt, but not with funding on too.
+    const spent = { usd: 2 - estimate - 0.001, partial: false };
+    expect(capBlocksStart(GEMINI, spent, 2)).toBeNull();
+    expect(capBlocksStart(GEMINI, spent, 2, true)).toBe('over-cap');
+  });
+
   it("doesn't start once the cap is reached, or when the hunt could go past it", () => {
     expect(capBlocksStart(GEMINI, { usd: 2, partial: false }, 2)).toBe('cap-reached');
     expect(capBlocksStart(GEMINI, { usd: 2 - estimate / 2, partial: false }, 2)).toBe('over-cap');

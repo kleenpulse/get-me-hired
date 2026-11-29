@@ -19,7 +19,7 @@ import { waitingSteps, type HuntProgress, type HuntResult, type HuntRunner, type
 import { NO_USAGE } from '@/core/prices';
 import type { Lead, LeadStatus, StatusChange } from '@/core/lead';
 import { cleanProfile, missingFields, type Profile } from '@/core/profile';
-import { classifyProviderError, PROVIDER_IDS, PROVIDERS, type ProviderId } from '@/core/providers';
+import { classifyProviderError, isProviderId, PROVIDER_IDS, PROVIDERS, type KeyId, type ProviderId } from '@/core/providers';
 import {
   applyAutomaticMoves,
   markEmailed,
@@ -63,7 +63,7 @@ import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntSources } from './sources';
 import { needsRekey, TabSync } from './tab-sync';
-import { newPassphrase, openKeys, sealedProviders, sealKeys, unlock, WrongPassphraseError, type Unlocked } from '@/core/key-crypto';
+import { newPassphrase, openKeys, sealedKeyIds, sealKeys, unlock, WrongPassphraseError, type Unlocked } from '@/core/key-crypto';
 import { usd } from './format';
 import { strings } from './strings';
 
@@ -123,10 +123,13 @@ interface Actions {
   exportBackup: () => Promise<void>;
   /** Brings a read backup in, merged by lead key (FR-6.8). Resolves with what happened. */
   importBackup: (incoming: Incoming, replaceProfile: boolean) => Promise<MergeSummary>;
-  /** Stores a key that passed its test and makes its provider the one hunts use. Rejects if storage fails. */
-  saveKey: (provider: ProviderId, key: string) => Promise<void>;
+  /**
+   * Stores a key that passed its test. A provider's key also makes it the one hunts
+   * use. Rejects if storage fails.
+   */
+  saveKey: (id: KeyId, key: string) => Promise<void>;
   /** Deletes a key from storage at once (AC-10.1). Rejects if storage fails. */
-  removeKey: (provider: ProviderId) => Promise<void>;
+  removeKey: (id: KeyId) => Promise<void>;
   deleteEverything: () => Promise<void>;
   /** Opens the encrypted keys for this tab. `wrong`: the passphrase isn't right; `damaged`: the stored keys can't be read. */
   unlockKeys: (passphrase: string) => Promise<'unlocked' | 'wrong' | 'damaged'>;
@@ -200,6 +203,8 @@ export interface AppState {
    * provider component, so no screen can show or log one by accident.
    */
   keyProviders: ProviderId[];
+  /** True when a Firecrawl key is saved, so funding news can run (FR-2.3). Saved, not unlocked: see keyLock. */
+  readerKey: boolean;
   hunt: HuntState;
   actions: Actions;
 }
@@ -209,6 +214,11 @@ export type KeyLock = 'none' | 'locked' | 'unlocked' | 'damaged';
 
 function providersWithKeys(keys: StoredKeys): ProviderId[] {
   return PROVIDER_IDS.filter((id) => Boolean(keys[id]));
+}
+
+/** Everything that has a key: the providers, then Firecrawl. */
+function keyIdsWith(keys: StoredKeys): KeyId[] {
+  return [...providersWithKeys(keys), ...(keys.firecrawl ? (['firecrawl'] as const) : [])];
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -266,6 +276,7 @@ function huntMessage(result: HuntResult, added: number, provider: ProviderId | n
   const outcome = added === 0 ? strings.hunt.nothingNew : strings.hunt.finished(added);
   return [
     outcome,
+    result.readerProblem ? strings.hunt.readerFailed(result.readerProblem) : '',
     result.failedSources?.length ? strings.hunt.failedSources(result.failedSources) : '',
     result.unread ? strings.hunt.unread(result.unread) : '',
   ]
@@ -283,7 +294,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [savingOff, setSavingOff] = useState(false);
   // The same flag for the actions, which are made once and don't see new renders.
   const savingOffRef = useRef(false);
-  const [keyProviders, setKeyProviders] = useState<ProviderId[]>([]);
+  // What has a key saved: AI providers, and Firecrawl. Never the keys themselves.
+  const [savedKeys, setSavedKeys] = useState<KeyId[]>([]);
+  const keyProviders = useMemo(() => savedKeys.filter(isProviderId), [savedKeys]);
+  const readerKey = savedKeys.includes('firecrawl');
   // The keys themselves. Never put in React state or context (see AppState.keyProviders).
   const keys = useRef<StoredKeys>({});
   // The AES key derived from the passphrase, while this tab is unlocked. Memory only, never
@@ -341,18 +355,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (record.kind === 'damaged') {
       unlocked.current = null;
       keys.current = {};
-      setKeyProviders([]);
+      setSavedKeys([]);
       setKeyLock('damaged');
       return;
     }
     if (record.kind === 'plain') {
       unlocked.current = null;
       keys.current = record.keys;
-      setKeyProviders(providersWithKeys(record.keys));
+      setSavedKeys(keyIdsWith(record.keys));
       setKeyLock('none');
       return;
     }
-    setKeyProviders(sealedProviders(record.sealed));
+    setSavedKeys(sealedKeyIds(record.sealed));
     const held = unlocked.current;
     if (held) {
       try {
@@ -523,6 +537,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       profile: Profile | null,
       leads: readonly Lead[],
       cap: CapState | null,
+      /** The Firecrawl key, when one is saved: funding news reads pages with it (FR-2.3). */
+      readerKeyValue: string | undefined,
     ): Promise<void> => {
       const real = !sample && Boolean(provider && key && profile);
       if (real && provider) {
@@ -582,10 +598,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 fetch: window.fetch.bind(window),
                 knownKeys: new Set(leads.map((lead) => lead.key)),
                 blockList: latest.current.doNotContact,
-                // The user's switches (FR-10.3). Funding stays off: Gemini's page reader can't see
-                // links, so no round can be confirmed at its own article (AC-4.6). It comes back
-                // with a page reader that returns links (Firecrawl, FR-2.3). FRD §19.
-                sources: huntSources(latest.current.settings),
+                // The user's switches (FR-10.3). Funding news runs only with a Firecrawl key: it
+                // reads each page with its links, so every round is checked in code (FRD §19).
+                sources: huntSources(latest.current.settings, Boolean(readerKeyValue)),
+                ...(readerKeyValue ? { pageReader: { key: readerKeyValue } } : {}),
                 // Checked before every model call. A free model has no cap to reach.
                 ...(cap && cap.kind === 'ok' ? { cap: { usd: cap.cap, spentUsd: cap.spent.usd } } : {}),
               }),
@@ -620,12 +636,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // The hunt couldn't even load (offline, say). It still gets a run and a report (AC-8.1).
           const problem = classifyProviderError(error);
           // The same rule as real-hunt.ts: search steps and switched-off stages say so, the rest failed.
+          const on = huntSources(latest.current.settings, Boolean(readerKeyValue));
           const steps = waitingSteps().map((step): HuntStep =>
             step.id === 'posts' || step.id === 'freshness'
               ? { ...step, state: 'skipped', skipReason: 'needs-search' }
-              : step.id === 'funding'
-                ? { ...step, state: 'skipped', skipReason: 'switched-off' }
-                : { ...step, state: 'failed' },
+              : step.id === 'funding' && !readerKeyValue
+                ? { ...step, state: 'skipped', skipReason: 'needs-page-reader' }
+                : (step.id === 'funding' || step.id === 'community') && !on[step.id]
+                  ? { ...step, state: 'skipped', skipReason: 'switched-off' }
+                  : { ...step, state: 'failed' },
           );
           const saved = commit((current) => addFound(current, { status: 'failed', problem, leads: [], dropped: [], steps }, new Date(), sample, provider));
           setHunt((current) => ({
@@ -656,13 +675,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const sample = settings.sampleMode;
     const provider = settings.provider;
     const key = provider ? keys.current[provider] : undefined;
+    const readerKeyValue = keys.current.firecrawl;
     // A real hunt needs a provider with a saved key and a complete profile (FR-3.6).
     if (!sample && (!provider || !key || !profile || missingFields(profile).length > 0)) return;
     // Every source off: a real hunt would search nothing, so it doesn't start. Today says why.
-    if (!sample && !anySourceOn(settings)) return;
+    if (!sample && !anySourceOn(settings, Boolean(readerKeyValue))) return;
     // A real hunt that could go past this month's cap doesn't start (AC-4.13). Today says why.
     const today = localDate(new Date());
-    const cap = !sample && provider ? capState(latest.current, provider, today) : null;
+    const cap = !sample && provider ? capState(latest.current, provider, today, huntSources(settings, Boolean(readerKeyValue)).funding) : null;
     if (cap && !capAllowsStart(cap)) return;
 
     // Taken now, so a second click while the lock is asked for does nothing either.
@@ -675,7 +695,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const hunt = (): Promise<void> => {
       setHunt({ running: true, sample, progress: null, message: null });
-      return huntWith(control, sample, provider, key, profile, leads, cap);
+      return huntWith(control, sample, provider, key, profile, leads, cap, sample ? undefined : readerKeyValue);
     };
 
     // One hunt at a time across tabs (hunt-lock.ts). Without the Web Locks API a click still
@@ -691,7 +711,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (auto) {
         // Another tab may have hunted since this one loaded: ask the saved data, not this tab's copy.
         const fresh = await loadData().catch(() => null);
-        if (!fresh || !shouldRunOnOpen(fresh, providersWithKeys(keys.current), localDate(new Date()))) return giveUp(null);
+        if (!fresh || !shouldRunOnOpen(fresh, keyIdsWith(keys.current), localDate(new Date()))) return giveUp(null);
       }
       await hunt();
     }).then(
@@ -711,13 +731,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (loadFailed || savingOff) return;
     const go = () => {
       // Only keys this tab can use count: none while locked.
-      if (shouldRunOnOpen(latest.current, providersWithKeys(keys.current), localDate(new Date()))) startHunt(true);
+      if (shouldRunOnOpen(latest.current, keyIdsWith(keys.current), localDate(new Date()))) startHunt(true);
     };
     // A page the browser loads ahead of a visit (prerendering) waits until it's really opened.
     const page = document as Document & { prerendering?: boolean };
     if (page.prerendering) document.addEventListener('prerenderingchange', go, { once: true });
     else go();
-  }, [ready, loadFailed, savingOff, keyLock, keyProviders, startHunt, online]);
+  }, [ready, loadFailed, savingOff, keyLock, keyProviders, readerKey, startHunt, online]);
 
   // A saved hunt in progress, with no hunt running here and no tab holding the hunt lock,
   // stopped partway (FR-4.15). Without the Web Locks API it can't be told apart, so it counts.
@@ -879,24 +899,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setData((current) => ({ ...current, settings: { ...current.settings, welcomeDone: true } }));
       },
 
-      saveKey: async (provider, key) => {
-        const next = { ...keys.current, [provider]: key.trim() };
+      saveKey: async (id, key) => {
+        const next = { ...keys.current, [id]: key.trim() };
         await storeKeys(next);
         keys.current = next;
-        setKeyProviders(providersWithKeys(next));
-        setData((current) => ({ ...current, settings: { ...current.settings, provider } }));
+        setSavedKeys(keyIdsWith(next));
+        // Firecrawl reads pages for the hunt, but the hunt still runs on the AI provider.
+        if (isProviderId(id)) setData((current) => ({ ...current, settings: { ...current.settings, provider: id } }));
       },
 
-      removeKey: async (provider) => {
+      removeKey: async (id) => {
         const next = { ...keys.current };
-        delete next[provider];
+        delete next[id];
         await storeKeys(next);
         keys.current = next;
+        setSavedKeys(keyIdsWith(next));
         const left = providersWithKeys(next);
-        setKeyProviders(left);
         // Hunts move to another provider that still has a key, if there is one.
         setData((current) =>
-          current.settings.provider === provider
+          current.settings.provider === id
             ? { ...current, settings: { ...current.settings, provider: left[0] ?? null } }
             : current,
         );
@@ -933,7 +954,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           await takeKeys({ kind: 'damaged' });
           return 'damaged';
         }
-        setKeyProviders(sealedProviders(record.sealed));
+        setSavedKeys(sealedKeyIds(record.sealed));
         setKeyLock('unlocked');
         return 'unlocked';
       },
@@ -975,7 +996,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         unlocked.current = null;
         keys.current = {};
-        setKeyProviders([]);
+        setSavedKeys([]);
         setKeyLock('none');
         setData((current) => ({ ...current, settings: { ...current.settings, provider: null } }));
       },
@@ -996,7 +1017,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         keys.current = {};
         unlocked.current = null;
         setKeyLock('none');
-        setKeyProviders([]);
+        setSavedKeys([]);
         loaded.current = fresh;
         setHunt(IDLE_HUNT);
         setData(fresh);
@@ -1005,8 +1026,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [startHunt, tabSync, takeKeys, commit]);
 
   const state = useMemo<AppState>(
-    () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, keyProviders, hunt, actions }),
-    [ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, keyProviders, hunt, actions],
+    () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, keyProviders, readerKey, hunt, actions }),
+    [ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, keyProviders, readerKey, hunt, actions],
   );
 
   return <AppContext.Provider value={state}>{children}</AppContext.Provider>;

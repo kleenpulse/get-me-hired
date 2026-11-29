@@ -8,7 +8,7 @@ import { DEFAULT_CADENCE, type Cadence } from '@/core/lifecycle';
 import { emptyProfile, type Profile } from '@/core/profile';
 import type { ProviderId } from '@/core/providers';
 import { DEFAULT_RETENTION_DAYS, isValidMonthlyCap, isValidRetentionDays } from '@/core/settings-bounds';
-import { DEFAULT_SOURCES, isSourceSwitches, type SourceSwitches } from './sources';
+import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
 
 export const FORMAT_VERSION = 1;
 export const DEFAULT_DAILY_TARGET = 20;
@@ -31,7 +31,7 @@ export interface Settings {
   runOnOpen: boolean;
   /** Days the people on closed leads, and run reports, are kept (FR-9.7). */
   retentionDays: number;
-  /** Sources switched on or off (FR-10.3). Funding news and fresh posts can't run yet, so they aren't here. */
+  /** Sources switched on or off (FR-10.3). Funding news runs only with a Firecrawl key. Fresh posts can't run yet, so they aren't here. */
   sources: SourceSwitches;
   /** The local date of the last backup download, for the 7-day reminder (FR-9.2). */
   lastBackupOn: string | null;
@@ -163,7 +163,7 @@ export function withDefaults(saved: AppData): AppData {
       monthlyCap: isValidMonthlyCap(saved.settings?.monthlyCap) ? saved.settings.monthlyCap : DEFAULT_MONTHLY_CAP,
       runOnOpen: saved.settings?.runOnOpen === true,
       retentionDays: isValidRetentionDays(saved.settings?.retentionDays) ? saved.settings.retentionDays : DEFAULT_RETENTION_DAYS,
-      sources: isSourceSwitches(saved.settings?.sources) ? { community: saved.settings.sources.community } : DEFAULT_SOURCES,
+      sources: readSources(saved.settings?.sources) ?? DEFAULT_SOURCES,
     },
   };
 }

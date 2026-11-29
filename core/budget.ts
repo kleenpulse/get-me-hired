@@ -90,15 +90,32 @@ export function spentThisMonth(runs: readonly SpendRecord[], today: string): Mon
  */
 export const HUNT_ESTIMATE: Usage = { calls: 10, inputTokens: 40_000, outputTokens: 15_000, unreported: 0 };
 
-/** The rough cost of one hunt at the list price, or `null` for a model with no known price. */
-export function huntEstimate(model: string): number | null {
-  return paidCost(model, HUNT_ESTIMATE);
+/**
+ * What the funding stage adds, when it runs (FRD D23). Measured on 2026-11-29 on
+ * `gemini-3.1-flash-lite`: 3 listings and 3 articles, 6 calls, about 31,000 tokens
+ * in and 3,000 out. Rounded up to its most: 3 listings and 6 articles.
+ */
+export const FUNDING_ESTIMATE: Usage = { calls: 9, inputTokens: 40_000, outputTokens: 5_000, unreported: 0 };
+
+/**
+ * The rough cost of one hunt at the list price, or `null` for a model with no
+ * known price. `funding`: the funding stage will run too.
+ */
+export function huntEstimate(model: string, funding = false): number | null {
+  const hn = paidCost(model, HUNT_ESTIMATE);
+  const extra = funding ? paidCost(model, FUNDING_ESTIMATE) : 0;
+  return hn === null || extra === null ? null : hn + extra;
 }
 
-/** Why a hunt can't start, or `null` when it can. */
-export function capBlocksStart(model: string, spent: MonthSpend, capUsd: number): 'cap-reached' | 'over-cap' | 'no-price' | null {
+/** Why a hunt can't start, or `null` when it can. `funding`: the funding stage will run too. */
+export function capBlocksStart(
+  model: string,
+  spent: MonthSpend,
+  capUsd: number,
+  funding = false,
+): 'cap-reached' | 'over-cap' | 'no-price' | null {
   if (isFreeModel(model)) return null;
-  const estimate = huntEstimate(model);
+  const estimate = huntEstimate(model, funding);
   if (estimate === null) return 'no-price';
   if (spent.usd >= capUsd) return 'cap-reached';
   return spent.usd + estimate > capUsd ? 'over-cap' : null;
