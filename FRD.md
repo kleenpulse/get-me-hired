@@ -1268,6 +1268,23 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
        **Proposed: finsmes.com's UK page, `https://www.finsmes.com/category/uk`.** 7 of its 12 items are seed or pre-seed, and all 12 are 2 to 10 days old. It uses the template of the front page the app reads already, and only 2 of its 12 articles are also on that front page (none of France's or Germany's are). Its drawbacks: it is the same publisher as a listing already read, so one outage or template change would take out two listings; the UK is in Europe but not the EU; and a fourth listing raises `MAX_FUNDING_PAGES` from 9 to 10, unless TechCrunch's venture page, which gives a round now and then at best, makes way for it. France's page is the runner-up: 8 of 12 seed or pre-seed, but up to 31 days old, so fewer fall inside 14 days. Changing `FUNDING_LISTINGS` and a Firecrawl run of the page wait for the owner's go-ahead.
 
+       **finsmes.com's UK page in place of TechCrunch's venture page, 2026-11-29** (owner's choice of the swap, and go-ahead for one run of at most 7 credits). `FUNDING_LISTINGS` now reads thesaasnews.com, finsmes.com and finsmes.com/category/uk, so `MAX_FUNDING_PAGES` stays at 9. Both finsmes.com pages count under one host, `finsmes.com`, in the skip counts and the sources a hunt couldn't search. A round listed on both is read once (`listed-twice`).
+
+       **Eighth smoke test, 2026-11-29: finsmes.com/category/uk alone** (same set-up as the fourth to seventh):
+
+       | Measure | Result |
+       |---|---|
+       | Whole stage | 23 seconds, completed, no reader problem |
+       | Firecrawl | 7 credits: the listing (fresh, not cached, 11,299 characters and 30 links) and 6 articles |
+       | Model | 7 calls in 7 requests, 23,840 tokens in, 1,568 out. $0 on the free tier, about $0.008 at the paid list price |
+       | Rounds copied | 12: 6 pre-seed, 1 seed, 2 Series A or later, 3 with no stage. All 2 to 10 days old |
+       | Left out on the list | 2 later rounds |
+       | Second reads | 6, the cap. All 6 named the company and the listing's stage. In all 6 the model's date line was in the text but held no single full date, so the page-data date stood in, equal to the listing's each time |
+       | Kept | **6**: 5 pre-seed and 1 seed, 5 of them with an amount |
+       | Not read | 4 (the cap of 6), for the next hunt |
+
+       What it shows: the UK page keeps as many rounds as finsmes.com's front page did in the sixth run, and has more left over than the cap can read. Every second read agreed with the listing, and none was dropped. On finsmes.com articles the page-data date does the dating: the model copied a date line that code can't read as one full date in all 6 here and 2 of 6 in the sixth run. With all three listings on, the cap of 6 second reads is shared, seed rounds whose stage is listed go first, newest first, and most will come from the two finsmes.com pages. The UK is in Europe but not the EU, and both finsmes.com pages are one publisher, so open question 3 is narrowed, not closed: an EU source that prints the stage is still to be found.
+
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?
 4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.
