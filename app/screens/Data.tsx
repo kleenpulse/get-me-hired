@@ -53,7 +53,7 @@ function BlockCard() {
 
   return (
     <Card className="flex flex-col gap-3">
-      <h2 className="type-title">{k.title}</h2>
+      <h2 className="type-card-title">{k.title}</h2>
       <p className="max-w-[68ch] type-body">{k.body}</p>
       <form
         className="flex flex-col gap-1.5"
@@ -62,7 +62,7 @@ function BlockCard() {
           submit();
         }}
       >
-        <label htmlFor={inputId} className="type-label">
+        <label htmlFor={inputId} className="type-body-strong">
           {k.label}
         </label>
         <div className="flex gap-2">
@@ -92,11 +92,11 @@ function BlockCard() {
       </div>
 
       {data.doNotContact.length === 0 ? (
-        <p className="text-ink-2 type-caption">{k.empty}</p>
+        <p className="text-ink-2 type-small">{k.empty}</p>
       ) : (
         <ul aria-label={k.listLabel} className="flex flex-col gap-1">
           {data.doNotContact.map((entry) => (
-            <li key={`${entry.kind}:${entry.value}:${entry.kind === 'person' ? entry.at : ''}`} className="flex items-center gap-2 rounded-pill bg-lift py-1 pr-1 pl-4">
+            <li key={`${entry.kind}:${entry.value}:${entry.kind === 'person' ? entry.at : ''}`} className="flex items-center gap-2 rounded-pill bg-background py-1 pr-1 pl-4">
               <span className="min-w-0 flex-1 break-words type-body">{describeEntry(entry)}</span>
               <IconButton
                 icon={X}
@@ -105,7 +105,6 @@ function BlockCard() {
                   actions.unblock(entry);
                   setMessage({ tone: 'info', text: k.unblocked(entry.value) });
                 }}
-                className="size-9"
               />
             </li>
           ))}
@@ -116,7 +115,7 @@ function BlockCard() {
         ref={dialog}
         aria-labelledby="block-title"
         onClose={() => setPending(null)}
-        className="m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card border border-hairline bg-sheet p-card text-foreground elev-overlay"
+        className="on-float m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
       >
         {pending && (
           <form
@@ -127,7 +126,7 @@ function BlockCard() {
               dialog.current?.close();
             }}
           >
-            <h3 id="block-title" className="type-title">
+            <h3 id="block-title" className="type-card-title">
               {k.confirmTitle(pending.entry.value)}
             </h3>
             <p className="type-body">{k.confirmBody(pending.removes)}</p>
@@ -190,7 +189,7 @@ function ImportConfirm({
         setReplaceProfile(false);
         onClose();
       }}
-      className="m-auto w-[min(480px,calc(100vw-2*var(--gutter)))] rounded-card border border-hairline bg-sheet p-card text-foreground elev-overlay"
+      className="on-float m-auto w-[min(480px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
     >
       {pending && (
         <form
@@ -200,14 +199,14 @@ function ImportConfirm({
             void bringIn();
           }}
         >
-          <h3 id="import-title" className="type-title">
+          <h3 id="import-title" className="type-card-title">
             {words.confirmTitle}
           </h3>
           <p className="type-body">{b.contents(pending.leads.length, pending.runs.filter((run) => run.report).length, pending.profile !== null)}</p>
-          <p className="max-w-[68ch] text-ink-2 type-caption">{b.mergeNote}</p>
+          <p className="max-w-[68ch] text-ink-2 type-small">{b.mergeNote}</p>
           {/* Only asked when there is a profile on both sides. Keeping yours is the default. */}
           {pending.profile && data.profile && (
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 type-label">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
               <input
                 type="checkbox"
                 checked={replaceProfile}
@@ -332,13 +331,13 @@ function FolderCard() {
 
   return (
     <Card className="flex flex-col gap-3">
-      <h2 className="type-title">{f.title}</h2>
+      <h2 className="type-card-title">{f.title}</h2>
       {!supported ? (
         <p className="max-w-[68ch] type-body">{f.unsupported}</p>
       ) : (
         <>
           <p className="max-w-[68ch] type-body">{folder ? f.linked(folder.name) : f.body}</p>
-          <p className="max-w-[68ch] text-ink-2 type-caption">{f.note}</p>
+          <p className="max-w-[68ch] text-ink-2 type-small">{f.note}</p>
           <div className="flex flex-wrap gap-2">
             {!folder && (
               <Button icon={FolderOpen} onClick={() => void link()}>
@@ -405,9 +404,9 @@ function BackupCard() {
 
   return (
     <Card className="flex flex-col gap-3">
-      <h2 className="type-title">{b.title}</h2>
+      <h2 className="type-card-title">{b.title}</h2>
       <p className="max-w-[68ch] type-body">{b.body}</p>
-      <p className="text-ink-2 type-caption">{last ? b.last(shortDate(last)) : b.never}</p>
+      <p className="text-ink-2 type-small">{last ? b.last(shortDate(last)) : b.never}</p>
       <div className="flex flex-wrap gap-2">
         <Button icon={Download} onClick={() => void actions.exportBackup()}>
           {b.export}
@@ -448,7 +447,7 @@ function DeleteEverything() {
 
   return (
     <Card className="flex flex-col gap-3">
-      <h2 className="type-title">{d.title}</h2>
+      <h2 className="type-card-title">{d.title}</h2>
       <p className="max-w-[68ch] type-body">{d.body}</p>
       <div>
         <Button onClick={() => dialog.current?.showModal()}>{d.open}</Button>
@@ -461,7 +460,7 @@ function DeleteEverything() {
           setTyped('');
           setFailed(false);
         }}
-        className="m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card bg-sheet p-card text-foreground elev-overlay"
+        className="on-float m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
       >
         <form
           className="flex flex-col gap-4"
@@ -471,24 +470,24 @@ function DeleteEverything() {
             actions.deleteEverything().then(close, () => setFailed(true));
           }}
         >
-          <h3 id="delete-title" className="type-title">
+          <h3 id="delete-title" className="type-card-title">
             {d.confirmTitle}
           </h3>
           {failed && (
-            <p role="alert" className="rounded-tile bg-critical-soft px-4 py-3 type-body">
+            <p role="alert" className="on-tint rounded-tile bg-tint-rose px-4 py-3 type-body">
               {d.failed}
             </p>
           )}
           <p className="type-body">{d.confirmBody}</p>
           <label className="flex flex-col gap-1.5">
-            <span className="type-label">{d.typeLabel}</span>
+            <span className="type-body-strong">{d.typeLabel}</span>
             <input
               name="confirm"
               value={typed}
               onChange={(event) => setTyped(event.target.value)}
               autoComplete="off"
               spellCheck={false}
-              className="min-h-[46px] rounded-pill bg-nested px-4 type-data"
+              className="min-h-10 rounded-pill bg-card-nested px-4 type-data"
             />
           </label>
           <div className="flex flex-wrap justify-end gap-2">
@@ -510,12 +509,12 @@ export function Data() {
   return (
     <div className="flex flex-col gap-gutter">
       <header className="px-2 pt-2">
-        <h1 className="type-display">{t.title}</h1>
+        <h1 className="type-title">{t.title}</h1>
       </header>
 
       <div className="grid gap-gutter md:grid-cols-2 md:items-start">
         <Card className="flex flex-col gap-3">
-          <h2 className="type-title">{t.storage.title}</h2>
+          <h2 className="type-card-title">{t.storage.title}</h2>
           {savingOff ? (
             <p className="max-w-[68ch] type-body">{t.storage.savingOff(browser)}</p>
           ) : (
@@ -527,7 +526,7 @@ export function Data() {
               >
                 {t.storage.persistent[persistence]}
               </Banner>
-              <p className="max-w-[68ch] text-ink-2 type-caption">{t.storage.warning}</p>
+              <p className="max-w-[68ch] text-ink-2 type-small">{t.storage.warning}</p>
             </>
           )}
         </Card>
@@ -537,7 +536,7 @@ export function Data() {
           <BackupCard />
           <BlockCard />
           <Card className="flex flex-col gap-3">
-            <h2 className="type-title">{t.sample.title}</h2>
+            <h2 className="type-card-title">{t.sample.title}</h2>
             <p className="max-w-[68ch] type-body">{data.settings.sampleMode ? t.sample.on : t.sample.off}</p>
             <div>
               {data.settings.sampleMode ? (

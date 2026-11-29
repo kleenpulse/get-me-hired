@@ -48,13 +48,13 @@ export function UndoToast({
       onKeyDown={(event) => {
         if (event.key === 'Escape') onClose();
       }}
-      className="fixed inset-x-gutter bottom-[calc(64px+var(--gutter))] z-40 mx-auto flex max-w-[480px] items-center gap-3 rounded-card border border-hairline bg-sheet py-2 pr-2 pl-5 text-foreground elev-overlay lg:bottom-gutter"
+      className="on-float fixed inset-x-gutter bottom-[calc(64px+var(--gutter))] z-40 mx-auto flex max-w-[480px] items-center gap-3 rounded-pill py-2 pr-2 pl-5 lg:bottom-gutter"
     >
       <p className="min-w-0 flex-1 type-body">{message}</p>
       <Button icon={RotateCcw} onClick={onUndo}>
         {undoLabel}
       </Button>
-      <IconButton icon={X} label={dismissLabel} onClick={onClose} className="size-9" />
+      <IconButton icon={X} label={dismissLabel} onClick={onClose} />
     </div>
   );
 }

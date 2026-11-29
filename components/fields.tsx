@@ -1,4 +1,4 @@
-// Form fields from DESIGN.md: a 46px pill input with its label always above
+// Form fields from DESIGN.md: a 40px pill input with its label always above
 // it, a caption for help, and lists of items shown as chips (FR-3.4).
 
 import { Check, Plus, X } from 'lucide-react';
@@ -10,7 +10,7 @@ import { cx } from './ui';
 const c = strings.profile.chips;
 
 export const INPUT =
-  'min-h-[46px] w-full min-w-0 rounded-pill bg-lift px-4 text-foreground placeholder:text-ink-3 type-body aria-[invalid=true]:outline-2 aria-[invalid=true]:outline-critical';
+  'min-h-10 w-full min-w-0 rounded-pill bg-card-nested px-4 text-foreground placeholder:text-ink-3 type-body aria-[invalid=true]:bg-tint-rose aria-[invalid=true]:text-on-tint';
 
 /**
  * The label line: the label, and "Required" beside it when it is. Without
@@ -20,10 +20,10 @@ export function FieldLabel({ htmlFor, id, required, children }: { htmlFor?: stri
   const Tag = htmlFor ? 'label' : 'span';
   return (
     <span className="flex flex-wrap items-baseline gap-x-2">
-      <Tag htmlFor={htmlFor} id={id} className="type-label">
+      <Tag htmlFor={htmlFor} id={id} className="type-body-strong">
         {children}
       </Tag>
-      {required && <span className="text-ink-2 type-caption">{strings.profile.required}</span>}
+      {required && <span className="text-ink-2 type-small">{strings.profile.required}</span>}
     </span>
   );
 }
@@ -55,12 +55,13 @@ export function TextField({ label, help, error, required, value, onChange, class
         {...props}
       />
       {error && (
-        <p id={`${id}-error`} className="text-critical type-caption">
+        <p id={`${id}-error`} className="flex items-start gap-1.5 type-small">
+          <X size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
           {error}
         </p>
       )}
       {help && (
-        <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-caption">
+        <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
           {help}
         </p>
       )}
@@ -110,16 +111,16 @@ export function ChipField({ label, help, required, values, onChange, examples = 
       {values.length > 0 && (
         <ul aria-label={label} className="flex flex-wrap gap-2">
           {values.map((value) => (
-            <li key={value} className="inline-flex min-h-9 items-center gap-1 rounded-pill bg-nested py-1 pr-1 pl-3.5 type-label">
+            <li key={value} className="inline-flex min-h-9 items-center gap-1 rounded-pill bg-card-nested py-1 pr-1 pl-3.5 type-button">
               {value}
               <button
                 type="button"
                 aria-label={c.remove(value)}
                 title={c.remove(value)}
                 onClick={() => remove(value)}
-                className="flex size-7 cursor-pointer items-center justify-center rounded-pill hover:bg-glass"
+                className="flex size-7 cursor-pointer items-center justify-center rounded-pill hover:bg-background"
               >
-                <X size={14} strokeWidth={1.5} aria-hidden />
+                <X size={14} strokeWidth={1.75} aria-hidden />
               </button>
             </li>
           ))}
@@ -154,22 +155,22 @@ export function ChipField({ label, help, required, values, onChange, examples = 
         }}
         className={INPUT}
       />
-      <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-caption">
+      <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
         {help}
       </p>
 
       {ideas.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-ink-2 type-caption">{c.examples}</span>
+          <span className="text-ink-2 type-small">{c.examples}</span>
           {ideas.map((idea) => (
             <button
               key={idea}
               type="button"
               aria-label={c.add(idea)}
               onClick={() => add(idea)}
-              className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-pill bg-lift px-3 type-caption transition-transform duration-150 hover:brightness-95 active:scale-[0.98]"
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-pill bg-card-nested px-3 type-small transition-transform duration-150 hover:brightness-95 active:scale-[0.98]"
             >
-              <Plus size={14} strokeWidth={1.5} aria-hidden />
+              <Plus size={14} strokeWidth={1.75} aria-hidden />
               {idea}
             </button>
           ))}
@@ -193,25 +194,26 @@ interface ChoicePillsProps<T extends string> {
 }
 
 /**
- * One pick from a few options (DESIGN.md, Choice pills). Real radio inputs, so
- * arrow keys move the choice, and a check icon, so it never rests on colour alone.
+ * One pick from a few options (DESIGN.md, Pill tabs). Real radio inputs, so
+ * arrow keys move the choice. The picked one turns inverse and carries a check
+ * icon, so it never rests on colour alone.
  */
 export function ChoicePills<T extends string>({ label, name, options, labels, value, onChange }: ChoicePillsProps<T>) {
   return (
     <fieldset className="flex flex-col gap-1.5">
-      <legend className="mb-1.5 type-label">{label}</legend>
+      <legend className="mb-1.5 type-body-strong">{label}</legend>
       <div className="flex flex-wrap gap-2">
         {options.map((option) => (
           <label
             key={option}
             className={cx(
-              'inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-pill px-4 type-label transition-[background-color,box-shadow] duration-150 ease-dawn',
+              'inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-pill px-4 type-button transition-[background-color,color] duration-150 ease-out-quint',
               'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring',
-              value === option ? 'bg-lift elev-lift' : 'bg-nested hover:brightness-95',
+              value === option ? 'bg-inverse text-inverse-foreground' : 'text-ink-2 hover:bg-card-nested hover:text-foreground',
             )}
           >
             <input type="radio" name={name} value={option} checked={value === option} onChange={() => onChange(option)} className="sr-only" />
-            {value === option && <Check size={16} strokeWidth={1.5} aria-hidden />}
+            {value === option && <Check size={16} strokeWidth={1.75} aria-hidden />}
             {labels[option]}
           </label>
         ))}

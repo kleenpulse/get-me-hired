@@ -3,7 +3,7 @@
 // says it wasn't checked. The draft is never rewritten, never saved, and never
 // sent anywhere: it lives in this screen only (FRD §4 principle 1, NFR-2).
 
-import { Check, CircleHelp, TriangleAlert } from 'lucide-react';
+import { Check, Circle, TriangleAlert } from 'lucide-react';
 import { useId, useState } from 'react';
 import { checkDraft, type DraftCheck, type DraftProblem } from '@/core/draft-check';
 import { isScrubbed } from '@/core/lead';
@@ -42,13 +42,15 @@ function Result({ check }: { check: DraftCheck }) {
             tone: 'text-foreground',
           }
         : check.state === 'needs-ai'
-          ? { icon: CircleHelp, text: t.needsAi, tone: 'text-ink-2' }
-          : { icon: CircleHelp, text: t.needsLead, tone: 'text-ink-2' };
+          ? { icon: Circle, text: t.needsAi, tone: 'text-ink-2' }
+          : { icon: Circle, text: t.needsLead, tone: 'text-ink-2' };
+  // Lime: the check passed. Peach: look at this. No tint and a hollow circle: not checked.
+  const fill = check.state === 'pass' ? 'on-tint bg-tint-lime' : check.state === 'problem' ? 'on-tint bg-tint-peach' : 'bg-card-nested';
   return (
-    <li className="flex items-start gap-3 rounded-tile bg-lift p-3.5">
-      <Glyph size={18} strokeWidth={1.5} aria-hidden className={cx('mt-0.5 shrink-0', tone)} />
+    <li className={cx('flex items-start gap-3 rounded-tile p-3.5', fill)}>
+      <Glyph size={18} strokeWidth={1.75} aria-hidden className={cx('mt-0.5 shrink-0', tone)} />
       <div className="flex min-w-0 flex-col">
-        <span className="type-label">{t.checks[check.id]}</span>
+        <span className="type-body-strong">{t.checks[check.id]}</span>
         <span className={cx('type-body', tone)}>{text}</span>
       </div>
     </li>
@@ -71,13 +73,13 @@ export function Drafts() {
   return (
     <div className="flex flex-col gap-gutter">
       <header className="px-2 pt-2">
-        <h1 className="type-display">{t.title}</h1>
+        <h1 className="type-title">{t.title}</h1>
         <p className="mt-1 max-w-[68ch] text-ink-2 type-body">{t.intro}</p>
       </header>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-gutter lg:grid-cols-2 lg:items-start">
         <Card aria-labelledby="draft-title" className="flex flex-col gap-4">
-          <h2 id="draft-title" className="type-title">
+          <h2 id="draft-title" className="type-card-title">
             {t.yourDraft}
           </h2>
           <form
@@ -88,10 +90,10 @@ export function Drafts() {
             }}
           >
             <div className="flex flex-col gap-1.5">
-              <label htmlFor={leadId} className="type-label">
+              <label htmlFor={leadId} className="type-body-strong">
                 {t.forLead}
               </label>
-              <select id={leadId} value={leadKey} onChange={(event) => setLeadKey(event.target.value)} className="min-h-11 w-full min-w-0 cursor-pointer rounded-pill bg-nested px-4 type-label">
+              <select id={leadId} value={leadKey} onChange={(event) => setLeadKey(event.target.value)} className="min-h-10 w-full min-w-0 cursor-pointer rounded-pill bg-card-nested px-4 type-body">
                 <option value="">{t.noLead}</option>
                 {leads.map((entry) => (
                   <option key={entry.key} value={entry.key}>
@@ -101,13 +103,13 @@ export function Drafts() {
               </select>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor={subjectId} className="type-label">
+              <label htmlFor={subjectId} className="type-body-strong">
                 {t.subject}
               </label>
               <input id={subjectId} value={subject} onChange={(event) => setSubject(event.target.value)} autoComplete="off" className={INPUT} />
             </div>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor={bodyId} className="type-label">
+              <label htmlFor={bodyId} className="type-body-strong">
                 {t.body}
               </label>
               <textarea
@@ -116,9 +118,9 @@ export function Drafts() {
                 value={body}
                 onChange={(event) => setBody(event.target.value)}
                 aria-describedby={`${bodyId}-note`}
-                className="min-h-56 w-full resize-y rounded-tile bg-lift px-4 py-3 text-foreground type-body"
+                className="min-h-56 w-full resize-y rounded-tile bg-card-nested px-4 py-3 text-foreground type-body"
               />
-              <p id={`${bodyId}-note`} className="max-w-[68ch] text-ink-2 type-caption">
+              <p id={`${bodyId}-note`} className="max-w-[68ch] text-ink-2 type-small">
                 {t.private}
               </p>
             </div>
@@ -131,7 +133,7 @@ export function Drafts() {
         </Card>
 
         <Card aria-labelledby="results-title" className="flex flex-col gap-4">
-          <h2 id="results-title" className="type-title">
+          <h2 id="results-title" className="type-card-title">
             {t.results}
           </h2>
           <p role="status" className="text-ink-2 type-body">
@@ -144,7 +146,7 @@ export function Drafts() {
               ))}
             </ul>
           )}
-          <p className="max-w-[68ch] text-ink-2 type-caption">{t.neverRewrites}</p>
+          <p className="max-w-[68ch] text-ink-2 type-small">{t.neverRewrites}</p>
         </Card>
       </div>
     </div>

@@ -3,7 +3,7 @@ import { LazyMotion, MotionConfig } from 'motion/react';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { ScreenBoundary } from '@/components/ScreenBoundary';
 import { Shell } from '@/components/Shell';
-import { Banner, Button, Card } from '@/components/ui';
+import { Banner, Button, Card, IconTile } from '@/components/ui';
 import { unsavedScreen, useRoute, type Route } from './router';
 import { Today } from './screens/Today';
 import { Welcome } from './screens/Welcome';
@@ -43,11 +43,11 @@ function LoadFailed({ reason }: { reason: 'broken' | 'newer' | 'blocked' }) {
   const text = strings.errors.load[reason];
   const blocked = strings.errors.load.blocked;
   return (
-    <div className="flex min-h-dvh lg:p-gutter">
-      <main className="flex flex-1 items-center justify-center bg-sheet p-gutter lg:rounded-frame">
-        <Card tone="dawn" role="alert" className="flex w-full max-w-[560px] flex-col gap-4">
-          <TriangleAlert size={24} strokeWidth={1.5} aria-hidden />
-          <h1 className="type-display">{text.title}</h1>
+    <div className="flex min-h-dvh">
+      <main className="flex flex-1 items-center justify-center bg-background p-gutter">
+        <Card tone="rose" role="alert" className="flex w-full max-w-[560px] flex-col gap-4">
+          <IconTile icon={TriangleAlert} className="bg-tint-rose-deep" />
+          <h1 className="type-title">{text.title}</h1>
           <p className="max-w-[68ch] type-body">{text.body}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="primary" onClick={() => window.location.reload()}>
@@ -55,13 +55,13 @@ function LoadFailed({ reason }: { reason: 'broken' | 'newer' | 'blocked' }) {
             </Button>
             {/* Only when nothing could be stored: there is no saved data to hide or overwrite. */}
             {reason === 'blocked' && (
-              <Button onClick={actions.continueWithoutSaving} aria-describedby="continue-note" className="bg-glass">
+              <Button onClick={actions.continueWithoutSaving} aria-describedby="continue-note">
                 {blocked.continue}
               </Button>
             )}
           </div>
           {reason === 'blocked' && (
-            <p id="continue-note" className="max-w-[68ch] text-ink-2 type-caption">
+            <p id="continue-note" className="max-w-[68ch] text-ink-2 type-small">
               {blocked.continueNote}
             </p>
           )}

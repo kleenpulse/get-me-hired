@@ -1,14 +1,17 @@
-// The app shell: one white frame, with a labelled rail on wide screens and a
-// bottom bar on narrow ones (DESIGN.md, Layout).
+// The app shell: a black rail with labelled items on wide screens and a
+// bottom bar on narrow ones (DESIGN.md, Layout). Nothing is outlined.
 
 import { CalendarCheck, Columns3, Database, Ellipsis, FileCheck, History, Settings, UserRound } from 'lucide-react';
 import * as m from 'motion/react-m';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { TAB_SPRING } from '@/app/motion';
+import { useOnline } from '@/app/online';
 import { Link, type Route } from '@/app/router';
+import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
-import { cx, type Icon } from './ui';
+import { cx, SignalDot, type Icon } from './ui';
 
-// DESIGN.md: the rail is Today, Board, Draft checker, History, then the pinned ones.
+// DESIGN.md: the rail is Today, Board, Draft checker, History, then the pinned ones at its foot.
 // The bottom bar is Today, Board, Draft checker and More, which holds the rest.
 const ITEMS: { route: Route; label: string; icon: Icon; pinned?: boolean; inMoreOnBar?: boolean }[] = [
   { route: 'today', label: strings.nav.today, icon: CalendarCheck },
@@ -27,23 +30,47 @@ function NavItem({ item, active, bar }: { item: (typeof ITEMS)[number]; active: 
       to={item.route}
       aria-current={active ? 'page' : undefined}
       className={cx(
-        'relative flex flex-col items-center justify-center gap-1 rounded-tile no-underline type-caption',
-        bar ? 'min-h-14 flex-1' : 'min-h-[72px] w-[76px]',
-        active ? 'text-foreground' : 'text-ink-2 hover:text-foreground',
+        'relative flex items-center no-underline transition-colors duration-150 ease-out-quint',
+        bar ? 'min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 rounded-tile whitespace-nowrap type-small' : 'min-h-10 gap-3 rounded-pill px-3 type-button',
+        active ? 'text-inverse-foreground' : 'text-ink-2 hover:text-foreground',
       )}
     >
-      {/* One shared tile that slides between items. */}
+      {/* One shared inverse pill that slides between items. */}
       {active && (
         <m.span
-          layoutId={bar ? 'nav-tile-bar' : 'nav-tile-rail'}
+          layoutId={bar ? 'nav-pill-bar' : 'nav-pill-rail'}
           aria-hidden
-          className="absolute inset-0 rounded-tile bg-card"
-          transition={{ type: 'spring', stiffness: 350, damping: 30 }}
+          className={cx('absolute inset-0 bg-inverse', bar ? 'rounded-tile' : 'rounded-pill')}
+          transition={TAB_SPRING}
         />
       )}
-      <Glyph size={20} strokeWidth={1.5} aria-hidden className="relative" />
+      <Glyph size={18} strokeWidth={1.75} aria-hidden className="relative shrink-0" />
       <span className="relative">{item.label}</span>
     </Link>
+  );
+}
+
+/** The foot of the rail: the key, the storage and the connection, as readouts. */
+function RailReadouts() {
+  const { keyProviders, keyLock, persistence } = useApp();
+  const online = useOnline();
+  const key = keyLock === 'locked' ? strings.nav.keysLocked : keyProviders.length > 0 ? strings.nav.keySaved : strings.nav.noKey;
+  return (
+    <div className="flex flex-col gap-1 px-3 pt-3 text-ink-2 type-readout">
+      <span>{key}</span>
+      {persistence !== 'unknown' && (
+        <span className="flex items-center gap-2">
+          {persistence === 'granted' ? strings.nav.storageKept : strings.nav.storageNotKept}
+          {persistence !== 'granted' && <SignalDot />}
+        </span>
+      )}
+      {!online && (
+        <span className="flex items-center gap-2">
+          {strings.nav.offline}
+          <SignalDot />
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -52,37 +79,37 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const pinned = ITEMS.filter((item) => item.pinned);
 
   return (
-    <div className="min-h-dvh lg:p-gutter">
+    <div className="min-h-dvh bg-background">
       <a
         href="#main"
-        className="sr-only rounded-pill bg-primary px-4 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50"
+        className="sr-only rounded-pill bg-inverse px-4 py-2 text-inverse-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50"
       >
         {strings.skipToContent}
       </a>
 
-      <div className="mx-auto flex min-h-dvh max-w-[1600px] bg-sheet lg:min-h-[calc(100dvh-2*var(--gutter))] lg:rounded-frame">
+      <div className="mx-auto flex min-h-dvh max-w-[1600px]">
+        {/* The rail: a rounded panel set 8px in from the window edge. */}
         <nav
           aria-label={strings.nav.label}
-          className="sticky top-0 hidden h-[calc(100dvh-2*var(--gutter))] w-[104px] shrink-0 flex-col items-center gap-1 py-gutter lg:flex"
+          className="on-rail sticky top-2 m-2 hidden h-[calc(100dvh-16px)] w-52 shrink-0 flex-col gap-1 overflow-y-auto rounded-frame p-3 lg:flex"
         >
+          <p className="px-3 pt-2 pb-4 type-card-title">{strings.appName}</p>
           {main.map((item) => (
             <NavItem key={item.route} item={item} active={item.route === route} />
           ))}
-          <span aria-hidden className="mt-auto mb-1 h-px w-5 bg-hairline" />
+          <span aria-hidden className="mt-auto" />
           {pinned.map((item) => (
             <NavItem key={item.route} item={item} active={item.route === route} />
           ))}
+          <RailReadouts />
         </nav>
 
-        <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-gutter pb-[calc(64px+2*var(--gutter))] outline-none lg:pb-gutter lg:pl-0">
+        <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-gutter pb-[calc(64px+2*var(--gutter))] outline-none lg:py-6 lg:pr-6 lg:pl-4">
           {children}
         </main>
       </div>
 
-      <nav
-        aria-label={strings.nav.label}
-        className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center gap-1 bg-sheet px-2 elev-overlay lg:hidden"
-      >
+      <nav aria-label={strings.nav.label} className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center gap-1 bg-card px-2 lg:hidden">
         {/* The bar holds the main items plus "More" (DESIGN.md, Shell). */}
         {main
           .filter((item) => !item.inMoreOnBar)
@@ -132,19 +159,16 @@ function MoreMenu({ items, route }: { items: typeof ITEMS; route: Route }) {
         aria-controls={panelId}
         onClick={() => setOpen(!open)}
         className={cx(
-          'relative flex flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-tile type-caption',
-          active || open ? 'bg-card text-foreground' : 'text-ink-2 hover:text-foreground',
+          'relative flex flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-tile type-small',
+          active || open ? 'bg-inverse text-inverse-foreground' : 'text-ink-2 hover:text-foreground',
         )}
       >
-        <Ellipsis size={20} strokeWidth={1.5} aria-hidden />
+        <Ellipsis size={18} strokeWidth={1.75} aria-hidden />
         <span>{strings.nav.more}</span>
       </button>
       {/* After its button, so Tab moves from More into its links (WCAG 2.4.3). It still shows above the bar. */}
       {open && (
-        <div
-          id={panelId}
-          className="absolute right-0 bottom-[calc(100%+8px)] flex w-44 flex-col gap-1 rounded-card border border-hairline bg-sheet p-2 elev-overlay"
-        >
+        <div id={panelId} className="on-float absolute right-0 bottom-[calc(100%+8px)] flex w-44 flex-col gap-1 rounded-card p-2">
           {items.map((item) => {
             const Glyph = item.icon;
             const current = item.route === route;
@@ -154,11 +178,11 @@ function MoreMenu({ items, route }: { items: typeof ITEMS; route: Route }) {
                 to={item.route}
                 aria-current={current ? 'page' : undefined}
                 className={cx(
-                  'flex min-h-11 items-center gap-3 rounded-pill px-3 no-underline type-label',
-                  current ? 'bg-card' : 'hover:bg-glass',
+                  'flex min-h-10 items-center gap-3 rounded-pill px-3 no-underline type-button',
+                  current ? 'bg-inverse text-inverse-foreground' : 'hover:bg-card',
                 )}
               >
-                <Glyph size={20} strokeWidth={1.5} aria-hidden />
+                <Glyph size={18} strokeWidth={1.75} aria-hidden />
                 {item.label}
               </Link>
             );

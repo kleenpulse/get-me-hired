@@ -1,709 +1,1269 @@
 ---
-name: Get Me Hired (Dawn)
-description: A calm, round, hue-free dashboard system. One white frame, tonal cards, one ink colour, and a dawn gradient for the day's main card.
+name: Get Me Hired (Ink)
+description: Absolute black and white, round and flat, with no lines anywhere. A black rail, a white sheet, grey cards, and four pale tints with one meaning each. Light follows the reference dashboard; dark is its mirror on pure black.
 colors:
-  band: "#CFCCCD"
-  sheet: "#FFFFFF"
-  card: "#E7E6E9"
-  card-nested: "#D1D3D7"
-  lift: "#FFFFFF"
-  slate: "#A9ACB6"
-  dawn-1: "#D3DAE8"
-  dawn-2: "#DDDEE2"
-  dawn-3: "#E7E5DA"
-  dawn-4: "#F4EAD0"
-  foreground: "#0B1325"
-  ink-2: "#4A4E58"
-  ink-3: "#62666F"
-  primary: "#0B1325"
-  primary-foreground: "#FFFFFF"
-  signal: "#D05251"
-  signal-ink: "#A3302E"
-  ok: "#1B6B45"
-  ok-soft: "#D9EDE1"
-  warn: "#7A4F00"
-  warn-soft: "#F5E6C4"
-  critical: "#A8261D"
-  critical-soft: "#F7DCD9"
+  background: "#FFFFFF"
+  card: "#F4F4F4"
+  card-nested: "#E9E9E9"
+  well: "#F4F4F4"
+  rail: "#000000"
+  rail-foreground: "#FFFFFF"
+  float: "#FFFFFF"
+  foreground: "#000000"
+  ink-2: "#555555"
+  ink-3: "#808080"
+  inverse: "#000000"
+  inverse-foreground: "#FFFFFF"
+  signal: "#FF4386"
+  tint-lime: "#F8FBEA"
+  tint-lime-deep: "#E7EBD4"
+  tint-peach: "#FFF0E3"
+  tint-peach-deep: "#F0DBCA"
+  tint-lilac: "#FDF3FE"
+  tint-lilac-deep: "#EDDCEE"
+  tint-rose: "#FFE8EF"
+  tint-rose-deep: "#FFD0DF"
+  on-tint: "#000000"
+  paper: "#FFFFFF"
+  paper-ink: "#000000"
+  paper-meta: "#555555"
+  dark-background: "#000000"
+  dark-card: "#141414"
+  dark-card-nested: "#1F1F1F"
+  dark-well: "#000000"
+  dark-rail: "#141414"
+  dark-rail-foreground: "#FFFFFF"
+  dark-float: "#1F1F1F"
+  dark-foreground: "#FFFFFF"
+  dark-ink-2: "#ABABAB"
+  dark-ink-3: "#7A7A7A"
+  dark-inverse: "#FFFFFF"
+  dark-inverse-foreground: "#000000"
 typography:
-  display:
-    fontFamily: "Figtree, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.75rem"
-    fontWeight: 600
-    lineHeight: 1.15
-    letterSpacing: "-0.01em"
   title:
     fontFamily: "Figtree, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1.125rem"
+    fontSize: "1.5rem"
+    fontWeight: 600
+    lineHeight: 1.2
+    letterSpacing: "-0.01em"
+  card-title:
+    fontFamily: "Figtree, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.9375rem"
     fontWeight: 600
     lineHeight: 1.35
     letterSpacing: "normal"
-  label:
-    fontFamily: "Poppins, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.875rem"
+  eyebrow:
+    fontFamily: "Figtree, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.6875rem"
     fontWeight: 600
-    lineHeight: 1.45
-    letterSpacing: "normal"
+    lineHeight: 1.4
+    letterSpacing: "0.12em"
+    textTransform: "uppercase"
   body:
-    fontFamily: "Poppins, ui-sans-serif, system-ui, sans-serif"
+    fontFamily: "Mozilla Text, ui-sans-serif, system-ui, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.55
     letterSpacing: "normal"
-  caption:
-    fontFamily: "Poppins, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.75rem"
-    fontWeight: 500
-    lineHeight: 1.35
-    letterSpacing: "normal"
-  action:
-    fontFamily: "Poppins, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.75rem"
-    fontWeight: 700
-    lineHeight: 1.35
-    letterSpacing: "0.06em"
-  data:
-    fontFamily: "Geist Mono, ui-monospace, monospace"
-    fontSize: "0.8125rem"
+  tabular:
+    fontFamily: "Ink Numerals, Mozilla Text, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.55
+    letterSpacing: "normal"
+  data:
+    fontFamily: "Cascadia Code, ui-monospace, SFMono-Regular, monospace"
+    fontSize: "0.75rem"
+    fontWeight: 400
+    lineHeight: 1.5
     letterSpacing: "normal"
 rounded:
-  note: "8px"
-  tile: "20px"
-  card: "28px"
-  frame: "34px"
-  pill: "999px"
-spacing:
-  xs: "4px"
-  sm: "8px"
-  md: "12px"
-  gutter: "14px"
+  paper: "2px"
+  tile: "12px"
   card: "20px"
-  section: "28px"
-components:
-  card:
-    backgroundColor: "{colors.card}"
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.card}"
-    padding: "20px"
-  card-slate:
-    backgroundColor: "{colors.slate}"
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.card}"
-    padding: "20px"
-  button-primary:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.primary-foreground}"
-    typography: "{typography.action}"
-    rounded: "{rounded.pill}"
-    height: "46px"
-    padding: "0 24px"
-  button-secondary:
-    backgroundColor: "{colors.card-nested}"
-    textColor: "{colors.foreground}"
-    typography: "{typography.label}"
-    rounded: "{rounded.pill}"
-    height: "46px"
-    padding: "0 20px"
-  row:
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.pill}"
-    height: "56px"
-    padding: "0 14px 0 6px"
-  row-selected:
-    backgroundColor: "{colors.lift}"
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.pill}"
-    height: "56px"
-  stat-pill:
-    backgroundColor: "{colors.card-nested}"
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.pill}"
-    height: "50px"
-    padding: "0 16px 0 5px"
-  icon-chip:
-    backgroundColor: "{colors.lift}"
-    textColor: "{colors.foreground}"
-    rounded: "{rounded.pill}"
-    size: "46px"
-  hook-note:
-    backgroundColor: "{colors.lift}"
-    textColor: "{colors.foreground}"
-    typography: "{typography.body}"
-    rounded: "{rounded.note}"
-    padding: "12px"
-  label-published:
-    backgroundColor: "{colors.ok-soft}"
-    textColor: "{colors.ok}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    height: "24px"
-  label-pattern:
-    backgroundColor: "{colors.warn-soft}"
-    textColor: "{colors.warn}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    height: "24px"
+  frame: "28px"
+  pill: "9999px"
+spacing:
+  gutter: "16px"
+  card-pad: "16px"
+  control-height: "40px"
+  control-compact: "32px"
+  rail-width: "208px"
+  side-pane: "360px"
 ---
 
-# Get Me Hired: Design System ("Dawn")
+# Get Me Hired: Design System ("Ink")
 
 | | |
 |---|---|
-| Status | Draft v0.1 |
-| Date | 2026-11-14 |
-| Covers | Every screen in [FRD.md](FRD.md) §10, light and dark |
-| Source | A smart-home dashboard concept, measured pixel by pixel ([Appendix A](#appendix-a-the-reference-measured)) |
+| Status | Draft v0.3 |
+| Date | 2026-11-29 |
+| Covers | Every screen in [FRD.md](FRD.md) §10, light and dark, and the CV page itself |
+| Source | A reference dashboard the owner chose (an education app: black rail, white sheet, round pastel cards), measured in [Appendix B](#appendix-b-the-reference-measured). Ink is the fourth skin of the Vxrcel house system, on the house fonts: Figtree, Mozilla Text and Cascadia Code. |
+| Replaces | Dawn, the app's first design system (2026-11-14). FRD D21. |
+| Built | The hunt half (Today, Board, Draft checker, History, Profile, Data, Settings, Welcome) runs on Ink today. The CV half is specified here and not built yet. |
 
-The tokens in the frontmatter and in [Tokens as CSS](#tokens-as-css) are the rules. The prose explains how to apply them. Requirement IDs such as FR-6.2 point to [FRD.md](FRD.md).
+The tokens in the frontmatter and in [Tokens as CSS](#tokens-as-css) are the rules. The prose explains how to apply them. Requirement IDs such as FR-6.2 point to [FRD.md](FRD.md). When the two files disagree, the FRD wins and this file is fixed to match.
 
 ## Overview
 
-Dawn is a calm dashboard system for people who aren't technical and who open the app once a day to answer one question: "who do I write to now?" (FR-6.1). It takes its structure from one reference dashboard and changes whatever that reference gets wrong for this product.
+Get Me Hired is opened once a day to answer one question: "who do I write to now?" (FR-6.1). Its second job is to fit one true CV to one job (FRD §6.11 to §6.19). Both should feel calm and exact: a black and white desk, and a little colour only where the colour says something.
 
-**Five decisions shape everything:**
+**Six decisions shape everything:**
 
-1. **One white frame, tonal cards.** The whole app sits in one rounded white frame. Cards are told apart by their fill, never by borders or shadows.
-2. **One ink.** A single navy-black (`#0B1325`) is the text, the icons, the main button and the toggle knob. There is no brand colour.
-3. **Selected means lighter.** The active row, tab or tile turns white and gains a soft shadow. Nothing is ever selected by turning a colour.
-4. **Round to press, square to quote.** Things you press or read as one fact are pills and circles. Facts you quote in an email (hooks) are the only near-square shape.
-5. **Colour is for meaning.** Hue appears only where the user must notice or act: fresh, verified, check first, failed.
+1. **Black and white are absolute.** The ground and the ink are `#000000` and `#FFFFFF`. Grey exists only as the two card steps and the two lighter text steps.
+2. **No lines.** No borders, dividers, rules, rings or `<hr>`, in the app or in the PDF. Surfaces are told apart by fill, space and radius. The one outline allowed is the keyboard focus ring. A test fails the build if a line class appears (`app/ink-rules.test.ts`).
+3. **Tint means something.** Four pale tints, and each has one meaning across the whole app. Lime: confirmed. Peach: check before you act. Lilac: changed or selected by you. Rose: failed, or can't be undone. No tint: not checked. Colour is never decoration, and it is never text.
+4. **Selected turns inverse.** The active tab, nav item or row takes the strongest opposite of the surface it sits on: black on white, white on black.
+5. **One inverse card per screen.** The card a screen is about is the only black one (white in dark): the Day card on Today, the job card in the workspace.
+6. **Counts, not scores.** Progress and coverage are shown as numbers. There is no ring, percent, gauge or grade anywhere (FRD D19).
 
-**Two motifs come from the product, not from decoration:**
+**What the reference gives, and what the app does with it:**
 
-- **The dawn gradient.** A cool lavender that warms to cream, on the one card that holds the day's main action. The hunt is a morning ritual.
-- **Dashed means unverified.** Anything the app couldn't confirm (a guessed address, an unknown age, unknown likes) has a dashed outline and no fill. The method's rule is "checked, not assumed", and the dashed line makes that visible.
-
-### What Dawn keeps, changes and drops
-
-| Reference | Dawn |
-|---|---|
-| White frame, 14px gutter equal to the frame padding | **Kept** |
-| Radius ladder 34 / 28 / 20 / 8, pills and circles | **Kept** |
-| Pearl, mist, white and slate surfaces | **Kept**, same hex values |
-| Navy pill button with uppercase label | **Kept**, one per view |
-| White selected row with soft shadow | **Kept** |
-| Red "Live" dot | **Kept** as the fresh dot, and for a running hunt |
-| Progress ring around a portrait | **Kept** as the freshness ring and the daily counter |
-| Callout cards with leader lines | **Kept** for hook notes, onboarding and empty states |
-| Icon-only rail | **Changed:** every item has a text label |
-| White text on the slate card (2.27:1) | **Changed:** ink text on slate (8.17:1) |
-| Grey captions `#67696D` (3.67:1 on mist) | **Changed:** `#4A4E58` (5.56:1 on mist) |
-| 11px captions, 13px body | **Changed:** 12px and 14px minimum |
-| Frosted glass over photos | **Changed:** plain translucent white over the gradient, with no blur |
-| Photography, portraits, product renders | **Dropped:** the app loads nothing from other sites (NFR-2) and stores the minimum about people (§13) |
-
-### Where each reference part lives in the app
-
-| Reference part | Its job there | In Get Me Hired |
+| In the reference | In the hunt half (built) | In the CV half (not built) |
 |---|---|---|
-| Frame and icon rail | App shell | The same shell. A bottom bar on phones |
-| "Rooms" card: gradient, rows, button at the bottom | Pick a scope, start the main action | **Day card:** today's counter, the groups of today's list, and **Run today's hunt** |
-| Row with icon chip and count ("3 device(-s)") | One item in a pick-one list | Today's groups ("Fresh posts, 7 people"), providers, sources, past runs |
-| Hero photo with "Live" pill and stat chips | Status at a glance | The Day card header: hunt status pill and count chips |
-| Device card: title, subtitle, toggle | One thing you can switch | Source cards, provider cards, settings groups |
-| Stat pills: chip, value, label | Facts about the thing | Lead facts: age, likes, round, pay, location |
-| Slate card | The device in focus | The card that needs attention now: a hunt in progress, an interrupted hunt |
-| Callouts on the vacuum | Explain an object | Hook notes on a lead. Annotated sample lead on Welcome |
-| Pill slider with value | Set a level | Daily target, follow-up delay, spending cap |
-| Round transport buttons | Quick actions | Copy address, open mail app, undo |
-| Circled "i" | Help | "Why?" explanations for labels and warnings |
+| Black rail with labelled icons, more items pinned to its foot | The rail: Today, Board, Draft checker, History, then Profile, Data and Settings at the foot | Applications and Bank join it |
+| A black feature card ("Your own education way") and the black "Your success" card with pale cards inside | The Day card: the day's count, its groups, and the one main action | The job card: company, role and coverage counts |
+| Pale class cards with a darker icon tile | Banners, check rows and hunt steps, tinted only by their meaning | Requirement cards, tinted by how well they are backed |
+| Pill tabs (Forum, To-do, Members) | Choice pills, Board status filters, the Day card's groups | Steps, inspector tabs |
+| Task rows with a tinted circle and a "Done" box | Group rows, provider rows, people in a lead | Change rows with Accept, and check rows |
+| The lilac range across calendar days | A Board column while a lead is dragged over it | The lilac band on a selected or changed line of the page |
+| The profile card | Not used. No photo of anyone, ever (FRD §13.1) | The person card in the Bank (a monogram) |
+| The pink dot on the bell | The signal dot: a fresh lead, a running hunt, storage that is not kept | A failed check on a step |
 
 ## Colors
 
 ### Roles
 
-| Token | Light | Dark | Use |
-|---|---|---|---|
-| `--band` | `#CFCCCD` | `#000000` | Behind the frame. Visible only on wide screens |
-| `--sheet` | `#FFFFFF` | `#0A0A0A` | The frame, the rail, side panels, dialogs |
-| `--card` | `#E7E6E9` | `#161616` | Default card ("pearl") |
-| `--card-nested` | `#D1D3D7` | `#222222` | Anything inside a card: stat pills, tags, secondary buttons ("mist") |
-| `--lift` | `#FFFFFF` | `#2E2E2E` | Selected rows, icon chips, hook notes, board tiles |
-| `--slate` | `#A9ACB6` | `#343434` | The one attention card per screen |
-| `--dawn` | `#D3DAE8` → `#DDDEE2` 30% → `#E7E5DA` 65% → `#F4EAD0` | `#242424` → `#272625` → `#2C2823` → `#33291C` | The Day card and the wizard card. Top to bottom |
-| `--foreground` | `#0B1325` | `#F2F2F2` | Text and icons |
-| `--ink-2` | `#4A4E58` | `#B8B8B8` | Secondary text, captions |
-| `--ink-3` | `#62666F` | `#8F8F8F` | Placeholders, dashed outlines, the off-state knob. Never body text |
-| `--border` | `rgb(11 19 37 / 0.12)` | `rgb(255 255 255 / 0.12)` | Hairlines |
-| `--primary` | `#0B1325` | `#F2F2F2` | Main button, toggle knob, tier A chip |
-| `--primary-foreground` | `#FFFFFF` | `#0A0A0A` | Text on `--primary` |
-| `--glass` | `rgb(255 255 255 / 0.6)` | `rgb(255 255 255 / 0.1)` | Chips on the dawn and slate cards |
-| `--ring` | `#0B1325` | `#F2F2F2` | Focus ring |
+Light is drawn first, because the reference is light. Dark mirrors it on pure black. The app follows the system setting and has a setting for it (FR-10.5).
 
-### Meaning colours
-
-Each one has exactly one meaning. Each is always paired with an icon and a word, so nothing depends on colour alone.
-
-| Token | Light | Dark | Means | Appears as |
+| Role | Utility | Light | Dark | Used for |
 |---|---|---|---|---|
-| `--signal` | `#D05251` | `#E4716F` | Happening now, and hours matter | A dot or a ring. Never text, never a fill |
-| `--signal-ink` | `#A3302E` | `#F29A97` | The same, when it must be text ("4h old") | Text |
-| `--ok` / `--ok-soft` | `#1B6B45` / `#D9EDE1` | `#6CCB98` / `#16382B` | Confirmed | Published label, key test passed, Replied, Call and Offer counts |
-| `--warn` / `--warn-soft` | `#7A4F00` / `#F5E6C4` | `#E6B655` / `#3A2E12` | Check before you act | Pattern label, "Verify before sending", follow-up due, storage warnings, cap nearly reached |
-| `--critical` / `--critical-soft` | `#A8261D` / `#F7DCD9` | `#F28B83` / `#42201E` | Failed, or can't be undone | Key errors, provider down, Delete everything |
+| Ground | `bg-background` | `#FFFFFF` | `#000000` | The sheet everything sits on. Also a block inside a card that holds its own controls |
+| Card | `bg-card` | `#F4F4F4` | `#141414` | Cards, panes, the bottom bar |
+| Nested | `bg-card-nested` | `#E9E9E9` | `#1F1F1F` | Anything inside a card: fields, secondary buttons, tags, quotes, banners |
+| Well | `bg-well` | `#F4F4F4` | `#000000` | The area behind the CV page |
+| Rail | `on-rail` | `#000000` | `#141414` | The navigation rail. Its text is white in both themes |
+| Float | `on-float` | `#FFFFFF` | `#1F1F1F` | Menus, dialogs, the side panel, toasts, the save bar |
+| Ink | `text-foreground` | `#000000` | `#FFFFFF` | Primary text and icons |
+| Ink 2 | `text-ink-2` | `#555555` | `#ABABAB` | Secondary text, labels, counts, idle icons |
+| Ink 3 | `text-ink-3` | `#808080` | `#7A7A7A` | Placeholders, disabled, meta only |
+| Inverse | `bg-inverse`, `text-inverse-foreground`, `on-inverse` | `#000000`, `#FFFFFF` | `#FFFFFF`, `#000000` | The main action, the selected thing, the one inverse card |
+| Signal | `bg-signal` | `#FF4386` | `#FF4386` | A dot. Nothing else. |
+
+### Tints
+
+The same values in both themes. In dark they sit on black, the way the pale cards sit inside the black card in the reference.
+
+| Tint | Fill | Deeper tile | Means | Mark | In the hunt half | In the CV half |
+|---|---|---|---|---|---|---|
+| Lime | `#F8FBEA` | `#E7EBD4` | Confirmed | Check | A Published address. A saved key that passed its test. A hunt step that is done. A draft check that passed | Backed by a fact. A check passed. A knockout is fine |
+| Peach | `#FFF0E3` | `#F0DBCA` | Check before you act | Half circle, or the warning triangle on a banner | A Pattern address. A follow-up that is due. A warning banner: storage, a hunt that stopped. A problem the draft checker found | Partly backed. A warning. "Check this" |
+| Lilac | `#FDF3FE` | `#EDDCEE` | Changed or selected by you | Pencil, or none | The Board column a dragged lead is over | Changed in this version. Selected on the page. Reworded |
+| Rose | `#FFE8EF` | `#FFD0DF` | Failed, or can't be undone | Cross, or the warning triangle on a banner | A failed save, key or hunt step. A field that is not valid. Delete buttons in a confirm dialog | A check failed. A knockout is likely to block |
+| None | `bg-card` | `bg-card-nested` | Not checked. No proof | Hollow circle | A Guess address. An unknown age, likes or pay. A draft check that needs the AI key | A gap |
+
+Utilities: `bg-tint-lime`, `bg-tint-lime-deep`, and the same for `peach`, `lilac` and `rose`. A tinted surface also takes the `on-tint` class, which makes everything inside it black in both themes.
+
+"Not checked" has no colour. It is not an error. It is an honest empty space (FRD §4, principles 2 and 7). It replaces Dawn's dashed outline, which was a line.
+
+### Surfaces set the roles again
+
+A surface that is not the ground carries one class, and everything inside it reads the same role names with the right values. A button, a tag, `text-ink-2` or the focus ring needs no extra class on a black card, a tint or the rail.
+
+| Class | On | Inside it |
+|---|---|---|
+| `on-inverse` | The one inverse card, a selected row | The other theme's palette. An `on-inverse` inside an `on-inverse` is the ground again, which is how a selected row looks inside the Day card |
+| `on-tint` | A tinted card, banner or pill | Black text, `#555555` secondary text, nested fills as 7% black |
+| `on-rail` | The rail | White text, secondary text at 70% white, a white active pill |
+| `on-float` | A menu, dialog, panel or toast | The theme's own palette, one step up in dark, and the one shadow in the system |
+
+Scopes do not nest deeper than one inverse inside another.
+
+### The page
+
+The CV page keeps its own colours in both themes. They are the PDF's colours, not the app's.
+
+| Role | Value | Used for |
+|---|---|---|
+| `paper` | `#FFFFFF` | The sheet |
+| `paper-ink` | `#000000` | All text on the CV |
+| `paper-meta` | `#555555` | Dates, stack lines, taglines |
+
+Nothing else is ever printed. The lilac band on a selected or changed line is drawn by the app on a layer above the PDF and is never exported.
 
 ### Rules
 
-1. **Hue budget.** A screen in its resting state shows no hue except fresh dots and contact labels. If a third coloured thing appears, it must be one of the meanings above.
-2. **Coral is a dot or a ring.** Red text or a red outline always means `--critical`. This keeps "fresh" and "failed" apart by shape as well as shade.
-3. **The fresh dot sits on white.** On mist it reaches only 2.80:1. Inside a mist pill, put it in a white chip, as the reference does with its "Live" pill.
-4. **Slate carries `--foreground` only.** Secondary text fails on it (3.67:1). Put secondary content in a `--glass` or `--lift` chip.
-5. **Meaning text sits on its own soft fill, or on sheet, card or lift.** Never directly on mist: `--ok` fails there (4.33:1), and one rule for all three is easier to keep.
-6. **One dawn card and one slate card per screen, at most.**
-7. **The dark theme is black and shades of black** (the owner's choice, 2026-11-14). The greys are neutral, with no blue in them, and the band behind the frame is true black. It follows the same ladder: each step up is lighter (sheet, card, nested, lift). The main button flips to pale with near-black text. The meaning colours keep their hue. The one other tint is a faint warm glow at the bottom of the dawn card. Dark slate is set so that secondary text in a `--glass` chip on it still passes (4.61:1).
-
-All pairs above were computed against WCAG 2.2. The numbers are in [Appendix B](#appendix-b-contrast-results).
+1. **No raw colours in components.** Roles only.
+2. **A tint is a fill behind black text.** Never coloured text, never a coloured icon, never a coloured line.
+3. **A tint is never the only sign.** Each tinted thing also carries its mark and its word (NFR-1). This matters most in light, where a tint against the white sheet measures only about 1.1:1 ([Appendix A](#appendix-a-contrast-results)).
+4. **Four tints, four meanings.** No tint is used for a category, a chart series, an avatar or a mood.
+5. **The signal is a dot.** It marks "needs you now": a fresh lead whose hours matter, a hunt that is running, storage the browser may clear, a failed check. It always sits next to a number or a label, and it pulses only while a hunt runs.
+6. **`ink-3` is never text someone must read.** Labels, counts, dates and sources use `ink-2`.
+7. **Statuses are not coloured by mood.** A lead's status, a tier and an application's status use the grey ladder. `rejected` is not rose and `offer` is not lime.
+8. **Links in running text keep their underline.** With no coloured text and no lines, nothing else would mark a link (WCAG 1.4.1). It is text decoration on a word, the one exception the FRD's accessibility rule forces.
 
 ## Typography
 
-| Family | Use | Licence |
+Three faces, three jobs. No fourth font.
+
+| Face | Utility | Job |
 |---|---|---|
-| **Figtree** (variable, 300–900) | Big, bold text: the `display` and `title` styles | SIL OFL 1.1 |
-| **Poppins** (400, 500, 600, 700) | Smaller text: the `label`, `body`, `caption` and `action` styles | SIL OFL 1.1 |
-| **Geist Mono** | Email addresses, URLs, post IDs, reason codes | SIL OFL 1.1 |
-| **Dawn Numerals** | Not a font of its own: the name the CSS gives to Figtree's digits (0 to 9) alone. Used for numbers that must keep their width, see the rules below | Figtree's |
+| Figtree | `font-display` | Titles, card names, buttons, tabs, eyebrows, readouts, big numerals |
+| Mozilla Text | `font-sans` | Everything read as prose: what a company does, hooks, help, form fields |
+| Cascadia Code | `font-mono` | Real data only: email addresses, the typed delete word, run reports, the parsed view, ids, file names |
 
-The reference uses one geometric sans for everything. Dawn uses two (the owner's choice, 2026-11-14): Figtree for headings, company names and the big counter, and Poppins for everything at 14px and below. Addresses are set in a mono face for a practical reason: in a geometric sans, `l`, `I` and `1` look alike, and the user copies these addresses into real emails. In Poppins, `l` and `I` are the same stroke.
+Addresses are set in the mono face for a practical reason: `l`, `I` and `1` must not look alike in an address the user copies into a real email. Mozilla Text is also the first font to try for the PDF (FRD §19, question 6), so the app's body text and the printed page share one face.
 
-| Style | Size / line | Face and weight | Use |
-|---|---|---|---|
-| `display` | 28 / 32 | Figtree 600, -0.01em | Wizard headings, the big counter ("6 of 20") |
-| `title` | 18 / 24 | Figtree 600 | Card titles, company names |
-| `label` | 14 / 20 | Poppins 600 | Row titles, values, secondary buttons |
-| `body` | 14 / 22 | Poppins 400 | Sentences: what a company does, hooks, help |
-| `caption` | 12 / 16 | Poppins 500 | Text under a title, pill labels, tags. In `--ink-2` |
-| `action` | 12 / 16 | Poppins 700, uppercase, 0.06em | The primary button only |
-| `data` | 13 / 20 | Geist Mono 400 | Addresses, URLs, IDs |
+| Style | Utility | Face | Size | Weight | Tracking | Case | Used for |
+|---|---|---|---|---|---|---|---|
+| Title | `type-title` | Figtree | 24px | 600 | -0.01em | Sentence | One per screen |
+| Numeral | `type-numeral` | Figtree | 28px | 600 | -0.01em | | The day's count, coverage counts |
+| Card title | `type-card-title` | Figtree | 15px | 600 | normal | Sentence | Card names, company names, monograms |
+| Button | `type-button` | Figtree | 13px | 600 | normal | Sentence | Buttons, pill tabs, rail items |
+| Eyebrow | `type-eyebrow` | Figtree | 11px | 600 | 0.12em | Upper | Group names inside a card (PEOPLE, WHY IT FITS), the wizard's step line |
+| Readout | `type-readout` | Figtree | 11px | 600 | 0.08em | Upper | Counts and states in a row: `1 OF 3 EMAILED`, `HUNTED 08:12`, `PUBLISHED`, `NO KEY` |
+| Body | `type-body` | Mozilla Text | 14px | 400 | normal | Sentence | Default text |
+| Body strong | `type-body-strong` | Mozilla Text | 14px | 600 | normal | Sentence | Field labels, a person's name, a row's title |
+| Small | `type-small` | Mozilla Text | 12.5px | 400 | normal | Sentence | Help lines, reason lines, tags, the bottom bar |
+| Data | `type-data` | Cascadia Code | 12px | 400 | normal | As is | Addresses, reports, the parsed view, file names, ids |
 
 Rules:
 
 - **Sizes are in `rem`.** The Text size setting (FR-10.5) sets the root to 100%, 112.5% or 125%. Controls use `min-height`, so they grow with the text.
-- **12px is the floor.** Nothing is smaller, in any state.
-- **Sentence case everywhere.** Uppercase is for the primary button alone, and that label is 4 words or fewer.
-- **Numbers that line up or change** (counters, costs, ages, table columns) use `font-variant-numeric: tabular-nums`. Poppins has no tabular figures, so in those places the digits alone are set in Figtree, through the Dawn Numerals face and the `--font-numeric` token (the `.tabular` class does both). The two faces have the same capital height, so the digits sit level with the words.
-- **Two weights do most of the work:** 400 for sentences, 600 for names and values. 500 is for captions and 700 for the primary button.
+- **Weights are 400, 500 and 600.** Nothing bolder.
+- **Every number that lines up or changes is tabular.** Numeral and Readout are tabular by themselves. In body text the `.tabular` class sets the digits alone in Figtree, through the Ink Numerals face, so a count keeps its width.
+- **Nothing under 11px.** The 11px styles are always uppercase and tracked.
 - **Body lines stop at 68 characters.**
 - **Inputs are 16px on phones,** so iOS doesn't zoom the page on focus.
-- **Ship the Latin Extended subset.** Founders' names carry accents (for example "š", "ä", "ý"), and a fallback glyph in the middle of a name looks like a bug.
+- **Ship the Latin Extended subset.** Founders' names carry accents, and a fallback glyph in the middle of a name looks like a bug.
+- **Fact text is shown exactly as it will print.** No ellipsis where a fact is being checked: a fact you can't read whole is a fact you can't check.
+- **Copy:** short words, sentence case outside the uppercase styles, no em dashes (NFR-9).
+
+The fonts are served from the app (NFR-2), from `assets/fonts/`, with `font-display: swap`. They are the variable files from the Fontsource packages. Only weights 400 to 600 are used.
 
 ## Layout
 
+The diagrams below map areas. The box characters are not borders: nothing in the app is outlined.
+
 ### Shell
 
-| Part | 1024px and up | Under 1024px |
-|---|---|---|
-| Frame | Floats on `--band` with a gutter-wide margin, radius 34px, max width 1600px | Fills the screen, radius 0 |
-| Navigation | Left rail, 104px wide, on `--sheet`, no border | Bottom bar, 64px tall, up to 5 items. Once there are more (Draft checker, History), it shows 4 plus "More" |
-| Rail order | Today, Board, Draft checker, History. Then pinned to the bottom: Profile, Data and backup, Settings | Today, Board, Draft checker, More |
-| Rail dividers | A 20px-wide hairline between groups, not between every item | None |
+```
+┌─────────────┐
+│ Get Me Hired│   Board
+│             │   Every lead, from found to offer.
+│ ▣ Today     │
+│ ▢ Board     │   ┌───────────────────────┐   ┌───────────────────────┐
+│ ▢ Drafts    │   │                       │   │                       │
+│ ▢ History   │   │        cards          │   │        cards          │
+│             │   │                       │   │                       │
+│ ▢ Profile   │   └───────────────────────┘   └───────────────────────┘
+│ ▢ Data      │
+│ ▢ Settings  │
+│ NO KEY      │
+│ STORAGE … ● │
+└─────────────┘
+```
+
+- **Rail (1024px and up):** 208px, a rounded panel (28px corners) set 8px in from the window edge, and it stays in view. Black in light, `#141414` in dark. The app's name, then Today, Board, Draft checker and History. At the foot: Profile, Data and Settings. Each item is an icon with a text label, at 70% white when idle. The active item is a white pill with black text, one shared pill that slides between items.
+- **Rail foot:** readouts for the key (`NO KEY`, `KEY SAVED` or `KEYS LOCKED`), the storage (`STORAGE KEPT`, or `STORAGE NOT KEPT` with the signal dot) and, when there is no connection, `OFFLINE` with the dot. The offline banner from FRD §10.2 still shows at the top of the screen.
+- **Screen:** fills the rest on the ground colour, 1600px wide at most. Each screen opens with its title and one line of help. Cards sit 16px apart. Space separates groups; nothing is ruled off.
+- **Under 1024px:** a bottom bar, 64px tall, on a `bg-card` strip: Today, Board, Draft checker and More. More opens a floating menu with History, Profile, Data and Settings. The active item is an inverse tile.
+- **Every screen works from 360px wide** (NFR-8).
 
 ### Grid
 
-| Width | Columns | Gutter | Card padding |
-|---|---|---|---|
-| 1024px and up | 4 | 14px | 20px |
-| 640–1023px | 2 | 12px | 20px |
-| Under 640px | 1 | 10px | 16px |
+| Width | Gutter | Card padding |
+|---|---|---|
+| 640px and up | 16px | 16px |
+| Under 640px | 12px | 16px |
 
-- **The frame padding equals the gutter.** The space between two cards and the space between a card and the frame edge are always the same.
-- **Spans in a row add up to 4.** The reference uses 3 + 1 and 2 + 1 + 1.
-- **Spacing steps:** 4, 8, 12, 14 (gutter), 20 (card), 28 (between sections in a card).
-- **The row inset.** A row pill starts 14px from the card edge, and its icon chip starts 6px inside the pill. The chip therefore lines up with the card title at 20px. Keep that line.
-- **Every screen works from 360px wide** (NFR-8).
+Spacing steps: 4 (rows inside a card), 8, 12, 16 (between cards), 24 (between groups).
 
-### Screen recipes
+### Screen recipes: the hunt half (built)
 
 **Today**, at 1024px and up:
 
 ```
 ┌──────┬────────────────────────────────────────────┬────────────────┐
-│ rail │ [slate] Hunt in progress (only while it    │ [dawn] Today   │
-│      │         runs or was interrupted)           │  ◔ 6 of 20     │
-│      ├────────────────────────────────────────────┤  ● Hunted 08:12│
-│      │ [pearl] Lead card 1: follow-up due         │ ────────────── │
-│      ├────────────────────────────────────────────┤  Follow-ups  3 │
-│      │ [pearl] Lead card 2: fresh post, tier A    │ (Fresh posts 7)│
-│      ├────────────────────────────────────────────┤  Just raised 9 │
-│      │ [pearl] Lead card 3 …                      │  Community   6 │
-│      │                                            │                │
-│      │ span 3, one column, in rank order          │ [RUN TODAY'S   │
-│      │                                            │  HUNT]         │
-│      │                                            ├────────────────┤
-│      │                                            │ [pearl] Backup │
+│ rail │ Hunt in progress (only while it runs)      │ ■ Today        │
+│      ├────────────────────────────────────────────┤   HUNTED 08:12 │
+│      │ Banners: hunt result, interrupted hunt,    │   6 of 20      │
+│      │ backup reminder, sample data               │   ▪▪▪▪▪▪▫▫▫▫▫▫ │
+│      ├────────────────────────────────────────────┤  (Everyone  20)│
+│      │ Lead card 1: follow-up due                 │   ▨ Follow-ups │
+│      ├────────────────────────────────────────────┤   Fresh posts  │
+│      │ Lead card 2: fresh post, tier A            │   Just raised  │
+│      │                                            │   Community    │
+│      │ span 3, one column, in rank order          │ [Run today's   │
+│      │                                            │  hunt]         │
 └──────┴────────────────────────────────────────────┴────────────────┘
+  ■ the one inverse card   ▨ peach chip: a follow-up is due
 ```
 
 - The ranked list is **one column**. Two columns would break the reading order of a ranked list.
-- The Day card has the reference's "Rooms" anatomy: title and help, a hairline, pick-one rows, and the main button at the bottom. It stays in view while the list scrolls.
-- Under 1024px the Day card becomes a strip at the top (counter, status, button). Its rows become a line of chips that scrolls sideways.
+- The Day card stays in view while the list scrolls. Under 1024px it comes first, and its groups become a line that scrolls sideways.
 
-| Screen | Recipe | Dawn card | Slate card | Primary button |
-|---|---|---|---|---|
-| Welcome, Connect a provider | No rail. One centred column, 560px max | The step card | None | CONTINUE |
-| Your profile | One column of pearl group cards, 760px max, each with a card header and a hairline. A save bar stays in view at the bottom: the save state in words, then the button. It is a pearl card with `--shadow-overlay` and a 1px `--border` line | None | None | SAVE PROFILE |
-| Today | 3 + 1, as above | Day card | Hunt in progress | RUN TODAY'S HUNT |
-| Board | Columns are pearl cards, 300px wide, scrolling sideways. Leads are white tiles. Under 768px: a list grouped by status (FR-6.14) | None | None | None |
-| Lead detail | Side panel, 480px, on `--sheet`. Full screen under 640px | None | None | MARK AS EMAILED, for the next person not yet emailed |
-| Hunt | The slate card at the top of Today | Day card | The progress card | None while running. Cancel is a secondary button |
-| Run report, History | One column of pearl cards, span 4. Runs are rows | None | None | None |
-| Draft checker | 2 + 2: paste box, then the 6 checks | None | None | CHECK MY DRAFT |
-| Settings, Data and backup | Two columns of pearl group cards | None | None | None. Changes save as they're made |
+| Screen | Recipe | Inverse card | Main action |
+|---|---|---|---|
+| Welcome | No rail. One centred card, 560px max, three steps | The step card | Continue, then Get started |
+| Today | 3 + 1, as above | The Day card | Run today's hunt |
+| Hunt | A plain card at the top of Today, its title beside a pulsing signal dot | The Day card | None while running. Cancel is a secondary button |
+| Board | A filter card, then one card per status, 300px wide, scrolling sideways. Leads are tiles in the ground colour. Under 768px the columns stack (FR-6.14) | None | None |
+| Lead detail | A side panel, 480px, floating over the right of the screen. Full width on phones | None | Mark as emailed, for each person |
+| History | One column of cards, 860px max. Each run is a card with its report | None | None |
+| Draft checker | Two columns: the paste box, then the 6 checks | None | Check my draft |
+| Your profile | One column of group cards, 760px max. A save bar floats at the bottom: the save state in words, then the button | None | Save profile |
+| Settings, Data and backup | Two columns of group cards | None | None. Changes save as they're made |
+
+### The workspace (CV half, not built)
+
+The main screen. Three columns that stay put for the whole application (FR-16.1).
+
+```
+  APPLICATION 014                                                   Draft
+  Acme · Frontend Engineer                                        [ Export ]
+  (Job) (Fit) (Evidence) (Tailor) (Check) (Export)
+
+┌────────────────────┐  ┌──────────────────────────────┐  ┌────────────────────┐
+│ ■ Acme             │  │ ░░░░░░░░░░ well ░░░░░░░░░░░░ │  │ (Evidence)(Changes)│
+│ 6 of 8 musts backed│  │ ░ ┌──────────────────────┐ ░ │  │ (Checks)           │
+│                    │  │ ░ │ Ada Okoro            │ ░ │  │                    │
+│ ▨ Check this: 4h   │  │ ░ │ Frontend Engineer    │ ░ │  │ Strong React and   │
+│   overlap with PT  │  │ ░ │                      │ ░ │  │ TypeScript         │
+│                    │  │ ░ │ Experience           │ ░ │  │ "5+ years building"│
+│ MUSTS              │  │ ░ │ Acme                 │ ░ │  │                    │
+│ ▤ React, TS      ✓ │  │ ░ │▒• Wrote most of…  ▒▒│ ░ │  │ ▤ Post composer… ✓ │
+│ ▤ Real-time UI   ✓ │  │ ░ │ • Live notific…     │ ░ │  │ ▤ Live notific…  ✓ │
+│ ▨ Design systems ◐ │  │ ░ └──────────────────────┘ ░ │  │ + Add a fact       │
+│ □ GraphQL        ○ │  │ ░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │  │                    │
+│ NICE TO HAVE       │  │      1 of 1 · A4 · 22 lines  │  │ 7 OF 22 LINES      │
+└────────────────────┘  └──────────────────────────────┘  │ CHANGED            │
+                                                          └────────────────────┘
+  ■ inverse card   ▤ lime   ▨ peach   □ no tint   ▒ lilac band on the page
+```
+
+| Part | Width | Holds |
+|---|---|---|
+| **Header** | Full | An eyebrow (`APPLICATION 014`), the title (company and role), the status chip, and the one main action |
+| **Step pills** | Full | Six steps as a pill tab row. The current one is inverse. A done step shows a check. A step with a problem shows a signal dot and its count. |
+| **Job column** | 360px, min 320px | The job card (inverse). Knockouts. Then requirement cards in groups (musts, nice to have, duties), each group under an eyebrow with its counts. A toggle swaps the list for the post's text with every quote marked. |
+| **Page** | Fills, min 480px | The well, with the live PDF centred at fit-width up to 100% zoom. Under it: page count, page size, line count. |
+| **Inspector** | 360px, min 320px | Pill tabs: Evidence, Changes, Checks. The foot always shows the change count (FR-14.10). |
+
+Behaviour:
+
+- **Steps follow the work, they do not lock it.** A step moves focus to the column and tab where that work happens. Any step can be opened at any time. Export is the only gated one: a failed check blocks it until it is fixed or waived (FRD §6.17).
+- **Selection links the columns.** Selecting a requirement turns its card inverse, lays the lilac band on its lines on the page, and opens its facts in Evidence. Selecting a line on the page shows its fact and turns its requirements inverse (FR-16.2).
+- **The main action changes with the step,** and there is only one: "Build brief", "Map evidence", "Tailor", "Run checks", "Export".
+- **Columns use container queries.** Under 1280px the inspector becomes a drawer over the right side of the page. Under 900px the three columns become three pill tabs (Job, Page, Inspector) and the main action sits in a sticky strip at the bottom.
+
+### Screen recipes: the CV half (not built)
+
+**Applications (home).** The title, a "New application" pill (the main action), a filter row (status pills, the search pill), then application cards in a grid of two columns, one on narrow screens. Each card: company and role, status chip, coverage readout, touch level, created date, next action. The whole card is one click target. A second group under its own eyebrow lists leads that have no application yet, each with a signal dot (FR-12.10). The board view (P1) has one column per open status. A summary card in the reference's "Your success" shape (inverse, with counts inside) comes later, and shows counts only (FR-19.6).
+
+**New application (intake).** The workspace with only its centre filled: one pill field for a link, one large rounded box for pasted text, and one line saying which links can be read directly (Greenhouse, Ashby, Lever). After the text arrives, the job column fills and the page appears with the master CV.
+
+**Bank.** Two columns. Left: roles and projects as cards, each with its fact count. Right: the selected entry's fields and its facts as cards in print order. A pill tab row at the top: Entries, Skills, Person, Import. The Person tab opens with the person card: a monogram in an inverse squircle, the name, the headline, and the links. Import shows suggested facts as cards with keep, edit and drop, and conflicts as conflict cards (FR-11.6, FR-11.7). A readout at the top counts the bank, in this shape (the numbers here are made up): `9 ROLES · 7 PROJECTS · 84 FACTS · 31 SKILLS · 3 NO PROOF`.
+
+**Settings** gains the CV defaults and voice (FR-10.6, FR-10.7) as two more cards. **Welcome** keeps its three steps.
+
+### States
+
+The full list is in FRD §10.2. How each kind looks:
+
+| State | Design |
+|---|---|
+| Nothing to show | A centred card: a squircle tile holding the hollow circle, a card title, one line of help, one button. It never shows sample or invented leads |
+| No key | The rail readout says `NO KEY`. Today's button is off, and the line under it says why. No banner, no nagging |
+| Hunt running | A plain card with a pulsing signal dot beside its title, the steps, and `KEPT 14 · DROPPED 31` as a readout |
+| Hunt stopped partway, storage warning | A peach banner with the warning triangle in a deeper tile, one sentence, and its buttons |
+| Something failed | A rose banner, or a rose card for a whole screen that could not load. It names the cause |
+| Offline | A plain banner at the top, and `OFFLINE` with the signal dot in the rail foot |
+| Storage not kept | `STORAGE NOT KEPT` with the signal dot in the rail foot, and a peach banner on the Data screen |
+| Working on a CV (not built) | The main action shows a small spinner and a verb ("Reading the post"). The page never blanks: the last render stays until the next is ready |
+| Guard dropped something (not built) | A quiet chip in the inspector foot: `3 DROPPED`, with a signal dot. It opens the list with a reason per item (FR-15.7) |
+| Check failed (not built) | The Check step pill shows a signal dot and the count. The row is rose, names the reason, and has a "Show me" link |
 
 ## Elevation & Depth
 
-Dawn is flat. Depth comes from tone: band, then sheet, then card, then mist or lift.
+- **Flat.** Ground, card, nested: three fills. No card has a shadow or a border.
+- **Space is the divider.** Groups are 24px apart, cards 16px, rows inside a card 4px. Where a list needs rows told apart, each row is its own rounded fill.
+- **A block that holds its own controls steps back to the ground colour.** A person in a lead card, a tile on the Board and an entry in the do-not-contact list are `bg-background` inside a `bg-card` card, so the nested buttons inside them can still be seen.
+- **Shadows mark only what floats:** menus, dialogs, the side panel, the toast and the save bar carry the one shadow, through `on-float`. They can't use a border, so the shadow is how they separate from what is under them. In dark, a float also steps up to `#1F1F1F`, with its own card and nested steps above that.
+- **A scrim** sits behind a dialog or the side panel: 28% black in light, 60% in dark.
+- **The CV page needs neither.** In light it is white on the grey well. In dark it is white on black.
 
-| Token | Value (light) | Used by |
-|---|---|---|
-| `--shadow-lift` | `0 6px 18px -8px rgb(11 19 37 / 0.18)` | The selected row, a tile being dragged |
-| `--shadow-overlay` | `0 24px 60px -20px rgb(11 19 37 / 0.35)` | Side panel, dialog, menu, toast |
-| Scrim | `rgb(11 19 37 / 0.28)` | Behind a side panel or dialog |
-
-- Cards have no shadow and no border.
-- In the dark theme shadows barely show, so overlays also get a 1px `--border` line.
-- **No `backdrop-filter` anywhere.** The reference blurs chips over a photo. Dawn's chips sit on a smooth gradient, so translucent white looks the same and costs nothing with 5,000 leads on screen (NFR-6).
+Z order, low to high: page, page highlight layer, columns, drawer, sticky strip, bottom bar, popover, dialog, toast.
 
 ## Shapes
 
-| Radius | Token | Used by |
-|---|---|---|
-| 34px | `--radius-frame` | The app frame |
-| 28px | `--radius-card` | Cards, the side panel's inner corners, dialogs |
-| 20px | `--radius-tile` | The active rail tile, board tiles, banners, text areas |
-| 8px | `--radius-note` | Hook notes and callouts |
-| 999px | `--radius-pill` | Buttons, rows, pills, tags, single-line inputs, toggles, sliders |
-
-- **Three shapes for three jobs.** Rounded rectangles hold things. Pills are pressed or read as one fact. Circles hold one icon or one letter.
-- **The 8px note is the only near-square shape.** It marks text that is a quoted fact. A card's radius minus its padding gives the same number (28 − 20 = 8), so a note sits naturally in a card's corner.
-- **Hairlines are 1px `--border`,** and appear in three places only: under a card header, between rail groups, and as leader lines from a callout.
-- **Dashed, 1px, `--ink-3`:** unverified values. Nothing else is dashed.
+- **Round.** Cards 20px. The rail 28px. Blocks and tiles inside a card, text areas and icon tiles 12px. Buttons, tabs, single-line fields, rows and chips are pills. Icon buttons are circles.
+- **Icon tiles are 36px squircles** with 12px corners. A lead's monogram tile is 44px.
+- **Controls are 40px tall** at least, 32px in dense places. Icon buttons are 40px circles. WCAG 2.2 asks for 24px.
+- **The CV page has 2px corners.** Paper is not a card.
+- **Filled or empty carries meaning.** A tinted fill always means the tint's meaning. Never tint something for looks.
 
 ## Components
 
-Sizes are minimums. Every interactive part has these states:
+Sizes are minimums, so they grow with the Text size setting. Every interactive part has these states:
 
 | State | Treatment |
 |---|---|
-| Hover | One step on the tonal ladder (mist darkens slightly, a row gains `--glass`) |
-| Pressed | Scale 0.98 |
-| Focus (keyboard) | 2px `--ring` outline with a 2px gap in the ground colour |
-| Selected | `--lift` fill, `--shadow-lift`, title stays `label` weight, `aria-current` or `aria-selected` set |
-| Disabled | 45% opacity, no pointer events, and a caption that says why |
+| Hover | One step on the fill ladder: no fill to nested, or a filled control slightly darker |
+| Pressed | Scale 0.98 on pills, 0.95 on circles |
+| Focus (keyboard) | A 2px ring with a 2px gap, in the ink of the surface it sits on. The only outline in the system |
+| Selected | Inverse fill and text, plus a check icon where the choice is one of several pills. `aria-current`, `aria-pressed` or a real radio input set |
+| Disabled | 45% opacity, no pointer events, and a line that says why |
 
 ### Controls
 
-| Component | Size | Spec |
-|---|---|---|
-| **Primary button** | 46px tall, pill | `--primary` fill, `action` text, optional 16px icon on the left. Full width in a narrow card. **One per view** |
-| **Secondary button** | 46px tall, pill | Mist fill, `label` text, sentence case |
-| **Quiet button** | 36px tall | No fill, `label` text, underline on hover. For "Why?" and "Undo" |
-| **Destructive button** | 46px tall, pill | `--critical` fill with white text (7.09:1). Only inside a confirm dialog |
-| **Icon button** | 44px circle | Mist fill, 20px icon. Always has a tooltip and an accessible name |
-| **Toggle** | 42 × 26px, 20px knob | On: white track, `--primary` knob on the right. Off: mist track, `--ink-3` knob on the left. A visible "On" or "Off" caption sits beside it. On the sheet, where a white track would vanish, the track gains a 1px `--border` line |
-| **Slider** | 60px tall, pill | The filled part is `--lift`, the rest is mist (`--glass` on the slate card). A 2px `--foreground` line is the handle. The value is written inside, in `label`. Arrow keys move it by one step |
-| **Text input** | 46px tall, pill | `--lift` fill on a card, mist fill on the sheet. `--ink-3` placeholder. The label sits above, always visible |
-| **Key field** | As text input | `data` font, hidden by default, with show, paste and Test buttons (FR-2.4) |
-| **Chip field** | As text input | For lists, such as roles and skills. Chosen items sit above the input as 36px mist pills in `label`, each with a 28px remove button. Enter or a comma adds an item. Below the help caption, "Ideas:" and 32px white pills with a plus icon, in `caption`, add an example with one tap (FR-3.4) |
-| **Choice pills** | 46px tall, pill | One pick from a few options, such as "Remote only". Mist when off. When on: `--lift` fill, `--shadow-lift` and a check icon, so the choice never rests on colour alone. A real radio input inside each, so arrow keys work |
-| **Text area** | Radius 20px | The Draft checker's paste box and lead notes |
+| Control | Spec |
+|---|---|
+| **Main action** | `min-h-10 rounded-pill bg-inverse px-5 text-inverse-foreground`, Button style, with an optional leading icon. One per view. Inside the inverse card it is white |
+| **Secondary button** | `min-h-10 rounded-pill bg-card-nested px-5`, Button style. Most buttons sit inside a card, so nested is their fill |
+| **Quiet button** | No fill, Button style, underline on hover. For "Undo", "Delete" and "Don't contact" beside a stronger button |
+| **Destructive button** | `bg-tint-rose-deep` with black text. Only inside a confirm dialog |
+| **Icon button** | `size-10 rounded-full bg-card-nested`, icon 18px. Always has a tooltip and an accessible name |
+| **Pill choice** | A row of pills. Idle: no fill, `text-ink-2`. Picked: `bg-inverse text-inverse-foreground` and a check icon. A real radio input inside each, so arrow keys work. Used for follow-ups, run on open, sources, theme, text size and the remote preference |
+| **Field** | `min-h-10 rounded-pill bg-card-nested px-4`, Body style, with a visible label above it. Text areas use 12px corners. Not valid: the field turns rose, and a line under it starts with the cross and gives the reason. No border in any state |
+| **Key field** | A field in Data style, hidden by default, with show, paste and Test (FR-2.4) |
+| **Chip field** | For lists such as roles and skills. Chosen items sit above the field as 36px nested pills, each with a remove button. Enter or a comma adds an item. Under the help line, "Ideas:" and nested pills with a plus icon add an example with one tap (FR-3.4) |
+| **Select** | A nested pill with the browser's own arrow |
+| **Checkbox** (CV half, not built) | The reference's box, drawn as an icon: an empty rounded square at icon stroke weight in `ink-2`, or an inverse filled square with a tick. It is a glyph, not a border. |
+| **Accept / Undo** (CV half, not built) | A checkbox labelled "Accept" on each change row, as the reference's "Done". Unticking it is undo. |
+| **Touch level** (CV half, not built) | A two-option pill tab: "Choose and order" / "Also reword". One line under it says what the choice allows. |
+| **Page budget** (CV half, not built) | A two-option pill tab: "1 page" / "2 pages". |
+
+**Focus.** Every focusable control shows a 2px ring with a 2px gap: black in light, white in dark, white on the rail and inside any inverse surface, black inside any tint. It appears only for keyboard focus.
 
 ### Pieces
 
-| Component | Size | Spec |
-|---|---|---|
-| **Card header** | — | `title`, with an optional chevron when the title switches scope, and a `caption` under it. One trailing control: a toggle, a help button or a count. An optional hairline below |
-| **Row** | 56px tall, pill | Icon chip, then `label` over `caption`, then a count or chevron. Used wherever one item is picked from a list |
-| **Icon chip** | 46, 40 or 32px circle | `--lift` or `--glass` fill. Holds a 20px icon, or a company's first letter in `label` |
-| **Stat pill** | 50px tall | Mist fill. A 40px white chip, then the value in `label` over its name in `caption`. Example: "4h old" over "Posted" |
-| **Status pill** | 36px tall | White fill, optional 8px dot, `label` text. Example: "● Hunting…", "Hunted 08:12", "Not run today" |
-| **Tag** | 28px tall | Mist fill, `caption` text, optional 14px icon. For the soft signals in §9.2 |
-| **Unverified tag** | 28px tall | No fill, dashed outline, `--ink-2` text. For `pay-unknown`, `visa-unknown`, `guess-only`, "age unknown", "likes unknown" |
-| **Hook note** | Radius 8px | `--lift` fill, 12px padding, `body` text, and the source link in `caption` below. Never editable, never drafted into an email |
-| **Callout** | Radius 8px | A hook note with a 1px leader line to the thing it explains. Onboarding and empty states only |
-| **Banner** | Radius 20px | Info: mist. Warning: `--warn-soft`. Failure: `--critical-soft`. Icon, one sentence in `--foreground`, one secondary button. For the states in §10.2 |
-| **Toast** | 46px tall, pill | `--primary` fill, bottom centre. Carries "Undo" and a ring that drains over 10 seconds (FR-6.13) |
-| **Side panel** | 480px | `--sheet`, `--shadow-overlay`, scrim behind. Focus is trapped inside and Escape closes it |
+| Piece | Spec |
+|---|---|
+| **Icon tile** | A 36px squircle holding one 18px icon. Plain: `bg-card-nested`. With a meaning: the tint's deep step |
+| **Eyebrow** | Eyebrow style in `ink-2`: the name of a group inside a card |
+| **Readout pill** | `min-h-8 rounded-pill bg-card-nested px-3`, Readout style, with an optional signal dot: `HUNTING…`, `HUNTED 08:12` |
+| **Signal dot** | `size-2 rounded-full bg-signal`, always beside a number or a label |
+| **Tag** | `min-h-7 rounded-pill bg-card-nested px-3`, Small style. For the soft signals in FRD §9.2 |
+| **Unverified tag** | A tag in `ink-2` that starts with the hollow circle. For `pay-unknown`, `visa-unknown`, `guess-only`, "age unknown" and "reactions unknown" |
+| **Stat pill** | A nested pill, 48px tall: an icon in a 36px ground-coloured circle, then the value in Body strong over its name in Small. Example: "4h old" over "Posted" |
+| **Row** | A pill, 52px tall: a 40px circle holding an icon or a letter, then Body strong over a Readout. Picked: the whole row turns inverse. Used for the Day card's groups and the provider list |
+| **Banner** | 20px corners. Plain: nested. Warning: peach. Failure: rose. An icon tile, one sentence, and its buttons |
+| **Empty state** | A centred card, 360px at most: a 48px tile with the hollow circle, a card title, one line of help, one button |
+| **Dialog** | A float with 20px corners and 20px padding, on the scrim. Focus starts on the safe choice |
+| **Side panel** | A float, 480px wide, sliding in from the right. Escape or a click on the scrim closes it |
+| **Toast** | A floating pill at the bottom centre: the message, an Undo button and a close button. It stays 10 seconds (FR-6.13) |
+| **Save bar** | A floating pill that stays at the bottom of the Profile form: the save state in words, then the main action. A failed save starts with the cross |
+| **Strength mark** (CV half, not built) | A 36px squircle tile (20px inside a compact row) holding one black icon. Backed: `bg-tint-lime-deep`, check. Partly: `bg-tint-peach-deep`, half circle. Gap: `bg-card-nested`, hollow circle. Always with its word for screen readers. |
+| **Kind tag** (CV half, not built) | Eyebrow style, no fill: `MUST`, `NICE`, `DUTY`. |
+| **Source badge** (CV half, not built) | `h-6 rounded-pill bg-card-nested px-2.5`, Readout style: `PORTFOLIO`, `CV`, `PROFILE`, `SELF`. A fact with a proof link adds a small link icon. `SELF` with no proof adds the hollow circle and the words "No proof". |
+| **Skill chip** (CV half, not built) | `h-7 rounded-pill px-3`, Button style at 12px. Backed by a fact: `bg-tint-lime`. Listed with no fact: `bg-card-nested` with the hollow circle. A skill the job names sorts first and carries a small black dot. |
+| **Coverage readout** (CV half, not built) | `6 OF 8 MUSTS BACKED · 1 PARTLY · 1 GAP`, Readout style, tabular. Under it, one small rounded square per requirement in list order: lime, peach, or grey. No percent. |
+| **Change count** (CV half, not built) | `7 OF 22 LINES CHANGED · 4 SHOWN · 2 MOVED · 1 REWORDED`, Readout style. |
+| **Status chip** (CV half, not built) | `h-7 rounded-pill px-3`, Readout style, on `bg-card-nested`, with a leading glyph. `draft`: hollow circle. `ready`: filled circle. `applied`: arrow. `reply`, `interview`, `offer`: check. Closed statuses (`rejected`, `no-reply`, `withdrawn`, `skipped`): a dash, text in `ink-2`. No status is tinted. |
+| **Eyebrow and title** (CV half, not built) | The application's number as an eyebrow (`APPLICATION 014`) over the title in Title style. This replaces any ruled header. |
+| **Reason line** (CV half, not built) | One line of Small text under anything the app refused or flagged, starting with the cause: "250 is not in any source fact." |
 
-### Product components
+### Product components: the hunt half (built)
 
-**Contact label** (FR-5.3). 24px tall pill with a 14px icon and the word. The word is never hidden.
+**Contact label** (FR-5.3). A 24px pill in Readout style with a 13px mark and the word. The word is never hidden.
 
-| Label | Fill | Text and icon | Outline | Icon | Beside it |
-|---|---|---|---|---|---|
-| Published | `--ok-soft` | `--ok` | None | Check | A link to the page it was found on |
-| Pattern | `--warn-soft` | `--warn` | None | Two matching shapes | The example it was built from, and "Verify before sending" |
-| Guess | None | `--ink-2` | Dashed | Question mark | "Verify before sending" |
+| Label | Fill | Mark | Beside it |
+|---|---|---|---|
+| Published | Lime | Check | A link to the page it was found on |
+| Pattern | Peach | Half circle | The example it was built from, and "Verify before sending" |
+| Guess | Nested, text in `ink-2` | Hollow circle | "Verify before sending" |
 
-**Freshness ring.** A 2px ring around a lead's 46px chip, showing how much of its window is left. It starts full and drains clockwise.
+**Lead tile.** A 44px squircle with the company's first letter in Card title style. The app never loads a logo.
 
-| Lead | Window | Ring colour |
-|---|---|---|
-| Fresh post | 24 hours | `--signal` |
-| Funding round | 14 days | `--foreground` |
-| Follow-up | Until its due date | `--foreground`, turning `--warn` when due |
-| Age unknown | — | Dashed `--ink-3`, not drained |
+| Lead | Tile |
+|---|---|
+| Fresh post, age known | Nested, with the signal dot on its corner: hours matter |
+| Funding round, community thread | Nested |
+| Follow-up due | The deep peach tint |
+| Age unknown | Nested, no dot: nothing was checked |
 
-The ring never stands alone. The age is always written beside it ("4h old", "round 4 days ago"), and the ring is hidden from screen readers.
+The tile never stands alone. The age is always written beside it ("4h old", "round 4 days ago"), and the tile is hidden from screen readers. Dawn drew a ring that drained with the lead's window. Ink has no rings and no gauges, so the age is a number.
 
-**Tier chip** (§9.3). A 24px circle with the letter, labelled "Tier A" for screen readers. It uses the system's own ladder, with no hue.
+**Tier chip** (FRD §9.3). A 24px circle with the letter, labelled "Tier A" for screen readers. It uses the grey ladder, with no hue.
 
 | Tier | Fill | Letter |
 |---|---|---|
-| A | `--primary` | `--primary-foreground` |
-| B | Mist | `--foreground` |
-| C | None, 1px solid `--ink-3` outline | `--ink-2` |
+| A | Inverse | Inverse text |
+| B | Nested | Ink |
+| C | None | `ink-2` |
 
-**Lead card** (FR-6.2). A pearl card. From top to bottom:
+**Lead card** (FR-6.2). A plain card. From top to bottom:
 
-1. **Header:** chip with freshness ring, company name in `title`, what they do in `body`, then the tier chip and a menu.
-2. **Why it's here:** one `caption` line, for example "Fresh post, 4h old, tier A" (§9.4).
-3. **Facts:** stat pills that wrap. Age, likes, round, role, location.
-4. **Signals:** tags and unverified tags.
-5. **Fit:** one `body` line.
-6. **People:** one row per person. Name and role, the address in `data` with its contact label, then Copy, Open mail app and Mark as emailed. A marked person shows "Emailed 14 Nov" and a check. The section header shows "2 of 3 emailed" (FR-6.10).
-7. **Hooks:** 1 to 3 hook notes.
-8. **Sources:** links in `caption`.
+1. **Header:** the lead tile, the company name in Card title, what they do in Body, one Small line on why it is here (FRD §9.4), then the tier chip.
+2. **Facts:** stat pills that wrap. Age, reactions, round, role, location. An unknown value is an unverified tag.
+3. **Signals:** tags and unverified tags, under the eyebrow THINGS TO KNOW.
+4. **Fit:** one Body line, under WHY IT FITS.
+5. **People:** one ground-coloured block per person. Name and role, the address in Data style with its contact label, then Copy and Open mail app as icon buttons, then Mark as emailed. A marked person shows a check and "Emailed Nov 22". The eyebrow row ends with a readout: `1 OF 3 EMAILED` (FR-6.10).
+6. **Hooks:** 1 to 3 nested blocks with 12px corners, each with its source link. Never editable, never drafted into an email.
+7. **Sources:** links in Small.
+8. **Notes:** a text area, saved as you type (FR-6.7).
 
-When a post asked for a DM or a form, that method appears as a second row under the email, with the caption "What the post asked for" (FR-5.6).
+When a post asked for a DM or a form, that method appears as a second line under the email, labelled "What the post asked for" (FR-5.6).
 
-**Board tile.** A white tile, radius 20px, 14px padding: company in `label`, role in `caption`, tier chip, and "2 of 3 emailed". A dragged tile gets `--shadow-lift`. A "Move to…" menu does the same by keyboard and on phones.
+**Board tile.** A ground-coloured block with 12px corners inside the column's card: the company as a link-like button, the role in Small, the tier chip, `1 OF 3 EMAILED` as a readout, and a "Move to" menu. On wide screens it can be dragged, and the column under it turns lilac.
 
-**Hunt steps** (FR-4.10). On the slate card: a list of plain steps, each with a 32px chip. Done shows a check. Running shows the coral dot. Waiting shows an empty ring. Failed shows the failure icon and its reason. Below: "Kept 14 · Dropped 31" in `label`, and a Cancel button. The list is a live region, so screen readers hear each step.
+**Day card.** The one inverse card on Today. A card title and a readout pill (`HUNTING…` with the pulsing dot, `HUNTED 08:12`, or `NOT RUN TODAY`). The count as a Numeral ("6 of 20") over one Small line, then one small rounded square for each person in the day's target: filled for each one emailed. Then the groups as rows, the picked one inverse. The Follow-ups group carries a peach circle, because a follow-up is due. Then the main action, and one line on why it is off or what it will cost.
 
-**Empty state.** A centred column of 360px at most: a small drawing made of system shapes, one `title` line, one `body` line, one button. The copy comes from §10.2. It never shows sample or invented leads.
+**Hunt steps** (FR-4.10). A plain card. Each step has a 32px circle: done is deep lime with a check, failed is deep rose with a cross, running is the pulsing signal dot, waiting is the hollow circle, skipped is a dash. Counts and skip reasons are readout pills. Below: `KEPT 14 · DROPPED 31` and a Cancel button. The list is a live region, so screen readers hear each step.
+
+**Draft check row** (FR-7.1). A block with 12px corners, filled by its result: lime with a check when it passed, peach with the warning triangle when it found a problem, nested with the hollow circle when it needs the AI key or a lead. The problem is given by line. The draft is never rewritten.
+
+**Provider row.** A row with the provider's first letter. The picked one turns inverse. A provider that is not offered yet is at 45% opacity and says why.
+
+**Key saved chip.** A lime readout pill with a check, on the key card: the key was tested before it was saved.
+
+### Product components: the CV half (not built)
+
+**Job card.** The reference's black feature card. `rounded-card bg-inverse p-5 text-inverse-foreground`. Company in Card title, role under it, then the coverage as a Numeral and a line: "6" and "of 8 musts backed". It never shows a percent. In dark it is the one white card on the screen.
+
+**Requirement card.** The reference's class card. `rounded-card p-4`, filled by strength: `bg-tint-lime`, `bg-tint-peach`, or `bg-card` for a gap. Left: the label in Body, and under it the kind tag and a count ("2 facts"). Right: the strength mark tile. Selected: the card turns inverse and its tile keeps its tint, so the strength stays readable. Expanded: the exact quote from the post in Small text inside a nested tile (`bg-card-nested`, or the tint's deep step on a tinted card), and a "Show in post" link. A requirement the guard could not confirm never appears here: it is in the "could not confirm" list (FR-15.6).
+
+**Knockout card.** Sits above the requirements. One card per knockout, filled by its reading: lime ("Fine"), peach ("Check this"), rose ("Likely blocked"). It holds the app's reading in Body ("Asks for 4 hours overlap with Pacific Time"), the quote in Small, and the bank's value beside it. A rose card has two quiet buttons: "Skip this job" and "Go on anyway" (FR-13.1).
+
+**The page.** The PDF, drawn with the PDF reader so the app knows where each line sits. A transparent layer above it draws:
+
+- hover: a lilac band at 50% behind the line
+- selection: a full lilac band behind the line, with 4px rounded ends, like the reference's range across calendar days
+- changed in this version: a small lilac dot in the left margin, outside the text
+- hidden by this version: nothing on the page, only a row in Changes
+
+Clicking a line selects it. The page is never edited by typing on it: edits happen in the inspector, so every edit passes through the guard (FR-15.8). Page breaks show as a 16px gap of well colour between sheets.
+
+**Fact card.** `rounded-card bg-card p-4`. The fact's text in Body, whole. Under it: skill chips, the source badge, the proof link (with its address shown), and flags. Numbers in the text are set in Cascadia Code so they stand out for checking. In the inspector, a fact that is on the page is `bg-tint-lime` with a check tile; one in the bank and hidden is `bg-card` with a hollow circle tile. "Show" or "Hide" is the quiet button.
+
+**Change row.** The reference's task row. A 40px circle on the left, lilac for a reword and grey for the rest, holding an icon for the kind (shown, hidden, moved, reworded). Then the line in Body, a meta line in Small (`REWORDED · Acme`), and the Accept checkbox on the right. A reworded row opens to show the master wording and the new wording stacked, word by word: removed words are struck through in `ink-2`, added words sit on a `bg-tint-lilac-deep` highlight with rounded ends (FR-16.4). Strike and highlight shape carry the meaning, so it reads without colour.
+
+**Conflict card.** `rounded-card bg-tint-peach p-4`. Two nested tiles side by side, one per source, each with the value in Cascadia Code, its source badge and its file. One radio per tile and a third option: "Neither, I'll type it". Nothing is preselected (FR-11.7). The picked tile turns inverse.
+
+**Check row.** A card filled by result: lime (pass), peach (warn), rose (fail), with the mark tile, the check's name, the result in one line, and "Show me". Fails are listed first. A waived fail returns to `bg-card` and shows "Waived" with the reason and time.
+
+**Parsed view.** The text the parser read from the PDF, in Data style on a `bg-card` card with 20px corners, with line numbers in `ink-3`. A line that fails a check sits on a `bg-tint-rose` band with the reason below it. A toggle shows it beside the page, so the user can read the two against each other (FR-17.8).
+
+**Guard list.** Opens from the `DROPPED` chip. Each item is a `bg-card` card: what the model suggested, the rule it broke (numbers, names, ids, quote), and the reason line. Read only. It exists so that a real miss can be fixed in the bank, for example by adding an alias.
+
+**Application card.** `rounded-card bg-card p-4`. Company in Card title and role in Body, the status chip, the coverage readout, the touch level and date in Readout style, the next action. Hover: `bg-card-nested`. Focus: the ring on the whole card.
+
+**Person card.** The reference's profile card. `rounded-card bg-card p-5`, centred: a 72px inverse squircle with the initials in Numeral style, the name in Card title, the headline in Small, three circular icon buttons for the links. No photo (NFR-2).
+
+**What is sent.** Before the first model call in an application, a small dialog names the provider and lists what will be sent (FR-2.8).
+
+## The CV page (not built)
+
+This is the template that prints. It follows the parse findings in [RESEARCH.md](RESEARCH.md) §2, and every rule here is checked by FR-17.2. It follows the app's look: black on white, and no lines.
+
+### Layout
+
+| Part | Rule |
+|---|---|
+| Size | A4 by default, Letter as an option (FR-10.6) |
+| Margins | 14mm sides, 12mm top and bottom |
+| Columns | One. No tables, no text boxes, no sidebars, no header or footer regions. |
+| Font | One family, weights 400 and 600. Mozilla Text is the first to try; the spike decides (FRD §19, question 6). |
+| Colour | `paper-ink` (`#000000`) for text, `paper-meta` (`#555555`) for dates and stack lines. Nothing else. |
+| Lines | **None.** No rule under a heading, no divider between roles, no underline on links. |
+| Images, icons | None |
+
+### Type on the page
+
+| Element | Size | Weight | Notes |
+|---|---|---|---|
+| Name | 20pt | 600 | |
+| Headline | 11pt | 400 | From the bank's allowed headlines |
+| Contact line | 9.5pt | 400 | Email, phone, place and time zone, separated by a middle dot with spaces |
+| Links line | 9.5pt | 400 | Addresses printed as text: `github.com/example`. Each is also a live link. |
+| Section heading | 11pt | 600 | A plain word: Experience, Projects, Skills, Education. 14pt of space above, 4pt below. Its weight and the space set it apart. |
+| Role line | 10pt | 600 employer, 400 title | Dates on the same line, right-aligned, tabular, in `paper-meta` |
+| Stack line | 9.5pt | 400 | `paper-meta`. The role's main tools. |
+| Bullet | 10pt | 400 | A real bullet character, then the text. Line height 1.35. |
+
+### Rules that protect the text layer
+
+1. **No letter-spacing, anywhere.** With it on headings, one parser reads them as `E X P E R I E N C E` (RESEARCH §2.2).
+2. **No hyphenation.** Words never break across lines.
+3. **Every address is printed as text,** not hidden behind a word.
+4. **Reading order equals visual order.** The date sits on the role line and must come out on that line.
+5. **No justified text.** Left-aligned, ragged right.
+6. **Limits the app never crosses to make content fit** (FR-14.8): body text 9.5pt, margins 10mm, line height 1.3. When the content is too long, the app cuts lines. It does not squeeze them.
+
+### Section order
+
+Default: header, summary, experience, projects, skills, education, awards, "How I work". The order is a choice per version (FR-14.3). A role in "line" mode prints as one line: employer, title, dates.
 
 ## Do's and Don'ts
 
 **Do**
 
-- Tell cards apart by fill. Reach for pearl first.
-- Keep one primary button per view, and give it a verb.
-- Write the word next to every colour, ring and icon that carries meaning.
-- Put a visible label on every rail item, toggle and input.
-- Use the dashed outline for anything unverified, and for nothing else.
-- Set addresses, URLs and IDs in the mono face.
-- Keep touch targets at 44px or more.
-- Check every new colour pair against the targets in Appendix B before merging.
+- Tell cards apart by fill. Reach for `bg-card` first.
+- Keep one main action per view, and give it a verb.
+- Give every tint its mark and its word.
+- Write the number next to every count, and the reason next to anything the app refused, dropped or flagged.
+- Separate with space first, then with a fill.
+- Put a visible label on every rail item and every field.
+- Set addresses and other real data in the mono face.
+- Keep the last good CV page on screen while the next one renders.
+- Check every screen in light and dark, at 1280px and at 360px, and at the largest text size.
 
 **Don't**
 
-- Don't add a brand colour, a coloured button or a coloured selected state.
-- Don't put borders or shadows on cards.
-- Don't put white text on slate, or secondary text on slate.
-- Don't use coral for text, fills or errors. Don't use red for anything fresh.
-- Don't use `backdrop-filter`.
-- Don't load fonts, icons, logos, avatars or images from another site (NFR-2).
-- Don't show company logos or people's photos, even if a page offers them.
-- Don't go below 12px, and don't use uppercase outside the primary button.
-- Don't animate anything while the system asks for reduced motion.
-- Don't style a hook note like an input. Hooks are facts to read, and the app never writes the email (§4).
+- Don't draw a line: no `border`, `ring-1`, `divide-*`, `outline` (except focus), `<hr>`, dashed outline or 1px rule, in any state, in either theme, or in the PDF.
+- Don't use a grey that is not in the roles table.
+- Don't soften the black or the white. No `#111`, no `#FAFAFA` as ground or ink.
+- Don't show a ring, a percent, a gauge, a grade or the words "ATS score" (FRD D19).
+- Don't use a tint for anything but its meaning, and don't colour text.
+- Don't tint something that was not checked, or a closed lead or application.
+- Don't put a shadow on a card.
+- Don't put a second inverse card on a screen.
+- Don't load fonts, icons, logos, avatars or images from another site (NFR-2). Don't show company logos or people's photos, even if a page offers them.
+- Don't style a hook like an input. Hooks are facts to read, and the app never writes the email (FRD §4).
+- Don't truncate a fact where it is being checked.
+- Don't animate the CV page's content. A CV that moves is a CV nobody trusts.
+- Don't print a tint, an icon or an image in the PDF.
+- Don't add a banner asking for an AI key.
+- Don't set an inline style. The style policy has no `'unsafe-inline'`.
 
 ## Motion
 
-Motion shows what changed and then stops. It only ever moves `transform` and `opacity`.
+The house constants, in `app/motion.ts`:
 
-| What | How |
-|---|---|
-| Selected pill moving between rows, rail items or tabs | One shared element that slides. Spring, stiffness 350, damping 30. In plain CSS: 240ms |
-| Hover, press, toggle knob | 150ms |
-| Menus and tooltips | 120ms fade with scale from 0.96 |
-| Side panel | In: 320ms, sliding 24px from the right while fading. Out: 160ms fade |
-| Ring drawing in, counter changing | 600ms, once |
-| A lead moving after a status change | 240ms |
-| Lead cards arriving after a hunt | 40ms apart, first 8 only |
-| Fresh dot on a running hunt | Opacity 1 to 0.4 and back, every 2 seconds. Still when no hunt runs |
+| Constant | Value | Used for |
+|---|---|---|
+| `TAB_SPRING` | `{ type: "spring", stiffness: 350, damping: 30 }` | The inverse pill in the rail and the bottom bar. Later: every pill tab row, and the lilac band moving between lines on the CV page |
+| `DIALOG_SPRING` | `{ type: "spring", stiffness: 320, damping: 34, mass: 0.8 }` | Dialogs growing from their trigger (not used yet) |
+| `BANNER_SPRING` | `{ type: "spring", stiffness: 420, damping: 34 }` | Toasts (not used yet) |
+| `EASE_OUT` | `[0.22, 1, 0.36, 1]` | Entrances, popovers. The same curve as `ease-out-quint` in the CSS |
 
-- **Easing:** `cubic-bezier(0.22, 1, 0.36, 1)` for everything that isn't a spring.
-- **Reduced motion:** when the system asks for it, slides and springs become a 120ms fade, the dot stops pulsing, rings appear already drawn, and nothing staggers (NFR-1).
-- **Long lists:** Today and Board draw only the rows on screen, and nothing animates layout.
+What moves today:
+
+- **The rail pill slides** to the picked item with `TAB_SPRING`.
+- **Selection is a fill change.** A row or pill turning inverse changes its fill and text over 150ms. It does not move.
+- **Hover is a fill step.** Press: scale 0.98 on pills, 0.95 on circles.
+- **The side panel** slides 24px from the right while fading in, over 320ms.
+- **The signal dot** pulses (opacity 1 to 0.4 and back, every 2 seconds) only while a hunt runs.
+
+For the CV half, when it is built:
+
+- **The band travels.** When selection moves, the lilac band slides to the new lines with `TAB_SPRING`. It shows which lines answer which requirement.
+- **The page swaps, it does not animate.** A new render replaces the old one with a 120ms cross-fade at most. Lines do not slide.
+- **Change rows** collapse over 150ms when accepted.
+
+**Reduced motion has three layers:** a CSS backstop that clamps every animation and transition to about 1ms under `prefers-reduced-motion: reduce`; `<MotionConfig reducedMotion="user">` around the app; and, once FR-10.8 is built, the app's own setting. Motion loads after the first paint (`LazyMotion`), so until it arrives the pill moves without sliding.
 
 ## Icons, imagery and illustration
 
-- **Icons:** [Lucide](https://lucide.dev) (ISC licence), bundled with the app. Outline only, 20px, 1.5px stroke, round ends. 16px inside buttons and 14px inside tags. Import only the icons used. No emoji as icons.
-- **Companies and people** are shown as a first letter in a white chip. No logos and no photos: the app's security policy blocks other sites' images, and §13 keeps what's stored about people to a minimum.
-- **Illustrations** are inline SVG built from the system's own shapes: pills, rings, chips and callouts with leader lines. The Welcome screen shows a sample lead card with callouts that explain "4h old, checked from the link" and "Published: written on their site". This is the reference's annotated vacuum, put to work.
+- **Icons:** `lucide-react` only, imported one by one, drawn in the ink colour at a 1.75px stroke. 18px in tiles, circles and the rail, 16px in buttons, 13 to 14px in tags and labels. Every icon in the rail and in a button has a text label or an accessible name.
+- **The three marks:** check (confirmed), half circle (check first), hollow circle (not checked). The cross and the warning triangle mark failures and warnings.
+- **Icons that carry meaning sit in tiles.** The tile's fill carries the tint.
+- **No imagery.** No photos, no illustrations, no logos fetched from other sites (NFR-2). A company is its name in text and its first letter in a tile. A person is a name, and in the Bank a monogram.
 
 ## Tokens as CSS
 
-Keep these in one file. Components read tokens and never hold a hex value. `data-theme` is `light`, `dark` or absent (follow the system).
+`styles/tokens.css` holds the values. It is a copy of this block: change it here first.
 
 ```css
+/*
+ * The Ink tokens, copied from DESIGN.md ("Tokens as CSS"). DESIGN.md is the
+ * source: change a value there first, then here. Components read these tokens
+ * and never hold a colour value of their own.
+ *
+ * `data-theme` on <html> is `light`, `dark` or absent (follow the system).
+ */
+
 :root {
-	color-scheme: light;
+  color-scheme: light;
 
-	--band: #cfcccd;
-	--sheet: #ffffff;
-	--card: #e7e6e9;
-	--card-nested: #d1d3d7;
-	--lift: #ffffff;
-	--slate: #a9acb6;
-	--dawn: linear-gradient(180deg, #d3dae8 0%, #dddee2 30%, #e7e5da 65%, #f4ead0 100%);
-	--glass: rgb(255 255 255 / 0.6);
+  /* The white palette and the black palette. Each theme uses one as its base
+     and the other inside inverse surfaces (see the scopes in global.css). */
+  --w-background: #ffffff;
+  --w-card: #f4f4f4;
+  --w-card-nested: #e9e9e9;
+  --w-foreground: #000000;
+  --w-ink-2: #555555; /* 7.46 on background, 6.78 on card, 6.14 on nested */
+  --w-ink-3: #808080; /* 3.95 / 3.59 / 3.25: meta and placeholders only */
 
-	--foreground: #0b1325;
-	--ink-2: #4a4e58; /* 5.56:1 on --card-nested */
-	--ink-3: #62666f; /* 3.84:1 on --card-nested: outlines and placeholders only */
-	--border: rgb(11 19 37 / 0.12);
-	--primary: #0b1325;
-	--primary-foreground: #ffffff;
-	--ring: #0b1325;
+  --k-background: #000000;
+  --k-card: #141414;
+  --k-card-nested: #1f1f1f;
+  --k-foreground: #ffffff;
+  --k-ink-2: #ababab; /* 9.14 on background, 8.02 on card, 7.18 on nested */
+  --k-ink-3: #7a7a7a; /* 4.89 / 4.29 / 3.84 */
 
-	--signal: #d05251; /* dot and ring only: 2.80:1 on --card-nested, so keep it on white */
-	--signal-ink: #a3302e;
-	--ok: #1b6b45;
-	--ok-soft: #d9ede1;
-	--warn: #7a4f00;
-	--warn-soft: #f5e6c4;
-	--critical: #a8261d;
-	--critical-soft: #f7dcd9;
-	--critical-foreground: #ffffff; /* text on a --critical fill: 7.09:1 */
+  /* Light: the base is white, the flip is black. */
+  --base-background: var(--w-background);
+  --base-card: var(--w-card);
+  --base-card-nested: var(--w-card-nested);
+  --base-foreground: var(--w-foreground);
+  --base-ink-2: var(--w-ink-2);
+  --base-ink-3: var(--w-ink-3);
+  --flip-background: var(--k-background);
+  --flip-card: var(--k-card);
+  --flip-card-nested: var(--k-card-nested);
+  --flip-foreground: var(--k-foreground);
+  --flip-ink-2: var(--k-ink-2);
+  --flip-ink-3: var(--k-ink-3);
 
-	--radius-note: 8px;
-	--radius-tile: 20px;
-	--radius-card: 28px;
-	--radius-frame: 34px;
-	--radius-pill: 999px;
+  /* The roles components use. */
+  --background: var(--base-background);
+  --card: var(--base-card);
+  --card-nested: var(--base-card-nested);
+  --foreground: var(--base-foreground);
+  --ink-2: var(--base-ink-2);
+  --ink-3: var(--base-ink-3);
+  --inverse: var(--flip-background);
+  --inverse-foreground: var(--flip-foreground);
+  --ring: var(--base-foreground);
 
-	--gutter: 14px;
-	--pad-card: 20px;
+  --well: #f4f4f4;
+  --rail: #000000;
+  --rail-foreground: #ffffff;
+  /* What floats: menus, dialogs, toasts. White in light, a step up in dark. */
+  --float: #ffffff;
+  --float-card: #f4f4f4;
+  --float-card-nested: #e9e9e9;
+  --signal: #ff4386; /* a dot, 3.28 on background: always beside a label */
 
-	--shadow-lift: 0 6px 18px -8px rgb(11 19 37 / 0.18);
-	--shadow-overlay: 0 24px 60px -20px rgb(11 19 37 / 0.35);
-	--scrim: rgb(11 19 37 / 0.28);
+  /* Tints and the page: the same in both themes, on purpose. */
+  --tint-lime: #f8fbea;
+  --tint-lime-deep: #e7ebd4;
+  --tint-peach: #fff0e3;
+  --tint-peach-deep: #f0dbca;
+  --tint-lilac: #fdf3fe;
+  --tint-lilac-deep: #eddcee;
+  --tint-rose: #ffe8ef;
+  --tint-rose-deep: #ffd0df;
+  --on-tint: #000000; /* 15.34 or more on every tint */
+  --paper: #ffffff;
+  --paper-ink: #000000;
+  --paper-meta: #555555;
 
-	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-float-value: 0 18px 48px -16px rgb(0 0 0 / 0.28);
+  --scrim: rgb(0 0 0 / 0.28);
 
-	--font-display: "Figtree", ui-sans-serif, system-ui, sans-serif;
-	--font-sans: "Poppins", ui-sans-serif, system-ui, sans-serif;
-	--font-mono: "Geist Mono", ui-monospace, monospace;
-	--font-numeric: "Dawn Numerals", var(--font-sans); /* Figtree digits, Poppins words */
+  --gutter: 16px;
+  --pad-card: 16px;
 }
 
+/* Dark: the base is black, the flip is white. */
 [data-theme="dark"] {
-	color-scheme: dark;
+  color-scheme: dark;
 
-	--band: #000000;
-	--sheet: #0a0a0a;
-	--card: #161616;
-	--card-nested: #222222;
-	--lift: #2e2e2e;
-	--slate: #343434;
-	--dawn: linear-gradient(180deg, #242424 0%, #272625 30%, #2c2823 65%, #33291c 100%);
-	--glass: rgb(255 255 255 / 0.1);
+  --base-background: var(--k-background);
+  --base-card: var(--k-card);
+  --base-card-nested: var(--k-card-nested);
+  --base-foreground: var(--k-foreground);
+  --base-ink-2: var(--k-ink-2);
+  --base-ink-3: var(--k-ink-3);
+  --flip-background: var(--w-background);
+  --flip-card: var(--w-card);
+  --flip-card-nested: var(--w-card-nested);
+  --flip-foreground: var(--w-foreground);
+  --flip-ink-2: var(--w-ink-2);
+  --flip-ink-3: var(--w-ink-3);
 
-	--foreground: #f2f2f2;
-	--ink-2: #b8b8b8;
-	--ink-3: #8f8f8f;
-	--border: rgb(255 255 255 / 0.12);
-	--primary: #f2f2f2;
-	--primary-foreground: #0a0a0a;
-	--ring: #f2f2f2;
+  --well: #000000;
+  --rail: #141414;
+  --float: #1f1f1f;
+  --float-card: #2a2a2a;
+  --float-card-nested: #353535;
 
-	--signal: #e4716f;
-	--signal-ink: #f29a97;
-	--ok: #6ccb98;
-	--ok-soft: #16382b;
-	--warn: #e6b655;
-	--warn-soft: #3a2e12;
-	--critical: #f28b83;
-	--critical-soft: #42201e;
-	--critical-foreground: #0a0a0a; /* text on a --critical fill: 8.29:1 */
-
-	--shadow-lift: 0 6px 18px -8px rgb(0 0 0 / 0.5);
-	--shadow-overlay: 0 24px 60px -20px rgb(0 0 0 / 0.7);
-	--scrim: rgb(0 0 0 / 0.5);
+  --shadow-float-value: 0 18px 48px -16px rgb(0 0 0 / 0.8);
+  --scrim: rgb(0 0 0 / 0.6);
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not([data-theme]) {
-		/* the same values as [data-theme="dark"] */
-	}
+  /* The same values as [data-theme="dark"], for when the app follows the system. */
+  :root:not([data-theme]) {
+    color-scheme: dark;
+
+    --base-background: var(--k-background);
+    --base-card: var(--k-card);
+    --base-card-nested: var(--k-card-nested);
+    --base-foreground: var(--k-foreground);
+    --base-ink-2: var(--k-ink-2);
+    --base-ink-3: var(--k-ink-3);
+    --flip-background: var(--w-background);
+    --flip-card: var(--w-card);
+    --flip-card-nested: var(--w-card-nested);
+    --flip-foreground: var(--w-foreground);
+    --flip-ink-2: var(--w-ink-2);
+    --flip-ink-3: var(--w-ink-3);
+
+    --well: #000000;
+    --rail: #141414;
+    --float: #1f1f1f;
+    --float-card: #2a2a2a;
+    --float-card-nested: #353535;
+
+    --shadow-float-value: 0 18px 48px -16px rgb(0 0 0 / 0.8);
+    --scrim: rgb(0 0 0 / 0.6);
+  }
 }
 
-@media (max-width: 1023px) { :root { --gutter: 12px; } }
-@media (max-width: 639px) { :root { --gutter: 10px; --pad-card: 16px; } }
+@media (max-width: 639px) {
+  :root {
+    --gutter: 12px;
+  }
+}
+```
+
+`styles/global.css` gives the tokens their Tailwind names, writes out the text styles, and sets the roles again inside each surface:
+
+```css
+@import "tailwindcss";
+@import "./tokens.css";
+
+/* Tailwind names for the Ink tokens. The colour values stay in tokens.css. */
+@theme inline {
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-card-nested: var(--card-nested);
+  --color-well: var(--well);
+  --color-rail: var(--rail);
+  --color-rail-foreground: var(--rail-foreground);
+  --color-foreground: var(--foreground);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-inverse: var(--inverse);
+  --color-inverse-foreground: var(--inverse-foreground);
+  --color-ring: var(--ring);
+  --color-signal: var(--signal);
+
+  --color-tint-lime: var(--tint-lime);
+  --color-tint-lime-deep: var(--tint-lime-deep);
+  --color-tint-peach: var(--tint-peach);
+  --color-tint-peach-deep: var(--tint-peach-deep);
+  --color-tint-lilac: var(--tint-lilac);
+  --color-tint-lilac-deep: var(--tint-lilac-deep);
+  --color-tint-rose: var(--tint-rose);
+  --color-tint-rose-deep: var(--tint-rose-deep);
+  --color-on-tint: var(--on-tint);
+
+  --color-paper: var(--paper);
+  --color-paper-ink: var(--paper-ink);
+  --color-paper-meta: var(--paper-meta);
+
+  --font-display: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Mozilla Text", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Cascadia Code", ui-monospace, "SFMono-Regular", monospace;
+  --font-numeric: "Ink Numerals", "Mozilla Text", ui-sans-serif, system-ui, sans-serif;
+
+  --radius-paper: 2px;
+  --radius-tile: 12px;
+  --radius-card: 20px;
+  --radius-frame: 28px;
+  --radius-pill: 9999px;
+
+  --shadow-float: var(--shadow-float-value);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --spacing-gutter: var(--gutter);
+  --spacing-card: var(--pad-card);
+}
+
+/*
+ * The text styles from DESIGN.md. Sizes are in rem so the Text size setting can
+ * scale them. The Figtree styles name their face. The rest inherit Mozilla Text
+ * from the page.
+ */
+@utility type-title {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+@utility type-numeral {
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+@utility type-card-title {
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  line-height: 1.35;
+  font-weight: 600;
+}
+@utility type-button {
+  font-family: var(--font-display);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  font-weight: 600;
+}
+@utility type-eyebrow {
+  font-family: var(--font-display);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+@utility type-readout {
+  font-family: var(--font-display);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+@utility type-body {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  font-weight: 400;
+}
+@utility type-body-strong {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  font-weight: 600;
+}
+@utility type-small {
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  font-weight: 400;
+}
+@utility type-data {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+@layer base {
+  html {
+    /* The Text size setting (FR-10.5): 100%, 112.5% or 125%, set from script. */
+    font-size: var(--text-scale, 100%);
+    font-family: var(--font-sans);
+    background: var(--background);
+    color: var(--foreground);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    font-size: 0.875rem;
+    line-height: 1.55;
+  }
+
+  /* Keyboard focus: a 2px ring with a 2px gap. The only outline in the system. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /*
+   * Links in running text keep an underline. Ink has no coloured text, so
+   * nothing else would mark a link (WCAG 1.4.1).
+   */
+  a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  button,
+  select,
+  input,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  dialog::backdrop {
+    background: var(--scrim);
+  }
+
+  .tabular {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/*
+ * Surface scopes. A surface that is not the ground sets the roles again for
+ * everything inside it, so `text-ink-2`, `bg-card-nested`, a button or the
+ * focus ring is right on a black card, a tint or the rail with no extra class.
+ *
+ *   on-inverse   the selected thing, the main card: the other palette
+ *   on-tint      a tinted card: black text in both themes
+ *   on-rail      the navigation rail: white text in both themes
+ *   on-float     a menu, dialog or toast: the one surface with a shadow
+ *
+ * An inverse surface inside an inverse surface is the ground again. Scopes do
+ * not nest deeper than that.
+ */
+@layer components {
+  .on-inverse {
+    --background: var(--flip-background);
+    --card: var(--flip-card);
+    --card-nested: var(--flip-card-nested);
+    --foreground: var(--flip-foreground);
+    --ink-2: var(--flip-ink-2);
+    --ink-3: var(--flip-ink-3);
+    --inverse: var(--base-background);
+    --inverse-foreground: var(--base-foreground);
+    --ring: var(--flip-foreground);
+    background-color: var(--flip-background);
+    color: var(--flip-foreground);
+  }
+
+  .on-inverse .on-inverse {
+    --background: var(--base-background);
+    --card: var(--base-card);
+    --card-nested: var(--base-card-nested);
+    --foreground: var(--base-foreground);
+    --ink-2: var(--base-ink-2);
+    --ink-3: var(--base-ink-3);
+    --inverse: var(--flip-background);
+    --inverse-foreground: var(--flip-foreground);
+    --ring: var(--base-foreground);
+    background-color: var(--base-background);
+    color: var(--base-foreground);
+  }
+
+  /* A float starts from the theme's own palette, whatever it was opened from. */
+  .on-float {
+    --background: var(--float);
+    --card: var(--float-card);
+    --card-nested: var(--float-card-nested);
+    --foreground: var(--base-foreground);
+    --ink-2: var(--base-ink-2);
+    --ink-3: var(--base-ink-3);
+    --inverse: var(--flip-background);
+    --inverse-foreground: var(--flip-foreground);
+    --ring: var(--base-foreground);
+    background-color: var(--float);
+    color: var(--base-foreground);
+    box-shadow: var(--shadow-float-value);
+  }
+
+  .on-float .on-inverse {
+    --background: var(--flip-background);
+    --card: var(--flip-card);
+    --card-nested: var(--flip-card-nested);
+    --foreground: var(--flip-foreground);
+    --ink-2: var(--flip-ink-2);
+    --ink-3: var(--flip-ink-3);
+    --inverse: var(--base-background);
+    --inverse-foreground: var(--base-foreground);
+    --ring: var(--flip-foreground);
+    background-color: var(--flip-background);
+    color: var(--flip-foreground);
+  }
+
+  .on-tint,
+  .on-inverse .on-tint {
+    --background: var(--w-background);
+    --card: rgb(255 255 255 / 0.6);
+    --card-nested: rgb(0 0 0 / 0.07);
+    --foreground: var(--on-tint);
+    --ink-2: var(--w-ink-2); /* 5.45 or more on every tint */
+    --ink-3: var(--w-ink-2);
+    --inverse: var(--w-foreground);
+    --inverse-foreground: var(--w-background);
+    --ring: var(--on-tint);
+    color: var(--on-tint);
+  }
+
+  .on-rail {
+    --background: var(--rail);
+    --card: rgb(255 255 255 / 0.08);
+    --card-nested: rgb(255 255 255 / 0.14);
+    --foreground: var(--rail-foreground);
+    --ink-2: rgb(255 255 255 / 0.7); /* 10.02 on the rail in light, 9.39 in dark */
+    --ink-3: rgb(255 255 255 / 0.7);
+    --inverse: var(--k-foreground);
+    --inverse-foreground: var(--k-background);
+    --ring: var(--rail-foreground);
+    background-color: var(--rail);
+    color: var(--rail-foreground);
+  }
+}
+
+/*
+ * 16px inputs on phones, so iOS doesn't zoom the page on focus. Outside any
+ * layer on purpose: unlayered rules beat the type-* utilities, which set a
+ * smaller size on the same inputs.
+ */
+@media (max-width: 639px) {
+  input,
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+}
+
+/* The signal dot pulses only while a hunt runs. */
+@keyframes ink-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@utility animate-signal-dot {
+  animation: ink-pulse 2s ease-in-out infinite;
+}
+
+@keyframes ink-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+@utility animate-panel-in {
+  animation: ink-panel-in 320ms var(--ease-out-quint);
+}
+
+/* Reduced motion (NFR-1): no slides, no pulse, nothing staggered. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 ```
 
 Notes for the build:
 
-- **Fonts are self-hosted** as `woff2` in `assets/fonts/`, with `font-display: swap` and a preload for Poppins 400, the face most of the text uses. Poppins isn't a variable font, so each of its 4 weights is its own file. The security policy needs only `font-src 'self'`.
-- **Ring and slider values** are set as CSS custom properties from script (for example `--progress`). That works under a strict `style-src`. Don't write inline `style` attributes into static HTML.
-- **In the dark theme the destructive button** uses `--critical` with near-black text (8.29:1, the `--critical-foreground` token), since white text on it would fail.
+- **Theme.** `data-theme` on `<html>` is `light`, `dark` or absent. Absent means "follow the system", and the CSS resolves it with `prefers-color-scheme`, so the dark values are written twice. `app/display.ts` sets the attribute before the first paint, from a copy of the setting kept in localStorage.
+- **Two palettes.** `--w-*` is white, `--k-*` is black. A theme names one as its base and the other as its flip. The scopes only point roles at one or the other, so no value is written twice.
+- **Fonts.** The faces are files served by the app, from the Fontsource variable packages. The `@font-face` rules are in `global.css` and are left out above.
+- **The PDF** does not read CSS variables. Its colours are the three `--paper*` values, kept in one module that both the template and the CSS import.
+- **The rule check.** `app/ink-rules.test.ts` fails on `border`, `ring`, `divide` and `outline` classes outside a focus variant, on `<hr>`, on any class from Dawn, and on inline styles.
 
-## Appendix A. The reference, measured
+## Appendix A. Contrast results
 
-The reference is a smart-home dashboard concept shot, 1174 × 852px. Colours were sampled from its pixels and sizes were measured from colour edges. Radii come from the diagonal distance into each corner, so they're accurate to about 2px. Font sizes are estimates. The image is someone else's work and isn't stored in this repo: Dawn takes its measurements, not its artwork.
+Measured 2026-11-29 with the WCAG relative luminance formula.
 
-| Element | Measured |
+### Text
+
+| Pair | Light | Dark | Verdict |
+|---|---|---|---|
+| `foreground` on background / card / nested | 21.00 / 19.09 / 17.30 | 21.00 / 18.42 / 16.48 | Pass |
+| `ink-2` on background / card / nested | 7.46 / 6.78 / 6.14 | 9.14 / 8.02 / 7.18 | Pass |
+| `ink-3` on background / card / nested | 3.95 / 3.59 / 3.25 | 4.89 / 4.29 / 3.84 | Meta and placeholders only (3:1). Never text that must be read. |
+| `inverse-foreground` on `inverse` | 21.00 | 21.00 | Pass |
+| Rail items at 70% white on the rail | 10.02 | 9.39 | Pass |
+| Focus ring on background / card | 21.00 / 19.09 | 21.00 / 18.42 | Pass |
+| Empty checkbox glyph (`ink-2`) on card | 6.78 | 8.02 | Pass |
+| `on-tint` (black) on lime / peach / lilac / rose | 19.98 / 18.83 / 19.43 / 18.04 | the same | Pass |
+| `on-tint` on the deep tints | 17.23 / 15.69 / 16.07 / 15.34 | the same | Pass |
+| `ink-2` light value (`#555555`) on the deep tints | 6.12 / 5.57 / 5.71 / 5.45 | the same | Pass. Small text on a tint may use it. |
+| `paper-ink` / `paper-meta` on `paper` | 21.00 / 7.46 | | Pass |
+
+### Fills against what they sit on
+
+These are low on purpose, as in the reference, and they are the cost of "no lines".
+
+| Pair | Ratio | What carries the meaning instead |
+|---|---|---|
+| Card on background | 1.10 light, 1.14 dark | Shape, space, and the content inside |
+| Nested on card | 1.10 light, 1.12 dark | The same |
+| A tint on the white sheet | 1.05 to 1.16 | The black mark in its tile, and the word |
+| A deep tint on the white sheet | 1.22 to 1.37 | The black icon inside it (15:1 or more) |
+| A tint on black (dark theme) | 18.04 to 19.98 | Nothing more needed |
+| Signal dot on background / card | 3.28 / 2.98 light, 6.40 / 5.61 dark | The number or label beside it |
+
+**One open point for the owner (FRD §19, question 7).** In this app a field is a nested pill inside a card, at 1.10:1 (1.21:1 where it sits on the white sheet). Strict WCAG 1.4.11 asks for 3:1 at the edge of an input. Every field here has a visible label or a leading icon in `ink-2` and a 2px focus ring, which is how the reference does it too. If a strict pass is wanted, the answer that keeps "no lines" is to make fields inverse (black pills with white text). That is a heavier look, so it is not the default.
+
+### Pairs the hunt half adds
+
+Measured 2026-11-29, the same way.
+
+| Pair | Ratio | Verdict |
+|---|---|---|
+| `ink-2` (`#555555`) on a tint: lime / peach / lilac / rose | 7.09 / 6.68 / 6.90 / 6.40 | Pass |
+| `ink-2` (`#555555`) on a nested fill inside a tint (7% black), the four pale tints | 6.06 / 5.71 / 5.90 / 5.49 | Pass |
+| Black on a nested fill inside a deep tint | 13.13 or more | Pass |
+| Text on a float in dark (`#1F1F1F`), its card (`#2A2A2A`) and nested (`#353535`): white | 16.48 / 14.35 / 12.27 | Pass |
+| The same three, `ink-2` (`#ABABAB`) | 7.18 / 6.25 / 5.34 | Pass |
+| Signal dot on the black card or rail / on `#141414` | 6.40 / 5.61 | The label beside it |
+| Signal dot on a card / on nested, light | 2.98 / 2.70 | The label beside it. The dot is never the only sign |
+| Nested on the ground, light / dark | 1.21 / 1.27 | Low on purpose. Shape and content carry it |
+| Empty squares in the Day card's count | 1.27 | Decorative. The count is written above them |
+
+## Appendix B. The reference, measured
+
+Sampled from the reference image (925 by 656 pixels) on 2026-11-29.
+
+| Part | Measured |
 |---|---|
-| Frame | White `#FFFFFF` on `#CFCCCD`, radius about 34px |
-| Rail | 120px wide, white, no border. Icons only, about 20px, outline. A 20px hairline (`#D0D0D0`) between every item. Settings and avatar pinned to the bottom |
-| Active rail tile | 58 × 58px, `#E7E6E9`, radius about 20px |
-| Grid | 4 equal columns of about 249px. Gutter 14px. Frame padding 14px on every side, equal to the gutter |
-| Rows | 448px and 362px. Spans 3 + 1, then 2 + 1 + 1 |
-| Cards | 5 cards. Radius about 28px, no border, no shadow, 20px padding |
-| Pearl card | `#E7E6E9` (2 cards, and the rail tile) |
-| Slate card | `#A9ACB6`. Its lower sheet is `#B1B5BD` and its slider track `#BCBFC7` |
-| Gradient card | Top to bottom: `#D3DAE8`, `#DDDEE2` at 30%, `#E7E5DA` at 65%, `#F4EAD0` |
-| Mist | `#D1D3D7`: stat pills and the round pause button |
-| Ink | `#0B1325` on the button and toggle knob. Text is near `#00010B`. Captions are near `#67696D` |
-| Accent | One red dot, `#D05251`, in the "Live" pill. No other hue outside the photos |
-| Primary button | 212 × 46px pill, navy, white uppercase label with wide tracking, plus icon |
-| List row | 226 × 56px pill, 14px from the card edge. Selected: white with a soft shadow. A 46px chip sits 6px inside |
-| Stat pill | 152 × 50px, mist, with a 40px white chip. 8px apart |
-| Hero chips | 36px tall, translucent white over the photo, with a frosted look |
-| "Live" pill | 78 × 36px, white |
-| Toggle | About 42 × 28px, white track, 20px navy knob |
-| Callout | 104 × 64px, white, radius about 8px, with 1px white leader lines |
-| Slider | 214 × 60px pill. White fill, a 2px dark line as the handle, the value written on the unfilled side |
-| Round button | 48px circle, mist |
-| Progress ring | A thin arc with a dot handle around a circular image |
-| Type | One geometric sans. About 18px for card titles, 13px for row titles and values, 11px for captions |
+| Rail, feature card, buttons, active pill, checked box | `#14121F` (a violet near-black), `#000004` on the box |
+| Sheet | `#FFFFFF` |
+| Band behind the sheet | `#EFEDF0` |
+| Neutral card, search field, icon circles | `#FAFAFA` to `#FBFBFB` |
+| Peach card / its icon tile | `#FFF0E3` / `#F0DBCA` |
+| Lilac card / its icon tile, and the calendar range | `#FDF3FE` / `#EDDCEE` |
+| Lime card / its icon tile | `#F8FBEA` / `#E7EBD4` |
+| Notification dot | `#FF4386` |
+| Idle chart bars | `#D6CCD7` |
 
-What it does well: one spacing value everywhere, a strict radius ladder, a single ink, selection by lightness, and almost no shadows. What it gets wrong for this product is in Appendix B.
+### Kept, changed, dropped
 
-## Appendix B. Contrast results
-
-Targets: 7:1 for `--foreground`, 4.5:1 for `--ink-2` and meaning text, 3:1 for outlines, dots and `--ink-3`.
-
-**The reference as drawn** (all below 4.5:1, and the reason for the changes in the Overview):
-
-| Pair | Ratio |
+| Reference | Ink |
 |---|---|
-| White title on the slate card | 2.27 |
-| White value on the slider track | 1.84 |
-| Caption on a stat pill | 3.67 |
-| Caption on the gradient's top | 3.80 |
-| Caption on pearl | 4.42 |
+| Black rail with labelled icons | **Kept**, as a rounded panel |
+| White sheet, round pale cards, darker icon tiles | **Kept**, with the measured tint values |
+| Black feature card | **Kept** as the job card and the main action |
+| Black pill for the active tab | **Kept**, and made the one rule for all selection |
+| Round shapes: cards, pills, circles, squircle tiles | **Kept** |
+| No borders between cards | **Kept**, and made a rule with no exceptions |
+| Violet near-black `#14121F` | **Changed** to `#000000` (the owner asked for absolute black) |
+| Neutral card `#FAFAFA` | **Changed** to `#F4F4F4`, so a card can be seen on white without a border |
+| Tints as class colours | **Changed:** each tint has one meaning (evidence), not one category |
+| White notch beside the active rail item | **Changed** to a white pill, so selection looks the same everywhere |
+| Outlined day rings and the thin tooltip stem | **Dropped:** they are lines |
+| Light theme only | **Changed:** a dark theme on pure black, with the tints unchanged |
+| Photo in the profile card | **Dropped:** a monogram (NFR-2) |
+| Line chart and bar chart | **Dropped** for now. Counts only (FRD D19, FR-19.6). |
+| Pink dot | **Kept** as the only signal |
 
-**Dawn, light:**
+### Ink in the house system, and what is this app's own
 
-| Text | sheet | card | nested | slate | dawn (top / bottom) |
-|---|---|---|---|---|---|
-| `--foreground` | 18.52 | 14.90 | 12.35 | 8.17 | 13.19 / 15.45 |
-| `--ink-2` | 8.33 | 6.70 | 5.56 | 3.67 (not allowed) | 5.93 / 6.95 |
-| `--ink-3` | 5.75 | 4.63 | 3.84 | — | — |
-| `--signal-ink` | 6.95 | 5.59 | 4.64 | — | — |
-| `--signal` (dot) | 4.19 | 3.37 | 2.80 (not allowed) | — | — |
-| `--ok` | 6.49 | 5.22 | 4.33 (not allowed) | — | — |
-| `--warn` | 7.13 | 5.73 | 4.76 | — | — |
-| `--critical` | 7.09 | 5.71 | 4.73 | — | — |
+Ink joined the `vxrcel-ui-design` skill as its fourth skin on 2026-11-29. The skill holds the general skin: the tokens, the tints with their default meanings (good, caution, touched, bad), the "no lines" rule and the recipes. This file is the app: it fixes what each tint means here and adds what only Get Me Hired needs.
 
-On their own soft fills: `--ok` 5.30, `--warn` 5.77, `--critical` 5.47. White on `--primary`: 18.52.
+| In this app only | Why |
+|---|---|
+| One meaning per tint across both halves: confirmed, check first, changed by you, failed | The skill says each app gives a tint one meaning |
+| The surface scopes (`on-inverse`, `on-tint`, `on-rail`, `on-float`) | The app was built on another system first. Scopes let every existing piece work on a black card or a tint with no extra class |
+| `rail` and `rail-foreground` | The skill calls the same role `sidebar`. The values are the same |
+| `float`, with its own card and nested steps in dark | A menu inside a float must still show a hover and a picked item |
+| A ground-coloured block inside a card | A person or a Board tile holds its own buttons, and nested on nested would hide them |
+| `well` and the `paper-*` tokens, the same in both themes | The CV page is not themed |
+| Theme by `data-theme` with a CSS fallback, and fonts served as files | The skill assumes Next.js, `next-themes` and a `.dark` class. This app is static (FRD D5, D11) |
+| Sizes in `rem`, and the Text size setting | FR-10.5 |
+| Underlined links in running text | WCAG 1.4.1, with no coloured text to do the job |
+| The Ink Numerals face | A count in body text must keep its width |
 
-**Dawn, dark:**
+### What Ink dropped from Dawn
 
-| Text | sheet | card | nested | lift | slate | dawn (top / bottom) |
-|---|---|---|---|---|---|---|
-| `--foreground` | 17.68 | 16.16 | 14.21 | 12.13 | 11.12 | 13.87 / 12.72 |
-| `--ink-2` | 9.98 | 9.12 | 8.02 | 6.85 | 6.28 | 7.83 / 7.18 |
-| `--ink-3` | 6.12 | 5.60 | 4.92 | 4.20 | — | — |
-| `--signal-ink` | 9.28 | 8.48 | 7.46 | 6.37 | — | — |
-| `--signal` (dot) | 6.50 | 5.94 | 5.22 | 4.46 | — | — |
-| `--ok` | 10.02 | 9.16 | 8.06 | 6.88 | — | — |
-| `--warn` | 10.55 | 9.64 | 8.48 | 7.23 | — | — |
-| `--critical` | 8.29 | 7.58 | 6.66 | 5.69 | — | — |
-
-On their own soft fills: `--ok` 6.50, `--warn` 7.08, `--critical` 6.04. Near-black on `--primary`: 17.68.
+| Dawn | Ink |
+|---|---|
+| One white frame on a grey band | No frame. The rail is the only panel |
+| Selected turns white with a soft shadow | Selected turns inverse |
+| The dawn gradient card and the slate card | One inverse card |
+| Rings that drain: the freshness ring, the daily counter | Counts, and a signal dot |
+| Dashed outline for anything unverified | No tint, the hollow circle, and the words |
+| Green, amber and red text on soft fills | Lime, peach and rose fills behind black text |
+| Hairlines under card headers and in the rail | Space |
+| An uppercase main button at weight 700 | Sentence case at 600 |
+| Poppins and Geist Mono | Mozilla Text and Cascadia Code |
+| 44px touch targets, a 12px text floor | 40px controls, 11px for uppercase readouts only |

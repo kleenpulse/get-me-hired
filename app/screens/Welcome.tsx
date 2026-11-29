@@ -15,8 +15,8 @@ function Points({ items, icon: Glyph }: { items: readonly string[]; icon: typeof
   return (
     <ul className="flex flex-col gap-2.5">
       {items.map((item) => (
-        <li key={item} className="flex items-start gap-3 rounded-note bg-glass p-3">
-          <Glyph size={20} strokeWidth={1.5} aria-hidden className="mt-0.5 shrink-0" />
+        <li key={item} className="flex items-start gap-3 rounded-tile bg-card-nested p-3">
+          <Glyph size={20} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
           <span className="type-body">{item}</span>
         </li>
       ))}
@@ -38,13 +38,14 @@ export function Welcome() {
   const title = step === 1 ? t.does.title : step === 2 ? t.wont.title : t.cost.title;
 
   return (
-    <div className="flex min-h-dvh lg:p-gutter">
-      <main className="flex flex-1 items-center justify-center bg-sheet p-gutter lg:rounded-frame">
-        <Card tone="dawn" className="flex w-full max-w-[560px] flex-col gap-5">
-          <p className="text-ink-2 type-caption">
+    <div className="flex min-h-dvh">
+      <main className="flex flex-1 items-center justify-center bg-background p-gutter">
+        {/* The one inverse card: what the app does, before anything else is on screen. */}
+        <Card tone="inverse" className="flex w-full max-w-[560px] flex-col gap-5">
+          <p className="text-ink-2 type-eyebrow">
             {strings.appName} · {t.stepOf(step, STEPS)}
           </p>
-          <h1 ref={heading} tabIndex={-1} className="outline-none type-display">
+          <h1 ref={heading} tabIndex={-1} className="outline-none type-title">
             {title}
           </h1>
 
@@ -64,15 +65,15 @@ export function Welcome() {
 
           {step === 3 && (
             <div className="flex flex-col gap-2.5">
-              <div className="rounded-note bg-glass p-3">
-                <h2 className="type-label">{t.cost.costTitle}</h2>
+              <div className="rounded-tile bg-card-nested p-3">
+                <h2 className="type-body-strong">{t.cost.costTitle}</h2>
                 <p className="mt-1 type-body">{t.cost.cost}</p>
               </div>
-              <div className="rounded-note bg-glass p-3">
-                <h2 className="type-label">{t.cost.storageTitle}</h2>
+              <div className="rounded-tile bg-card-nested p-3">
+                <h2 className="type-body-strong">{t.cost.storageTitle}</h2>
                 <p className="mt-1 type-body">{t.cost.storage(browser)}</p>
               </div>
-              <p className="text-ink-2 type-caption">{t.cost.contactsNote}</p>
+              <p className="text-ink-2 type-small">{t.cost.contactsNote}</p>
             </div>
           )}
 

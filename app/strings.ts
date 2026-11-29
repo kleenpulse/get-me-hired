@@ -49,6 +49,13 @@ export const strings = {
     data: 'Data',
     settings: 'Settings',
     more: 'More',
+    // The readouts at the foot of the rail.
+    noKey: 'No key',
+    keySaved: 'Key saved',
+    keysLocked: 'Keys locked',
+    storageKept: 'Storage kept',
+    storageNotKept: 'Storage not kept',
+    offline: 'Offline',
   },
 
   settings: {
