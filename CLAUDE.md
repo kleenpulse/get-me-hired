@@ -51,6 +51,7 @@ It answers the 3 open questions in FRD §19 and builds the shared core.
 | Styling | Tailwind CSS v4, reading the tokens in `styles/tokens.css` (copied from DESIGN.md) |
 | Motion | `motion` (`motion/react`) |
 | Icons | `lucide-react`, imported one by one |
+| Dropdowns | Base UI's Select (`@base-ui/react`) in `components/Select.tsx`, shadcn's pattern styled in Ink. Use it, never a native `<select>`. It sits in `CSPProvider disableStyleElements`, because the popup would otherwise add a `<style>` the CSP blocks. Radix was ruled out: its select injects one with no way to stop it |
 | Tests | Vitest |
 | AI providers | Vercel AI SDK: `ai` v7 with `@ai-sdk/anthropic`, `@ai-sdk/openai`, `@ai-sdk/google` and `@openrouter/ai-sdk-provider`. Schemas in `zod`. |
 | Package manager | Bun (`bun install`, `bun run <script>`) |
