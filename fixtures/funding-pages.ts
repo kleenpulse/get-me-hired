@@ -97,6 +97,11 @@ export interface ArticlePage {
   publishedTime?: string;
   /** What the model copies out of it. */
   json: Record<string, string>;
+  /**
+   * The byline's date line, for an article that also prints the round's own date.
+   * The stand-in model copies it as the date line unless the ask names the round's date.
+   */
+  byline?: string;
 }
 
 /**
@@ -162,6 +167,7 @@ export const ARTICLE_PAGES: Record<string, ArticlePage> = {
       amount: '$2.5M',
       dateLine: 'Funding Date: November 9, 2026',
     },
+    byline: 'Updated November 14, 2026',
   },
   [ARTICLES.harrowgate]: {
     statusCode: 200,
@@ -176,6 +182,7 @@ export const ARTICLE_PAGES: Record<string, ArticlePage> = {
       amount: '$1.2M',
       dateLine: 'Funding Date: October 20, 2026',
     },
+    byline: 'Updated November 14, 2026',
   },
   [ARTICLES.saltmarsh]: {
     statusCode: 200,

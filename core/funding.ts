@@ -27,9 +27,10 @@
 //     a first filter, which is safe because it is never earlier than the round's.
 //     When the article prints no date, its publish date from the page data must
 //     match the listing's, a day either way.
-//     Known gap: this holds for the date line the model copies. If it copies the
-//     byline's post date, or a line holding two dates (read as no date), the
-//     post date stands in, and a round posted long after it happened can pass.
+//     The model is asked for the round's own date line ("Funding Date:") over the
+//     byline's. Code can't tell which of two printed dates it copied, so if it
+//     copies the byline anyway, or a line holding two dates (read as no date),
+//     the post date stands in, and a round posted long after it happened can pass.
 //   - Many listings print no stage words at all (FRD §19 finding 12). Such a round
 //     still gets its second read, after the rounds whose stage is listed, and the
 //     article's own words must name it seed or pre-seed.
@@ -171,7 +172,10 @@ const LISTING_ASK =
 
 const ARTICLE_ASK =
   'The text below is one news article in Markdown. Copy these exactly as printed: its headline; its date line; ' +
-  'the company that raised money; the words naming the round; the amount. Use "" for a field the article does not give.';
+  'the company that raised money; the words naming the round; the amount. Use "" for a field the article does not give. ' +
+  'For the date line: if the article prints the date the round happened apart from its byline, such as a ' +
+  '"Funding Date:" line, copy that line, not the byline\'s "Updated", "Published" or "Posted" date. ' +
+  'Otherwise copy the line that dates the article. Copy one line that holds one date.';
 
 /** True when `url` is a link on the page. */
 function isLinkOn(page: ReadPage, url: string): boolean {

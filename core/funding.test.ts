@@ -78,7 +78,10 @@ function standIn(calls: Call[], options: StandInOptions = {}): typeof fetch {
     const prompt = JSON.stringify(body.contents ?? '');
     if (prompt.includes('Every startup round of 2026')) return gemini(JSON.stringify(options.listingJson ?? LISTING_JSON));
     const article = Object.values(ARTICLE_PAGES).find((page) => page.statusCode === 200 && prompt.includes(page.markdown.slice(2, 30)));
-    return gemini(JSON.stringify(article?.json ?? {}));
+    // Like a real model, it copies the byline's date unless the ask names the round's own date.
+    const ask = prompt.split('<text>')[0] ?? '';
+    const byline = article?.byline && !/date the round happened/i.test(ask) ? { dateLine: article.byline } : {};
+    return gemini(JSON.stringify({ ...article?.json, ...byline }));
   }) as typeof fetch;
 }
 
@@ -378,6 +381,13 @@ describe("the round's date is the one its article prints (FRD §19 finding 12)",
     expect(result.leads).toEqual([]);
     expect(result.dropped).toEqual([{ company: 'Harrowgate', reason: 'stale', sourceUrl: ARTICLES.harrowgate }]);
     expect(result.fundingSkips).toEqual([{ host: 'news.example', reason: 'stale', count: 1 }]);
+  });
+
+  it('asks the model for the "Funding Date" line, not the "Updated" byline, when an article prints both', async () => {
+    // Both bylines say November 14. Copied from the byline, both rounds would be kept with that date.
+    const result = await hunt(standIn([], { listingJson: { rounds: [mosswick, harrowgate] } }));
+    expect(result.leads.map((lead) => [lead.company, lead.postedAt])).toEqual([['Mosswick', '2026-11-09T00:00:00.000Z']]);
+    expect(result.dropped).toEqual([{ company: 'Harrowgate', reason: 'stale', sourceUrl: ARTICLES.harrowgate }]);
   });
 
   it('still needs the page data to match the listing when the article prints no date', async () => {
