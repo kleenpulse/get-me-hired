@@ -37,7 +37,7 @@ describe('adding a draft to the form (FR-3.1, FR-3.2)', () => {
       skills: ['React'],
       location: 'Porto',
       floor: '€50k a year',
-      proofLinks: [{ url: 'https://tilework.example', line: 'My own words' }],
+      proofLinks: [{ url: 'http://www.tilework.example', line: 'My own words' }],
     };
     const { profile, added } = mergeDraft(typed, DRAFT);
     expect(profile.roles).toEqual(['Design engineer', 'Senior Frontend Engineer', 'Product Designer']);
@@ -45,8 +45,8 @@ describe('adding a draft to the form (FR-3.1, FR-3.2)', () => {
     expect(profile.skills).toEqual(['React', 'TypeScript', 'Figma']);
     expect(profile.location).toBe('Porto');
     expect(profile.floor).toBe('€50k a year');
-    // The same link with a trailing slash isn't added twice, and its line stays the user's.
-    expect(profile.proofLinks).toEqual([{ url: 'https://tilework.example', line: 'My own words' }, DRAFT.proofLinks[1]]);
+    // The same link with http, www and no trailing slash isn't added twice, and its line stays the user's.
+    expect(profile.proofLinks).toEqual([{ url: 'http://www.tilework.example', line: 'My own words' }, DRAFT.proofLinks[1]]);
     expect(added).toEqual({ roles: 2, skills: 2, background: 1, proofLinks: 1, timeZone: 1 });
   });
 

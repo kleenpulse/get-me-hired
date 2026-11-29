@@ -3,7 +3,7 @@
 // screen asks first (FR-3.7), then state.tsx makes the call.
 
 import { docxText, type DocumentText } from '@/core/docx';
-import type { DraftField, ProfileDraft } from '@/core/profile-draft';
+import { bareAddress, type DraftField, type ProfileDraft } from '@/core/profile-draft';
 import type { Profile, ProofLink } from '@/core/profile';
 import { inflateRaw } from './inflate';
 
@@ -30,7 +30,8 @@ export async function readCvFile(file: File): Promise<CvRead> {
 }
 
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const sameUrl = (a: string, b: string) => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '');
+/** http and https, with or without `www.` and a trailing slash, are one link. */
+const sameUrl = (a: string, b: string) => bareAddress(a.trim()) === bareAddress(b.trim());
 
 function addNew<T>(current: T[], drafted: T[], same: (a: T, b: T) => boolean): { list: T[]; added: number } {
   const list = [...current];
