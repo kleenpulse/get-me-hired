@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| Status | Draft v0.4 |
-| Date | 2026-11-14 |
+| Status | Draft v0.5 |
+| Date | 2026-11-29 |
 | Owner | Vxrcel |
 | License (planned) | MIT |
 | Platform | Web app on Netlify (static, no server). Desktop app later. |
-| Related | `get-me-hired` agent skill (same method and the same data files) |
+| Related | `get-me-hired` agent skill (same method and the same data files), [DESIGN.md](DESIGN.md) (how it looks), [RESEARCH.md](RESEARCH.md) (the evidence behind the CV half) |
 
 ## 1. Purpose
 
@@ -20,6 +20,8 @@ For each lead, it shows who to write to and facts worth mentioning. It also trac
 
 The person writes and sends every email themselves. The app never writes or sends outreach.
 
+It also fits one true CV to one job (added 2026-11-29, D15). You paste a job link or the job text. The app reads what the job asks for, shows which of your real facts answer each point, and builds a CV that puts those facts first. You review every change. The app then writes the PDF, reads it back the way a hiring system would, and keeps a record of the application. It never adds a fact you did not give it.
+
 It's for people who would never open a terminal: designers, marketers, ops people, new grads, and career switchers. You open a link, add an AI key, and press one button. Nothing to install. The `get-me-hired` agent skill already does this work inside coding agents. This app brings the same method to everyone else.
 
 ## 2. Background: the method
@@ -31,6 +33,17 @@ Applying through job boards puts you in a pile of hundreds. Two things work bett
 
 The rules: about 20 short emails a day, written by you (short, direct, a bit messy beats polished AI text), and follow-ups when nobody replies. The app does the searching, checking and tracking. The person does the writing.
 
+### 2.1 The CV
+
+A tailored CV still helps: as the file attached to the email, or handed over after a reply. The evidence is in [RESEARCH.md](RESEARCH.md). In short:
+
+1. **A CV often undersells the work.** The strong facts sit in write-ups and old notes, not on the CV, and the sources drift apart (RESEARCH §2, §3).
+2. **Tailoring helps, when it stays true.** Tailored CVs got about twice the interviews in one large data set. People who tailor well change little: mostly what shows, and in what order (RESEARCH §5).
+3. **Hiring systems file and sort. People and criteria decide.** Knockout questions reject. Parsing does not. Newer systems read a CV against the role's criteria one at a time (RESEARCH §4).
+4. **The risk with AI is sameness and claims you can't defend** (RESEARCH §6).
+
+So the CV half has three parts: a **fact bank** (everything true about you, stored once, with proof), a **tailor** (chooses, orders and, if you ask, lightly rewords facts for one job), and **checks** (truth, parsing, length, voice).
+
 ## 3. Users
 
 | Persona | Who | What they need |
@@ -39,15 +52,20 @@ The rules: about 20 short emails a day, written by you (short, direct, a bit mes
 | **Power user** | Comfortable with settings and API keys. May already use the agent skill. | Choice of AI and search provider, control over sources and cost. Shares data with the skill. |
 | **Contributor** | Developer or designer on GitHub. | Clear modules, adding a provider or source without touching the core, test fixtures. |
 
+The CV half (§6.11 to §6.19) serves the same people. It was first specified as a separate tool for one engineer, so one of its imports, a folder of Markdown write-ups, suits the power user best (§19).
+
 ## 4. Principles (these win every tie)
 
-1. **Your words, not ours.** The app never drafts or sends outreach emails. It gives facts ("hooks") and can check a draft the user wrote.
-2. **Checked, not assumed.** A post counts as fresh only when its age was checked. Every email address carries a confidence label. Every claim links to its source.
+1. **Your words, not ours.** The app never drafts or sends outreach emails, cover letters or answers to form questions. It gives facts ("hooks") and can check a draft the user wrote. On a CV it chooses and orders the user's own lines, and changes no word unless the user turns rewording on (FR-14.9). A summary the app drafts is labelled as a draft to rewrite.
+2. **Checked, not assumed.** A post counts as fresh only when its age was checked. Every email address carries a confidence label. Every claim links to its source. Every CV is read back by a parser before it is saved, and a job requirement counts only when its quote is found in the job text.
 3. **Local-first, no server.** The app is a static site. Profile, leads, history and keys live in the user's browser, or in a folder they choose. Requests go only from the browser to the providers the user picked. There's no account and no server of ours, so nothing passes through us.
 4. **Bring your own provider.** Users pick their AI provider and, if they want, a search provider. The app is not tied to one company.
 5. **Public data only.** No logging in to LinkedIn or X to scrape, no leaked databases, no testing email addresses against mail servers, no personal phone numbers or home addresses.
 6. **Plain English.** Every screen makes sense to someone who has never heard the words "API", "CSV" or "seed round". Explain terms the first time they show up.
-7. **Honest about gaps.** If a search finds nothing, or a fact can't be checked, the app says so. It never fills the gap with a guess.
+7. **Honest about gaps.** If a search finds nothing, or a fact can't be checked, the app says so. It never fills the gap with a guess. A job requirement the user can't back is shown as a gap.
+8. **True facts only.** Every line on a CV comes from the user's fact bank. The app can choose, order, cut and, when asked, reword. It can't add a skill, number, date, title or employer. Code checks this. A prompt does not count as a check.
+9. **You approve every change.** Each change to a CV is shown and can be undone. Nothing is exported unseen.
+10. **No tricks.** No hidden text, no keyword stuffing, no score that pretends to predict a hiring system.
 
 ## 5. Scope
 
@@ -59,13 +77,18 @@ The rules: about 20 short emails a day, written by you (short, direct, a bit mes
 - Checking post freshness, contact research and confidence labels
 - A Today list, a leads board, follow-up reminders and a draft checker
 - Run reports, import and export, and compatibility with the agent skill's files
+- The CV half (specified here, built after the hunt, §17): a fact bank with conflicts settled by the user; reading a job post from a Greenhouse, Ashby or Lever link, or from pasted text; a fit check and a requirement-to-evidence map; tailoring with a truth guard; review with accept and undo for each change; a PDF made in the app, a parse check, a plain-text copy and copy buttons for form fields; an applications list with status and outcome
 
 **Later**
 - Desktop app for Windows, macOS and Linux, with true background scheduling and OS secure key storage
 - Stats, more regions, translations
+- More CV templates, DOCX and JSON Resume export, stats by source and CV version
 
 **Out of scope**
 - Writing, sending or scheduling outreach emails, or connecting to the user's mailbox
+- Writing cover letters or answers to form questions. The person writes those. The app can show the facts worth using
+- Hidden text, white text, or any trick aimed at a hiring system
+- Reading job pages that need a login (LinkedIn job pages are pasted in)
 - Auto-applying, filling job forms or ATS applications
 - Any scraping that needs a login, browser extensions that read LinkedIn, buying contact data
 - Our own backend: no accounts, no sync service, no proxy server
@@ -96,6 +119,11 @@ Priority: **P0** = MVP must-have, **P1** = v1, **P2** = later.
 | FR-2.5 | Pick a model per provider, with a recommended default and a note on cost and quality. | P1 |
 | FR-2.6 | Providers are adapters with one shared interface (search, fetch a page, return structured leads, report cost). Adding a provider never changes the hunt logic. | P0 |
 | FR-2.7 | If a provider fails during a run, offer to retry with another configured provider, without losing what was found so far. | P2 |
+| FR-2.8 | **Say what is sent (CV).** Before the first model call in an application, name the provider and list what goes to it: the job text and the facts in play. The user's email and phone are never sent. | P0 |
+| FR-2.9 | Every model call asks for structured output against a schema. Output that does not match is thrown away and reported, not repaired by guessing. | P0 |
+| FR-2.10 | At most 4 model calls per application by default (brief, evidence, reword, summary). Each can be re-run by the user. Limits in §12.1. | P0 |
+| FR-2.11 | **No key needed for a CV.** The bank, job intake by paste or link, the manual brief, skill matching, manual tailoring, the PDF, the checks and the applications list all work with no provider. | P0 |
+| FR-2.12 | Show the tokens used per application, and the cost where the provider has a price. These calls count toward the monthly cap (FR-4.13). | P1 |
 
 ### 6.3 Profile
 
@@ -193,6 +221,9 @@ Priority: **P0** = MVP must-have, **P1** = v1, **P2** = later.
 | FR-9.5 | "Delete a person" removes that person's name and contacts everywhere, but keeps the company lead. "Delete everything" wipes all app data and keys after a typed confirmation. | P0 |
 | FR-9.6 | No sync between devices in v1. Moving to another device means export, then import. | P0 |
 | FR-9.7 | **Retention:** apply the rules in §13.2 automatically. | P1 |
+| FR-9.8 | **The CV files** (`bank.json`, `applications.csv`, `applications/`, §11.1) live in the same linked folder and the same backup ZIP as the hunt's files. Each carries a format version (§11.4). | P0 |
+| FR-9.9 | **Link a folder of write-ups, read only** (FR-11.4). The app never writes to it. | P0 |
+| FR-9.10 | Keys are stored apart from the data, never in the folder, the ZIP or an export. | P0 |
 
 ### 6.10 Settings
 
@@ -203,6 +234,137 @@ Priority: **P0** = MVP must-have, **P1** = v1, **P2** = later.
 | FR-10.3 | Turn sources on or off, and pick a region for funding news. | P1 |
 | FR-10.4 | Optional passphrase that encrypts stored keys in the browser. The passphrase is asked once per session. | P1 |
 | FR-10.5 | Light, dark and system theme. Text size. | P1 |
+| FR-10.6 | Defaults for a new application: page budget, touch level, template, page size (A4 or Letter), file name pattern. | P0 |
+| FR-10.7 | Voice: the avoid list, the character limit, and three sample lines the user likes, used as the style to keep. | P1 |
+| FR-10.8 | Reduce motion: a setting that turns motion off even when the system doesn't ask (NFR-1). | P1 |
+
+Sections 6.11 to 6.19 are the CV half: fitting one true CV to one job. None of it is built yet (§17).
+
+### 6.11 Fact bank
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-11.1 | The bank holds: the person (name, email, phone, links, place, time zone, work status line), allowed headlines, stock summaries, roles, projects, facts, skills, education and awards. Format in §11.6. | P0 |
+| FR-11.2 | A **fact** is one true statement with: an id, the master wording, the role or project it belongs to, skill tags, the numbers in it, where it came from, and a public proof link when one exists. | P0 |
+| FR-11.3 | A **skill** has one canonical name, a list of aliases the user accepts ("React", "React.js"), a group (language, framework, tool, practice), and the ids of the facts that show it. A skill with no fact is allowed and is marked "listed, no proof". | P0 |
+| FR-11.4 | **Import from write-ups.** Read Markdown files (`*.md`) from a folder the user links: the frontmatter fields that are there (title, link, date, stack) and the body's headings and lists. Each list item becomes a suggested fact. Counts and date ranges in the text become suggested numbers and dates. This step works with no AI. Its priority for people who keep no write-ups is an open question (§19). | P0 |
+| FR-11.5 | **Import from a CV and the profile.** Read a CV (PDF, DOCX or HTML, in the browser) and the profile (§6.3) into suggested roles, dates, skills and links. | P1 |
+| FR-11.6 | Nothing is saved from an import until the user confirms it. Each suggested fact can be kept, edited or dropped. | P0 |
+| FR-11.7 | **Conflicts.** When two sources give different values for the same thing (a date, a count, a link), show both with their sources and make the user pick. The app never picks. | P0 |
+| FR-11.8 | Edit everything by hand: add, change, merge, split, reorder and delete roles, projects, facts and skills. | P0 |
+| FR-11.9 | **Refresh.** Re-reading the linked folder shows what is new or changed since the last import, as suggestions. It never overwrites a confirmed fact. | P1 |
+| FR-11.10 | A fact can be marked **not for CVs** (kept for reference only) or **always show** (for example the real commit counts). | P1 |
+| FR-11.11 | With a provider connected, the app can suggest how to split a long write-up into facts and which skills each fact shows. Suggestions pass FR-15.2 and FR-15.3 against the source text before they are shown. | P1 |
+
+### 6.12 Job post
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-12.1 | **Paste text.** The user pastes the job text and, if they have it, the link. Always available, with no key. | P0 |
+| FR-12.2 | **Paste a link.** For Greenhouse, Ashby and Lever links, fetch the job from the public API (RESEARCH §7) and show the text. Link patterns in §11.9. On any failure, say why in plain words and offer the paste box. | P0 |
+| FR-12.3 | Keep the post exactly as received: the text, the link, where it came from (API or paste) and the time. Later steps read this copy, so a post that is taken down can still be read. | P0 |
+| FR-12.4 | **Job brief.** From the text, build: company, title, place and remote rules, pay if stated, and a list of requirements. Each requirement has a kind (must, nice to have, duty), a short label, the skills it names and the **exact quote** from the post. | P0 |
+| FR-12.5 | With no provider, the brief is built by hand: the user selects text in the post and marks it as a requirement. Skill names are found by matching the bank's skills and aliases against the text. | P0 |
+| FR-12.6 | With a provider, the brief is drafted by the model, then checked by FR-15.6. The user can add, edit, merge and remove requirements. | P0 |
+| FR-12.7 | **Knockouts.** Pull out anything that can rule the user out before the CV is read: place, time zone or hours, work permit, years asked for, language, on-site days. Each with its quote. | P0 |
+| FR-12.8 | **Odd instructions.** Show any line in the post that tells applicants or AI tools to do something unusual ("include the word…", "ignore previous instructions"). The user decides. The app never obeys such a line by itself. | P1 |
+| FR-12.9 | Optional page reading through a Firecrawl key (FR-2.3), for links that are not one of the three ATSes, once it passes the browser check. | P2 |
+| FR-12.10 | Start an application from a lead (§6.6): list leads with status `new` or `emailed`, and carry over the company, role and link. The lead itself is not changed. | P1 |
+
+### 6.13 Fit and evidence
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-13.1 | **Fit check first.** Before tailoring, show each knockout next to the bank's value (place, time zone, work status, years) as "fine", "check this" or "likely blocked". The user can go on anyway, or close the application as `skipped` with a reason. | P0 |
+| FR-13.2 | **Evidence map.** For each requirement, list the facts that back it. Strength is one of: **backed** (a fact shows it directly), **partly** (related work), **gap** (nothing in the bank). | P0 |
+| FR-13.3 | With no provider, the map is built from skill matches (a requirement naming "TypeScript" links to facts tagged TypeScript), and the user adds or removes links by hand. | P0 |
+| FR-13.4 | With a provider, the model suggests links and a strength for each. Every fact id it returns must exist in the bank (FR-15.1). The user confirms or changes them. | P0 |
+| FR-13.5 | **Coverage** is shown as counts only: "6 of 8 musts backed, 1 partly, 1 gap". Never as a percent chance, and never called an ATS score. | P0 |
+| FR-13.6 | For a gap, offer three honest moves: leave it; add a true fact to the bank now (it then goes through the bank's normal edit); or mark the job a stretch. | P0 |
+| FR-13.7 | **Skills gap view.** Split the skills the post names into: on the page already; in the bank and not on the page (one click to show); not in the bank. | P0 |
+
+### 6.14 Tailoring
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-14.1 | A **CV version** is a list of choices over the bank: which headline, which summary, which roles and projects, which facts under each, in what order, with what wording, in which section order. It stores fact ids, not copies of facts. Format in §11.8. | P0 |
+| FR-14.2 | **Choose.** Pick the facts that back the most requirements, musts first. Roles the job does not care about shrink to one line (employer, title, dates). Facts marked "always show" stay. | P0 |
+| FR-14.3 | **Order.** Put the strongest evidence on the top third of page 1. Section order can change (projects above experience, for example). Roles inside the experience section stay newest first. | P0 |
+| FR-14.4 | **Headline.** Chosen from the bank's allowed headlines. The app picks the closest to the job's title. It never writes a new one. | P0 |
+| FR-14.5 | **Skills section.** Only skills from the bank. Skills the job names come first, grouped. Where the job spells a skill as one of its aliases, use the job's spelling. No skill appears twice. | P0 |
+| FR-14.6 | **Reword** (needs a provider). For a chosen fact, suggest wording that uses the job's terms and stays under 200 characters. Each suggestion must pass the guard in §6.15 or it is dropped and the master wording stays. | P1 |
+| FR-14.7 | **Summary.** Offer the user's stock summaries first. With a provider, also offer one drafted from the chosen facts, labelled "draft, rewrite in your words", and checked by §6.15. | P1 |
+| FR-14.8 | **Page budget.** One page by default, two allowed, set per application. When the content does not fit, the app proposes what to cut (weakest evidence first) and shows the cut list. It never shrinks text or margins below the template's limits to make it fit. | P0 |
+| FR-14.9 | **Touch level.** The user picks how far tailoring may go: *choose and order only*, or *choose, order and reword*. The default is the first. | P0 |
+| FR-14.10 | **Change count.** Always show how far this version is from the master: lines shown, hidden, moved and reworded. | P0 |
+| FR-14.11 | All of FR-14.2 to FR-14.5 work with no provider: the app proposes from the evidence map, and the user adjusts by hand. | P0 |
+| FR-14.12 | Start a new version from an earlier application's version ("like the one for Acme"), then re-run the map against the new job. | P1 |
+
+### 6.15 Truth guard
+
+These are checks in code. They run on everything a model returns, before the user sees it.
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-15.1 | **Ids.** Every fact id, role id and skill name a model returns must exist in the bank. Unknown ones are dropped. | P0 |
+| FR-15.2 | **Numbers.** Every number in a reworded line or drafted summary must appear in the source facts it was made from. "212 of 540" can't become "over 250". A new number drops the line. | P0 |
+| FR-15.3 | **Names.** Every tool, product, company and skill name in a reworded line must appear in its source facts, in their skill tags, or in the role they belong to. A new name drops the line. | P0 |
+| FR-15.4 | **Fixed fields.** Employer names, job titles, dates, education and awards are copied from the bank by code. A model never writes them. | P0 |
+| FR-15.5 | **Skills.** The skills section is a subset of the bank's skills and aliases. | P0 |
+| FR-15.6 | **Quotes.** Every requirement and knockout must carry a quote that is found in the stored job text (case and spacing ignored). No quote found: dropped, and counted in a "could not confirm" tally the user can open. | P0 |
+| FR-15.7 | **The guard is strict on purpose.** A false alarm costs one reworded line, and the master wording is used. It never costs a true CV. Every dropped suggestion can be seen with the reason. | P0 |
+| FR-15.8 | **The user's own typing is theirs.** If the user types a number or a name that is not in the bank, the app warns and offers "add this to the bank". It does not block. Lines typed by hand are marked "written by you" in the version. | P0 |
+| FR-15.9 | **No hidden text.** Templates have no invisible, zero-size or background-coloured text. The parse check (FR-17.2) compares the text taken out with the text that was put in. | P0 |
+
+### 6.16 Review and edit
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-16.1 | **One workspace, three panes:** the job (requirements with their state), the page (the live CV), and the changes (what differs from the master). Layout in DESIGN.md. | P0 |
+| FR-16.2 | Selecting a requirement highlights the lines on the page that back it. Selecting a line on the page shows its fact, its source, its proof link and the requirements it backs. | P0 |
+| FR-16.3 | Each change (show, hide, move, reword) has accept and undo. "Undo all rewording" and "back to master" are one action each. | P0 |
+| FR-16.4 | A reworded line shows the master wording next to it, word by word. | P1 |
+| FR-16.5 | The user can swap a line for another fact from the same role, hide it, or edit it by hand (FR-15.8). | P0 |
+| FR-16.6 | The page updates as choices change. Target in NFR-14. | P0 |
+| FR-16.7 | Everything can be done with the keyboard: move through requirements and changes, accept, undo, export. Shortcuts are listed in the app. | P1 |
+
+### 6.17 Checks
+
+Each check is pass, warn or fail, with the reason and where to fix it. A fail blocks export until fixed or waived by the user with one click. A waiver is stored with the application.
+
+| ID | Check | Fail when | Priority |
+|---|---|---|---|
+| FR-17.1 | **Truth** | Any line has no fact id and is not marked "written by you". | P0 |
+| FR-17.2 | **Parse** | The PDF is read back with pdf.js and any of these is true: a heading is not a whole word; lines are out of reading order; the email, phone or a link's address is missing from the text; a word is split or wrongly joined; the text taken out differs from the text put in. | P0 |
+| FR-17.3 | **Length** | Page count is over the budget. Warn when the last page is under one third full. | P0 |
+| FR-17.4 | **Knockouts** | A knockout is "likely blocked" and not waived. | P0 |
+| FR-17.5 | **Coverage** (warn only) | A must is a gap, or is backed only by a fact that is hidden on this version. | P0 |
+| FR-17.6 | **Voice** (warn only) | A line uses a word on the user's avoid list, runs over 200 characters, or repeats another line's opening verb three times in a row. | P1 |
+| FR-17.7 | **Links** (warn only) | A link on the page does not answer. Checked where the browser allows it; otherwise shown as "not checked". | P2 |
+| FR-17.8 | **Parsed view** (not a check) | Never fails. It shows the text exactly as the parser read it, in order, so the user sees what a machine sees. | P0 |
+
+### 6.18 Export
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-18.1 | **PDF**, made in the app, one column, real text, fonts embedded, links live and their addresses printed. Engine decided by the spike (§17). | P0 |
+| FR-18.2 | File name: `<First>-<Last>-<Role>-<Company>.pdf`, with a pattern the user can change. The PDF's title field is "<Name> - <Headline>". | P0 |
+| FR-18.3 | **Plain text** of the whole CV, and a **copy** button per section and per role, for forms that make you type your history again. | P0 |
+| FR-18.4 | With a linked folder, write the PDF, the text and the version into that application's folder (§11.1). Without one, download them. | P0 |
+| FR-18.5 | An exported file is never changed later. Editing after export makes a new revision (`-r2`) and keeps the old one. | P1 |
+| FR-18.6 | DOCX, and JSON Resume. | P2 |
+
+### 6.19 Applications
+
+| ID | Requirement | Priority |
+|---|---|---|
+| FR-19.1 | Every job the user starts is an **application** with: company, role, link, source (where the job was found), ATS, status, dates, the CV version and its files, coverage and change counts. | P0 |
+| FR-19.2 | Statuses and rules in §8.4. Change status with one action from the list or the workspace. | P0 |
+| FR-19.3 | A list view with filter by status and search by company or role. A board view by status. | P0 list, P1 board |
+| FR-19.4 | **Outcome.** Record whether an application led to a reply or an interview, and the date. | P0 |
+| FR-19.5 | **Duplicate guard.** Warn when the same link, or the same company and role, already has an application. Warn when this would be the third or later application to one company (RESEARCH §10). | P1 |
+| FR-19.6 | **What worked.** Interview rate by source, by touch level and by template, with the counts shown next to each rate. Hidden until there are at least 10 applications in a group. | P2 |
+| FR-19.7 | Notes per application, and a next-action date. | P1 |
 
 ## 7. Acceptance criteria (P0)
 
@@ -275,6 +437,56 @@ Each P0 requirement is done when its criteria pass. "Fixture" means a saved copy
 - **AC-10.1** "Remove key" deletes the key from storage immediately.
 - **AC-10.2** Settings survive a reload.
 
+The criteria for the CV half follow. Its fixtures hold an invented person and invented companies.
+
+### 7.7 Fact bank
+
+- **AC-11.1** Importing the 3 invented write-ups in `fixtures/write-ups/` gives 3 suggested entries, each with its title, link, date and stack, with no provider connected.
+- **AC-11.2** The fixture `tide-chart.md` yields a suggested number "42" tied to components and "310" tied to commits.
+- **AC-11.3** Importing the fixture CV after the write-ups raises a conflict for Acme's dates, showing both values and both sources. Nothing is saved until one is picked.
+- **AC-11.4** Dropping a suggested fact leaves no trace of it in `bank.json`.
+
+### 7.8 Job post
+
+- **AC-12.1** `https://boards.greenhouse.io/{token}/jobs/{id}`, `https://job-boards.greenhouse.io/{token}/jobs/{id}`, `https://jobs.ashbyhq.com/{board}/{id}` and `https://jobs.lever.co/{company}/{id}` each resolve to the right API call (§11.9).
+- **AC-12.2** A Greenhouse `content` field holding entity-encoded HTML is shown as clean text, and no tag or script from it reaches the page.
+- **AC-12.3** With the network off, a pasted job text can still become a brief by hand.
+- **AC-12.4** A requirement whose quote is "5+ years of React" when the post says "3+ years of React" is dropped and counted under "could not confirm".
+- **AC-12.5** A post that says "Must overlap 4 hours with Pacific Time" produces a knockout with that quote.
+
+### 7.9 Fit and evidence
+
+- **AC-13.1** With no provider, a requirement naming "TypeScript" links to every fact tagged TypeScript.
+- **AC-13.2** A model reply naming fact id `f_999`, which is not in the bank, adds no link.
+- **AC-13.3** Coverage reads as counts ("6 of 8 musts backed"). No percent sign appears on the evidence screen.
+
+### 7.10 Tailoring and the guard
+
+- **AC-14.1** A version file holds fact ids and wording overrides only. Changing a fact's master wording in the bank changes every version that did not override it.
+- **AC-14.2** A reword of "Responsible for 212 of the 540 commits on the app" to "Wrote over 250 commits" is dropped: 250 is in no source fact.
+- **AC-14.3** A reword that adds "GraphQL" to a fact whose sources and tags do not mention GraphQL is dropped.
+- **AC-14.4** A model reply that returns a different employer name or date has no effect: those fields are printed from the bank.
+- **AC-14.5** The skills section never lists "React" and "React.js" together. When the post says "React.js" and the bank lists it as an alias of React, the page says "React.js".
+- **AC-14.6** At "choose and order only", every line on the page is equal, character for character, to its master wording.
+- **AC-14.7** When the content needs 1.3 pages and the budget is 1, the app proposes a cut list and the font size does not change.
+- **AC-14.8** Typing "Cut load time by 40%" by hand shows a warning that 40 is not in the bank and offers to add a fact. Export is not blocked.
+
+### 7.11 Checks and export
+
+- **AC-15.1** The exported master CV, read back with pdf.js, has the headings `Experience`, `Projects`, `Skills`, `Education` as whole words.
+- **AC-15.2** The same text contains the email, the phone number and every link's address as printed, for example `github.com/example`.
+- **AC-15.3** No line in the parsed text ends in a hyphen that the source line did not have.
+- **AC-15.4** A test PDF built with letter-spaced headings fails the parse check, with the heading named in the reason. (RESEARCH §2.2.)
+- **AC-15.5** The file is named `Ada-Okoro-Frontend-Engineer-Acme.pdf` for role "Frontend Engineer" at "Acme".
+- **AC-15.6** With a linked folder, after export the application's folder holds the five files in §11.1, and `applications.csv` has one row for it.
+
+### 7.12 Applications, providers and data
+
+- **AC-16.1** A full application (paste, manual brief, manual tailoring, export) can be finished with no key and the network off.
+- **AC-16.2** With a key, an outgoing request body holds no email address and no phone number.
+- **AC-16.3** A ZIP export followed by "Delete everything" and an import restores the bank and every application, and no key is in the ZIP.
+- **AC-16.4** `bank.json` written by the app loads again to an equal bank (round trip).
+
 ## 8. Lead lifecycle and follow-ups
 
 ### 8.1 Statuses
@@ -307,6 +519,27 @@ The agent skill's statuses (`new`, `emailed`, `replied`, `call`, `no-reply`, `re
 - A company (by site or mail domain) with a lead found in the last 30 days is not added again. A new signal, such as a new post or a new round, attaches to the existing lead and puts it in Today under "New signal".
 - A company marked `skip` or `rejected` stays hidden for 180 days, unless it announces a new funding round.
 - A blocked entry (FR-5.7) never comes back.
+
+### 8.4 Application statuses
+
+An application (the CV half) has its own statuses. They are separate from a lead's.
+
+| Status | Meaning | Moves to |
+|---|---|---|
+| `draft` | Started. Not exported. | `ready`, `skipped` |
+| `ready` | CV exported, all checks passed or waived. | `applied`, `draft` |
+| `applied` | The user sent it. | `reply`, `interview`, `rejected`, `no-reply` |
+| `reply` | A person answered. | `interview`, `rejected` |
+| `interview` | At least one interview. | `offer`, `rejected` |
+| `offer` | An offer was made. | (end) |
+| `rejected`, `no-reply`, `withdrawn` | Closed. | (end) |
+| `skipped` | Closed before applying, with a reason (a knockout, low fit). | `draft` |
+
+### 8.5 Application rules
+
+- The app never marks an application `applied`. The user does.
+- `applied` with no change for 21 days is suggested as `no-reply`. The user confirms. The number of days is a setting.
+- A closed application keeps its files and its version, so it can be copied (FR-14.12).
 
 ## 9. Fit, tiers and ranking
 
@@ -358,6 +591,39 @@ The agent skill's statuses (`new`, `emailed`, `replied`, `call`, `no-reply`, `re
 
 The list stops when the people listed reach the daily target. It counts people, not leads, because one funding lead can hold 3 people. Each card shows one line on why it's in that position, for example "Fresh post, 4h old, tier A".
 
+### 9.5 Knockouts (CV)
+
+| Knockout | Compared with | "Likely blocked" when |
+|---|---|---|
+| Place ("US only", "must live in the EU") | Bank: place | The post limits to a place the user is not in, with no "or remote worldwide" |
+| Hours ("4 hours overlap with PT") | Bank: time zone and overlap hours | The overlap asked for is outside the user's stated hours |
+| Work permit ("authorised to work in…") | Bank: work status line | The post asks for a permit the user does not hold and offers no sponsorship |
+| Years ("7+ years") | Bank: years of experience | The post asks for more, as a must |
+| On-site days | Bank: remote preference | Any on-site days outside the user's stated options |
+
+Everything unclear is "check this", never "fine".
+
+### 9.6 Evidence strength (CV)
+
+| Strength | Rule |
+|---|---|
+| **Backed** | At least one fact shows the thing itself: the same skill used, the same kind of work done. |
+| **Partly** | Related work, or the skill listed with no fact. |
+| **Gap** | Nothing in the bank. |
+
+With no provider, a skill match gives "backed" when the fact is tagged with the skill, and "partly" when the skill is only listed. The user can always change a strength.
+
+### 9.7 Choosing facts (CV)
+
+In order:
+
+1. Facts marked "always show".
+2. For each must, the strongest fact that backs it. One fact can back several.
+3. For each nice-to-have, the same, while the page budget holds.
+4. Fill what is left with each role's first facts in the bank's own order.
+
+Ties go to the newer role, then to the fact with a number in it.
+
 ## 10. Screens and states
 
 ### 10.1 Screens
@@ -376,6 +642,9 @@ The list stops when the people listed reach the daily target. It counts people, 
 | Draft checker | Check the user's own email | Paste box, 6 checks, problems by line, no rewrite |
 | Settings | Preferences | Providers, target, cadence, cap, run on open, sources, region, theme, passphrase, advanced limits (§12) |
 | Data and backup | Storage | Storage status, export, import, link a folder, retention, block list, delete a person, delete everything |
+| Applications (not built yet) | Every application | Status, coverage and next action for each. "New application". Leads with no application yet (§6.19) |
+| Workspace (not built yet) | One application | Job, Fit, Evidence, Tailor, Check, Export, around the live page (§6.12 to §6.18) |
+| Bank (not built yet) | The fact bank | Roles, projects, facts, skills, links. Import and conflicts (§6.11) |
 
 ### 10.2 States
 
@@ -398,6 +667,10 @@ The list stops when the people listed reach the daily target. It counts people, 
 | Interrupted hunt found on open | "Your last hunt stopped partway." | Resume, discard |
 | Import file invalid | "This file isn't a Get Me Hired backup." The reason. | Choose another file |
 | Import from a newer version | "This backup is from a newer version. Update the app first." | None |
+| No bank yet | "Build your bank first." One line on what to do next. | Build the bank |
+| Working on a CV | What is happening, in words ("Reading the post"). The last page stays on screen until the next is ready. | None |
+| Guard dropped something | A quiet count that opens the list, with a reason for each item (FR-15.7). | Open the list |
+| Check failed | The reason and the place to fix it (§6.17). | Show me, waive |
 | Safari without install | "Safari may delete data for sites you don't visit for 7 days. Add Get Me Hired to your Dock or Home Screen, or back up weekly." | How to install, export |
 
 ## 11. Data format
@@ -410,6 +683,22 @@ A hunt folder, or a backup ZIP, contains:
 - `leads.csv`: one row per lead (§11.2)
 - `runs/YYYY-MM-DD.md`: one report per run. A second run on the same day writes `YYYY-MM-DD-2.md`, and so on.
 - `get-me-hired.json`: the format version, plus everything the CSV can't hold (§11.3)
+
+The CV half adds these to the same folder and the same ZIP:
+
+```
+├── bank.json                  the fact bank (§11.6)
+├── applications.csv           one row per application (§11.7)
+└── applications/
+    └── 2026-11-29-acme-frontend-engineer/
+        ├── posting.md         the job text as received, with link, source and time
+        ├── brief.json         requirements and knockouts, each with its quote
+        ├── cv.json            the CV version (§11.8)
+        ├── cv.txt             plain text of the CV
+        └── Ada-Okoro-Frontend-Engineer-Acme.pdf
+```
+
+An application's folder is named `<created date>-<company slug>-<role slug>`. The CV settings that are not secrets go in `get-me-hired.json`.
 
 Keys are never written to any of these files.
 
@@ -480,6 +769,7 @@ Keys are never written to any of these files.
 - `format_version` is an integer. The app reads its own version and every older one, and migrates forward on import after saving a backup copy.
 - A newer `format_version` than the app knows is refused with the "Update the app first" state.
 - The CSV header changes only together with a `format_version` bump.
+- The CV files each carry `version`, and follow the same rules: read older versions, write the current one, refuse a newer one and say so.
 
 ### 11.5 Changes needed in the agent skill
 
@@ -490,6 +780,132 @@ To keep both tools in step, the skill needs these changes. Track them as one iss
 3. Write `contacts` and `contact_confidence` as item-for-item lists, using `method` for DM, form and apply items.
 4. Use the `~` prefix for approximate dates and ages.
 5. Add the run report sections the app writes after the skill's 4 (Fresh posts, Just raised, Follow-ups due, Dry queries): "Community threads", "Dropped, and why", "Couldn't search today", "Not searched", and "Provider and cost". Write "checked from the URL" only when the age was decoded from the URL, and mark facts a provider read as "Read by <provider> from the linked page. Not checked by the app."
+
+### 11.6 `bank.json`
+
+```ts
+type Bank = {
+  version: 1;
+  person: {
+    name: string;
+    email: string;
+    phone: string;
+    place: string;                 // as the user writes it, e.g. "Kenya"
+    timeZone: string;              // "UTC+3"
+    overlap: string;               // "EU hours and US mornings"
+    workStatus: string;            // the user's own line, printed as is
+    yearsOfExperience: number;
+    links: { label: string; url: string; show: string }[];  // show: the text printed, e.g. "github.com/example"
+  };
+  headlines: string[];             // the only headlines a CV may use
+  summaries: { id: string; text: string; factIds: string[] }[];
+  roles: Role[];
+  projects: Project[];
+  facts: Fact[];
+  skills: Skill[];
+  education: { school: string; field: string; degree: string; start: string; end: string }[];
+  awards: { text: string; year: string }[];
+  voice: { avoid: string[]; maxChars: number; samples: string[] };
+};
+
+type Role = {
+  id: string;                      // "r_acme"
+  employer: string;
+  title: string;
+  start: string;                   // "2024-09"
+  end: string | "present";
+  kind: "employee" | "contract" | "client" | "own";
+  stack: string[];                 // skill names
+  link?: string;
+};
+
+type Project = {
+  id: string;                      // "p_tide-chart"
+  name: string;
+  tagline: string;
+  link?: string;
+  source?: string;                 // repo address
+  date?: string;
+  stack: string[];
+};
+
+type Fact = {
+  id: string;                      // "f_acme-token-refresh"
+  parent: string;                  // a role id or a project id
+  text: string;                    // master wording
+  skills: string[];                // skill names
+  numbers: string[];               // "212", "540", as written in text
+  from: { kind: "portfolio" | "cv" | "profile" | "self"; ref: string };  // ref: file path or note
+  proof?: string;                  // a public address
+  flags: { alwaysShow?: boolean; notForCv?: boolean };
+  order: number;                   // position under its parent
+};
+
+type Skill = {
+  name: string;                    // "React"
+  aliases: string[];               // ["React.js", "ReactJS"]
+  group: "language" | "framework" | "tool" | "platform" | "practice";
+  factIds: string[];
+};
+```
+
+Ids are stable. Deleting a fact that a version uses asks first and lists the versions.
+
+### 11.7 `applications.csv`
+
+Header, in this order:
+
+```
+created_on,company,role,posting_url,found_via,ats,status,applied_on,folder,musts,musts_backed,lines_changed,touch,template,pages,outcome,outcome_on,next_action_on,lead_source_url
+```
+
+- `found_via`: where the user found the job (`google`, `wellfound`, `linkedin`, `get-me-hired`, `referral`, `other`).
+- `ats`: `greenhouse`, `ashby`, `lever`, `workday`, `other`, `unknown`.
+- `touch`: `choose-order` or `reword`.
+- `outcome`: empty, `reply`, `interview`, `offer`.
+- `lead_source_url`: the `source_url` of the lead this came from (§11.2), when there is one. It ties an application to its lead.
+- `;` separates items inside a field. Fields with commas are quoted.
+
+### 11.8 `cv.json`
+
+```ts
+type CvVersion = {
+  version: 1;
+  revision: number;                // 1, 2, ... (FR-18.5)
+  bankVersionAt: string;           // time the bank was read
+  template: string;
+  pageBudget: 1 | 2;
+  touch: "choose-order" | "reword";
+  headline: string;                // one of bank.headlines
+  summary: { from: string | "written"; text: string };  // a summary id, or the user's own text
+  sections: ("summary" | "experience" | "projects" | "skills" | "education" | "awards" | "how-i-work")[];
+  roles: { id: string; mode: "full" | "line"; facts: Line[] }[];
+  projects: { id: string; facts: Line[] }[];
+  skills: { name: string; shownAs: string }[];   // shownAs: canonical name or an alias
+  waivers: { check: string; reason: string; at: string }[];
+};
+
+type Line = {
+  factIds: string[];               // empty only when writtenByUser is true
+  text?: string;                   // set only when reworded or written by hand
+  writtenByUser?: boolean;
+  backs: string[];                 // requirement ids from brief.json
+};
+```
+
+A line with no `text` prints the fact's master wording from the bank.
+
+### 11.9 Job link patterns
+
+| Link | API call |
+|---|---|
+| `boards.greenhouse.io/{token}/jobs/{id}`, `job-boards.greenhouse.io/{token}/jobs/{id}`, any link with `gh_jid={id}` plus a known token | `GET https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{id}` |
+| `jobs.ashbyhq.com/{board}/{id}` | `GET https://api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true`, then the job whose id or `jobUrl` matches |
+| `jobs.lever.co/{company}/{id}` | `GET https://api.lever.co/v0/postings/{company}/{id}` |
+| `jobs.eu.lever.co/{company}/{id}` | `GET https://api.eu.lever.co/v0/postings/{company}/{id}` |
+| Anything else | Paste box |
+
+These four hosts join the Content Security Policy (NFR-3) when link intake is built.
 
 ## 12. Hunt limits per run
 
@@ -507,6 +923,16 @@ These are the defaults. Advanced users can change them in Settings.
 - **Budget split:** posts 30%, funding 35%, community 10%, contacts and hooks 25%. Budget a stage doesn't use passes to the next stage.
 - **When a limit is reached:** start no new work, finish the requests in flight, save, and name the limit in the report.
 
+### 12.1 Limits per application (CV)
+
+| Limit | Default |
+|---|---|
+| Model calls | 4 (brief, evidence, reword, summary), each re-run only by the user |
+| Job text sent | Up to 20,000 characters. Longer posts are cut at the end, and the app says so. |
+| Facts sent | Only facts under roles and projects that are not marked "not for CVs" |
+| Reword suggestions | One per chosen fact |
+| Spend | Zero. Free tiers only until the user sets a cap. |
+
 ## 13. Privacy and other people's data
 
 ### 13.1 What's stored about the people in leads
@@ -522,6 +948,8 @@ The founders and posters in a lead never signed up for this app. Store only thei
 ### 13.3 What goes to providers
 
 The profile text, search queries and the text of fetched pages go to the user's AI or search provider during a hunt. The CV goes only with consent (FR-3.7). Both the welcome screen and Settings say this.
+
+For the CV half: job links go to the three job-board hosts (§11.9). The job text and the facts in play go to the AI provider, and only when the user runs a model step (FR-2.8). The user's email and phone, the applications list and outcomes never leave the browser. The CV half stores job posts and company names, and no recruiter names or contacts. A job post is untrusted text, like any fetched page (NFR-4): it is shown as text only, and passed to a model as data, never as instructions.
 
 ### 13.4 The user's responsibility
 
@@ -548,11 +976,13 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 | NFR-6 | **Performance:** first load under 3 seconds on a mid-range laptop on 4G. Today and Board stay smooth with 5,000 leads. A typical hunt finishes in under 10 minutes (the hard limit is in §12). |
 | NFR-7 | **Reliability:** an interrupted run or a closed tab never corrupts stored data. Writes are all-or-nothing. |
 | NFR-8 | **Responsive:** every screen works from 360px wide (phone) up to desktop (see FR-6.14). |
-| NFR-9 | **Language:** plain English, at about an 8th-grade reading level, with no unexplained jargon. All interface text sits in one file, ready for translation later. |
+| NFR-9 | **Language:** plain English, at about an 8th-grade reading level, with no unexplained jargon. All interface text sits in one file, ready for translation later. No em dashes in interface text. |
 | NFR-10 | **Cost transparency:** a typical daily run should cost less than a cup of coffee with the recommended defaults. The exact target will be set after the spike measures real runs. |
 | NFR-11 | **Ethics:** the rules in §4 are enforced in code, not only in documentation. There's no setting to turn on login scraping, mail-server probing or auto-sending. |
 | NFR-12 | **Portable core:** the hunt logic, provider adapters and data format live in modules with no browser-only dependencies, so the later desktop app reuses them. |
-| NFR-13 | **Testable:** the post-age decoder, the CSV reader and writer, the ranking (§9) and the lifecycle (§8) have unit tests. The adapters have contract tests. Hunt logic runs against recorded fixtures with no network. CI runs all of them on every pull request. |
+| NFR-13 | **Testable:** the post-age decoder, the CSV reader and writer, the ranking (§9) and the lifecycle (§8) have unit tests. The adapters have contract tests. Hunt logic runs against recorded fixtures with no network. CI runs all of them on every pull request. The CV half's guard (§6.15), checks (§6.17), link patterns (§11.9) and file formats (§11.6 to §11.8) are pure functions with unit tests. |
+| NFR-14 | **Fast page (CV):** after a choice changes, the page preview updates in under 500 ms for a two-page CV on a mid-range laptop. Measured in the spike. |
+| NFR-15 | **Small first load (CV):** the PDF engine and the PDF reader load only when first needed, like the AI SDK (D12). |
 
 ## 16. Success measures
 
@@ -563,6 +993,10 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 | Every address labelled | 100% | Runtime guard plus tests (AC-5.3) |
 | Providers supported | At least 3 at v1 | Spike results, plus contract tests in CI |
 | Contact quality | Report the share of Published + Pattern addresses per run (8 of 18 in the first live hunt) and aim to raise it | Run reports |
+| Time from a pasted job link to an exported, reviewed CV | Under 10 minutes (RESEARCH §5) | Timed in the same tester sessions |
+| Exported CVs that pass the parse check | 100% | The check runs on every export (FR-17.2) |
+| Lines on exported CVs with no fact behind them, not written by the user | 0 | The truth check (FR-17.1) |
+| Model suggestions that pass the guard | Tracked, no target yet. A low rate means the model or the prompt is wrong for the job | The guard's own tally (FR-15.7) |
 | Outcome | Calls within about two weeks of sending around 20 emails a day | Local stats only. After 14 days of use, an optional, anonymous survey link. No telemetry. |
 
 ## 17. Release plan
@@ -572,6 +1006,7 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 | **Spike (before MVP)** | Test FR-2.2 against each candidate provider and Firecrawl: browser calls, structured output, built-in search and fetch. Measure the cost and yield of one real hunt per provider, using the limits in §12. Build the shared core first: the post-age decoder, the CSV reader and writer, and the lead key. The results decide the v1 provider list and the default. |
 | **MVP (v0.1)** | All P0: web app on Netlify, at least 2 providers, profile from questions and CV, hunt (posts, funding, HN, freshness, merge, contacts, labels, hooks, cost cap), §8 lifecycle, §9 ranking, Today, Board (with the phone list), reports, block list, ZIP backup in the skill's format. |
 | **v1.0** | All P1: a 3rd provider and the model picker, PWA install, run on open, hiring posts by others, recruiter filter, source plug-ins, draft checker, linked folder, search and filters, notes, Not now, undo, retention, key passphrase, theme. |
+| **CV half (after v1.0's hunt work)** | (1) A spike: the PDF engine and font, by the test in RESEARCH §8; the three job APIs from a real page in Chrome, Firefox and Safari; one free-tier model run of brief, evidence and reword on 3 posts, counting what the guard drops. (2) The core with no provider: bank with import and conflicts, template, PDF and parse check, paste and link intake, manual brief, manual tailoring from skill matches, applications list, the CV files in the folder and the ZIP. Done when AC-16.1 passes. (3) Model steps behind the guard. Done when §7.10 passes with a live free-tier key. (4) Starting from a lead, refresh, board view, keyboard shortcuts, voice check. |
 | **Desktop (later)** | Windows, macOS and Linux app reusing the core (NFR-12): background scheduling, OS secure key storage, a real data folder by default. |
 | **Later** | P2: stats, provider fallback, offline draft checks, more regions and languages. |
 
@@ -593,6 +1028,13 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 | D12 | Provider adapters are built on the Vercel AI SDK (`ai` v7 with `@ai-sdk/anthropic`, `@ai-sdk/openai`, `@ai-sdk/google` and `@openrouter/ai-sdk-provider`), not on each provider's own SDK or on hand-written requests. It gives one interface for text, structured output, the providers' web-search tools and token counts, which is what FR-2.6 asks for. The SDK and each provider package load only when needed, because the SDK core is about 96 kB gzipped and one provider adds 25 to 60 kB (measured 2026-11-14). Firecrawl isn't an AI provider and is called directly. | 2026-11-14 |
 | D13 | The default provider recommended to first-time users is Google Gemini with the `gemini-3.1-flash-lite` model. It was the cheapest model that passed the spike (§19). A free Gemini key runs a hunt of the HN thread and funding news at no cost. Turning on billing adds web search, where Google's price list gives the first 5,000 searches a month free. Web search on a billed key is still to be tested. Without it, a hunt can't find fresh LinkedIn or X posts, and the app must say so. | 2026-11-14 |
 | D14 | **Proposed, owner to confirm.** When an AI provider reads a page for the app and the app can't see the page itself (Gemini's page reader, on news sites that don't allow browser reads), the facts it reports are labelled on the lead as read by that provider and not checked by the app. They are never shown as checked (principle 2). A page source that gives the app the page text (Firecrawl, FR-2.3) lets the code check quotes and dates, and only then may facts be shown as checked. | Proposed 2026-11-15 |
+| D15 | **The CV tool is part of Get Me Hired** (owner's choice, 2026-11-29). It was specified the same day as a separate app, Custom CV, because this app's first principle is that it never writes for the person, and a CV tool writes a CV. That decision is reversed. The two rules now sit side by side in §4: the app never writes emails, cover letters or form answers (principle 1), and a CV holds only the user's own facts (principle 8), with no word changed unless the user turns rewording on. One app means one bank of data, one backup and one place to start an application from a lead. | 2026-11-29 |
+| D16 | **The PDF is made in the app.** Lean: `@react-pdf/renderer`, read back with pdf.js. Decided by the test in RESEARCH §8, not here. | 2026-11-29 |
+| D17 | **Own data format (`bank.json`), not JSON Resume.** Facts need ids, sources and proof, which that format has no place for. Export to it later (FR-18.6). | 2026-11-29 |
+| D18 | **The guard binds the model and warns the user** (FR-15.8). It is the user's CV. The app stops a model from inventing, and tells the user when they type something the bank can't back. | 2026-11-29 |
+| D19 | **No score.** Coverage is counts of requirements backed. Nothing in the app claims to predict a hiring system (RESEARCH §4). | 2026-11-29 |
+| D20 | **No cover letters, no form answers.** Principle 1: the person writes those. | 2026-11-29 |
+| D21 | **Design: Ink, for the whole app** ([DESIGN.md](DESIGN.md)). Absolute black and white, round and flat, no lines anywhere, and four pale tints with one meaning each. It replaces Dawn, the first design system (2026-11-14). Fonts: Figtree for headings, Mozilla Text for body, Cascadia Code for data. | 2026-11-29 |
 
 ## 19. Open questions
 
@@ -670,6 +1112,10 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?
+4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.
+5. **One page or two by default?** **Recommendation:** one, with two allowed per application (RESEARCH §2.3).
+6. **Which font for the PDF?** **Recommendation:** Mozilla Text if it passes the parse test, so the app's body text and the printed page share one face.
+7. **Field contrast.** In Ink a field is a grey pill with no outline, at about 1.10:1 against what it sits on. Strict WCAG 1.4.11 asks for 3:1 at the edge of an input. Every field has a visible label and a 2px focus ring. **Recommendation:** keep it. If a strict pass is wanted, make fields inverse (black pills with white text), which keeps the no-lines rule.
 
 ## 20. Risks
 
@@ -683,6 +1129,12 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 | A user pastes a key on a shared computer | Someone else could use the key | Passphrase encryption (FR-10.4), "Remove key", a shared-computer warning during key setup |
 | A page-derived cell in the exported `leads.csv` starts with `=`, `+`, `-`, `@` or a tab | Opened in Excel or Google Sheets, the cell may run as a formula | **Open, for the owner to decide.** Escaping such cells (a leading `'`) protects spreadsheet users but changes the values the agent skill reads back. Current spreadsheet apps mostly warn before running formulas from a CSV. Until decided, the CSV is written exactly as the data is. |
 | A fetched page carries instructions for the AI | The hunt follows them (prompt injection) | NFR-4: page text is data, never instructions. Structured output only. Every kept field is checked against its source. |
+| A free model is too weak to pick facts well | Poor suggestions for a CV | The manual path is complete without it (FR-2.11). The guard keeps weak output from becoming false output. |
+| The guard drops good rewrites (a number written as a word, a name it doesn't know) | Fewer rewrites than hoped | Accepted (FR-15.7). The list of drops is visible, so real misses become bank fixes: add the alias. |
+| A job API closes cross-origin access | Link intake breaks for that ATS | Paste always works. The failure is named in plain words. |
+| The PDF engine damages the text layer with some fonts | A CV that looks right and parses wrong | The parse check runs on every export and blocks it. |
+| Too much tailoring makes every CV read like the ad | It sounds like everyone else | The default touch level changes no words. The change count is always shown. |
+| The bank drifts from its sources again | Old numbers on new CVs | Refresh shows what changed (FR-11.9). |
 | Provider prices change | Cost estimates go wrong | One price file with a "last checked" date. Show actual cost from provider responses where available. |
 
 ## 21. Glossary
@@ -698,6 +1150,19 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 - **AI provider:** the company whose AI model runs the hunt (for example Anthropic, OpenAI or Google). You use your own key and pay them directly.
 - **Search provider:** the service that searches the web and reads pages. By default it's your AI provider's built-in search, or Firecrawl if you add a key.
 - **API key:** a password-like code from a provider that lets this app use your account.
+- **Fact:** one true statement about work you did, stored once in the bank, with its source.
+- **Fact bank:** everything true the app may print on a CV: you, your roles, projects, facts and skills.
+- **Master wording:** a fact's text as you wrote or approved it.
+- **Job brief:** what a job asks for, as a list of requirements with quotes.
+- **Requirement:** one thing the job asks for: a must, a nice-to-have or a duty.
+- **Knockout:** something that can rule you out before the CV is read: place, permit, hours, years.
+- **Evidence map:** each requirement next to the facts that back it.
+- **Coverage:** how many requirements are backed, as counts.
+- **CV version:** a set of choices over the bank for one job.
+- **Touch level:** how far tailoring may go: choose and order, or also reword.
+- **Truth guard:** code that drops anything a model returns that the bank can't back.
+- **Parse check:** reading the finished PDF back as text and comparing it with what was put in.
+- **ATS:** applicant tracking system: the software a company uses to receive and sort applications.
 
 ## Appendix A. Evidence from the first live hunt (2026-11-14)
 

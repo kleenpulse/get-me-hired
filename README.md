@@ -47,7 +47,7 @@ This is being built in the open. It is not deployed yet, so for now you run it o
 | Sample mode: explore the whole app with invented leads and no key | Fresh LinkedIn and X posts (they need web search on a paid key) |
 | A real hunt of the Hacker News "Who is hiring?" thread, on a free Google Gemini key or OpenRouter | Funding news (it needs a page reader that returns links) |
 | Today, Board, Draft checker, History, Profile, Data and Settings | Building your profile from a CV or a LinkedIn PDF |
-| Follow-up rules, a do-not-contact list, undo, notes, search and filters | Fitting one true CV to one job (planned) |
+| Follow-up rules, a do-not-contact list, undo, notes, search and filters | Fitting one true CV to one job (specified in the FRD, not built) |
 | Backup as a ZIP, and a linked folder in Chrome and Edge | |
 | Install as an app and read your leads offline | |
 | A monthly spending cap, and an optional passphrase for your keys | |
@@ -81,7 +81,8 @@ Open http://localhost:5173 and choose **Try with sample data**.
 ## Read more
 
 - [FRD.md](FRD.md): what the app does. Requirements, acceptance criteria, data format, limits.
-- [DESIGN.md](DESIGN.md): how it looks. Tokens, components, and a layout for every screen.
+- [DESIGN.md](DESIGN.md): how it looks. The design system is called Ink: black and white, round and flat, with no lines anywhere.
+- [RESEARCH.md](RESEARCH.md): the evidence behind the CV part.
 - [CLAUDE.md](CLAUDE.md): notes for coding agents, and the most detailed record of what is built.
 
 The app shares its method and its file format (`profile.md`, `leads.csv`, `runs/`) with the `get-me-hired` agent skill, so both can work from one folder.
