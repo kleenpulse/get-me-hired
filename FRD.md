@@ -1035,6 +1035,7 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 | D19 | **No score.** Coverage is counts of requirements backed. Nothing in the app claims to predict a hiring system (RESEARCH §4). | 2026-11-29 |
 | D20 | **No cover letters, no form answers.** Principle 1: the person writes those. | 2026-11-29 |
 | D21 | **Design: Ink, for the whole app** ([DESIGN.md](DESIGN.md)). Absolute black and white, round and flat, no lines anywhere, and four pale tints with one meaning each. It replaces Dawn, the first design system (2026-11-14). Fonts: Figtree for headings, Mozilla Text for body, Cascadia Code for data. | 2026-11-29 |
+| D22 | **Fields stay grey pills** (§19, question 7). A field is a nested pill at about 1.10:1 against its card, not the 3:1 edge that strict WCAG 1.4.11 asks for. A visible label, a help line and the 2px focus ring identify every field. Inverse fields were the strict alternative and were turned down: a form of black bars competes with the one main action, and inverse already means "selected". | 2026-11-29 |
 
 ## 19. Open questions
 
@@ -1115,7 +1116,7 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.
 5. **One page or two by default?** **Recommendation:** one, with two allowed per application (RESEARCH §2.3).
 6. **Which font for the PDF?** **Recommendation:** Mozilla Text if it passes the parse test, so the app's body text and the printed page share one face.
-7. **Field contrast.** In Ink a field is a grey pill with no outline, at about 1.10:1 against what it sits on. Strict WCAG 1.4.11 asks for 3:1 at the edge of an input. Every field has a visible label and a 2px focus ring. **Recommendation:** keep it. If a strict pass is wanted, make fields inverse (black pills with white text), which keeps the no-lines rule.
+7. **Field contrast.** In Ink a field is a grey pill with no outline, at about 1.10:1 against what it sits on. Strict WCAG 1.4.11 asks for 3:1 at the edge of an input. Every field has a visible label and a 2px focus ring. **Answered by D22:** keep the grey fields. Inverse fields (black pills with white text) were the strict answer that keeps the no-lines rule, and were turned down.
 
 ## 20. Risks
 

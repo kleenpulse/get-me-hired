@@ -193,6 +193,13 @@
   line-height: 1.45;
   font-weight: 400;
 }
+/* The bottom bar's labels: the one 11px style in sentence case, always under an icon. */
+@utility type-tab {
+  font-family: var(--font-display);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  font-weight: 500;
+}
 @utility type-data {
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -259,7 +266,8 @@
  *   on-inverse   the selected thing, the main card: the other palette
  *   on-tint      a tinted card: black text in both themes
  *   on-rail      the navigation rail: white text in both themes
- *   on-float     a menu, dialog or toast: the one surface with a shadow
+ *   on-float     a menu, dialog or panel: the surface with the shadow (the
+ *                inverse toast adds it with `shadow-float`)
  *
  * An inverse surface inside an inverse surface is the ground again. Scopes do
  * not nest deeper than that.
