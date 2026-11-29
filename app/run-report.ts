@@ -6,11 +6,11 @@
 // Every hunt gets one: completed, cancelled or stopped. It holds the names and
 // addresses of real people, so it is private data, kept in this browser.
 
-import type { DroppedLead, HuntResult, HuntStep } from '@/core/hunt';
+import { FUNDING_SKIPS, type DroppedLead, type FundingSkipCount, type HuntResult, type HuntStep } from '@/core/hunt';
 import type { Lead } from '@/core/lead';
 import { followupsDue, type Cadence } from '@/core/lifecycle';
 import { paidCost, PRICES, PRICES_CHECKED_ON, type Usage } from '@/core/prices';
-import { PROVIDERS, type ProviderId } from '@/core/providers';
+import { PROVIDERS, type KeyProblem, type ProviderId } from '@/core/providers';
 import { newGroupOf } from '@/core/ranking';
 import { usd } from './format';
 import { strings } from './strings';
@@ -30,7 +30,14 @@ export interface ReportInput {
   steps: readonly HuntStep[];
   failedSources: readonly string[];
   unread: number;
+  /** Rounds the funding stage left out before a second read, by listing and cause. */
+  fundingSkips?: readonly FundingSkipCount[];
   usage: Usage | null;
+  /**
+   * The page reader, when the hunt read pages through it (FR-2.3, AC-2.3): the
+   * Firecrawl credits used, and why it stopped, if it did.
+   */
+  reader?: { credits: number; problem?: KeyProblem };
   /** The monthly cap, for a hunt that stopped at it (AC-4.13). `partial` when some calls didn't report their tokens. */
   cap?: { usd: number; partial: boolean };
   /** All saved leads, for the follow-ups due on this date. */
@@ -126,10 +133,12 @@ function list(heading: string, lines: string[]): string[] {
 
 function costLines(input: ReportInput): string[] {
   if (input.sample) return [r.noProvider, r.costSample];
-  if (!input.provider) return [r.costUnknown];
+  // Firecrawl's credits come from its own plan, so they stand apart from the model's cost.
+  const reader = input.reader ? [r.reader(input.reader.credits)] : [];
+  if (!input.provider) return [...reader, r.costUnknown];
   const info = PROVIDERS[input.provider];
   const usage = input.usage;
-  const lines = [r.provider(info.name, info.model)];
+  const lines = [r.provider(info.name, info.model), ...reader];
   if (!usage) return [...lines, r.costUnknown];
   lines.push(r.calls(usage.calls, numberFormat.format(usage.inputTokens), numberFormat.format(usage.outputTokens)));
   if (usage.unreported > 0) lines.push(r.unreported(usage.unreported));
@@ -140,6 +149,19 @@ function costLines(input: ReportInput): string[] {
   if (price.freeTier) lines.push(r.costFree(info.name));
   lines.push(r.costPaid(dollars(paid), PRICES_CHECKED_ON));
   return lines;
+}
+
+/** One line per listing, in the order the listings were read, its causes in a fixed order. */
+function fundingSkipLines(skips: readonly FundingSkipCount[]): string[] {
+  const hosts = [...new Set(skips.map((skip) => skip.host))];
+  return hosts.map((host) => {
+    const counts = FUNDING_SKIPS.flatMap((reason) => {
+      const count = skips.filter((skip) => skip.host === host && skip.reason === reason).reduce((sum, skip) => sum + skip.count, 0);
+      return count > 0 ? [{ reason, count }] : [];
+    });
+    const total = counts.reduce((sum, { count }) => sum + count, 0);
+    return r.fundingSkips(one(host), total, counts.map(({ reason, count }) => `${count} ${r.fundingSkip[reason]}`));
+  });
 }
 
 function statusLine(input: ReportInput): string {
@@ -170,9 +192,12 @@ export function writeRunReport(input: ReportInput): string {
     .filter((id) => input.steps.find((step) => step.id === id)?.state === 'done' && keptBy[id] === 0)
     .map((id) => `- ${r.dryStep[id]}`);
 
-  const notSearched = input.steps
-    .filter((step) => step.state === 'skipped' && step.skipReason)
-    .map((step) => r.notSearched(strings.hunt.steps[step.id], strings.hunt.skipReasons[step.skipReason ?? 'not-built']));
+  const notSearched = [
+    ...input.steps
+      .filter((step) => step.state === 'skipped' && step.skipReason)
+      .map((step) => r.notSearched(strings.hunt.steps[step.id], strings.hunt.skipReasons[step.skipReason ?? 'not-built'])),
+    ...fundingSkipLines(input.fundingSkips ?? []),
+  ];
 
   const lines = [
     r.title(input.date),
@@ -189,6 +214,7 @@ export function writeRunReport(input: ReportInput): string {
       input.dropped.map((drop) => r.dropped(one(drop.company), strings.dropReasons[drop.reason], one(drop.sourceUrl))),
     ),
     ...list(r.headings.failedSources, [
+      ...(input.reader?.problem ? [`- ${strings.hunt.readerFailed(input.reader.problem)}`] : []),
       ...input.failedSources.map((host) => `- ${one(host)}`),
       ...(input.unread > 0 ? [r.unread(input.unread)] : []),
     ]),

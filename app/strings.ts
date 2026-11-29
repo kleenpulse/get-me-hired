@@ -2,7 +2,7 @@
 // about an 8th-grade level. Explain a term the first time it shows up. Keep the
 // primary button labels to 4 words or fewer: they are shown in capitals.
 
-import type { DropReason, HuntStepId } from '@/core/hunt';
+import type { DropReason, FundingSkip, HuntStepId } from '@/core/hunt';
 import type { Attention, ContactLabel, LeadStatus, Signal, Tier } from '@/core/lead';
 import type { RemotePreference, RequiredField } from '@/core/profile';
 import type { HuntProblem } from '@/core/hunt';
@@ -142,8 +142,11 @@ export const strings = {
       choices: { off: 'Off', on: 'On' },
       communityHelp: 'Openings posted in this month’s thread, checked against your profile.',
       unavailable: 'Not available yet',
+      needsKey: 'Needs a Firecrawl key',
       funding: 'Funding news',
-      fundingWhy: 'Off until the app has a page reader that returns links, so each round can be checked at its own article.',
+      fundingHelp:
+        'Startups that just raised a seed or pre-seed round. Firecrawl reads each news page, and the app checks every round against the page and its own article.',
+      fundingWhy: 'Add a Firecrawl key above to turn this on. Firecrawl reads the news pages, so the app can check each round itself.',
       posts: 'Fresh hiring posts',
       postsWhy: 'Off until the app can use web search, which needs a billed key.',
     },
@@ -195,9 +198,9 @@ export const strings = {
         } satisfies Record<CheckResult, string>,
         searchNote: {
           gemini:
-            "Gemini's free tier has no web search. Google says it needs billing turned on, with 5,000 searches a month free, then a charge. We haven't tested it with billing on yet. Without search, hunts still read Hacker News and funding news, but cannot find fresh LinkedIn or X posts.",
+            "Gemini's free tier has no web search. Google says it needs billing turned on, with 5,000 searches a month free, then a charge. We haven't tested it with billing on yet. Without search, hunts still read Hacker News, and funding news with a Firecrawl key, but cannot find fresh LinkedIn or X posts.",
           openrouter:
-            'Each web search costs about 1 cent of OpenRouter credit. Without credit, hunts still read Hacker News and funding news, but cannot find fresh LinkedIn or X posts.',
+            'Each web search costs about 1 cent of OpenRouter credit. Without credit, hunts still read Hacker News, and funding news with a Firecrawl key, but cannot find fresh LinkedIn or X posts.',
           anthropic: '',
           openai: '',
         } satisfies Record<ProviderId, string>,
@@ -225,6 +228,8 @@ export const strings = {
       opensNewTab: '(opens in a new tab)',
       label: 'Key',
       replaceLabel: 'New key',
+      /** Read after the label by screen readers, so two key fields on one screen have different names. */
+      labelFor: (name: string) => ` for ${name}`,
       show: 'Show key',
       hide: 'Hide key',
       paste: 'Paste',
@@ -253,7 +258,21 @@ export const strings = {
       removeFailed: 'The key could not be removed. Try again.',
       privacy: (name: string) =>
         `Your key stays in this browser. It is sent only to ${name}, never to us, and it is never put in a backup file.`,
+      optional: 'Optional',
       shared: 'On a shared computer, anyone who uses this browser can use your key. Remove it when you are done.',
+    },
+    /** The Firecrawl key (FR-2.3): the page reader that funding news needs. */
+    reader: {
+      caption:
+        'Firecrawl reads news pages for funding news, with each item’s own link, so the app can check every round itself. Without it, hunts read only the Hacker News thread.',
+      steps: [
+        'Open Firecrawl and sign in. It has a free plan.',
+        'Copy your API key.',
+        'Paste it below and press Test key.',
+      ],
+      credits: (pages: number) =>
+        `Each page read uses 1 Firecrawl credit. A hunt reads up to ${pages} pages: the news lists, then one article for each new round.`,
+      testNote: 'The test asks Firecrawl for your credit balance. It uses no credits. The key is saved only if it works.',
     },
   },
 
@@ -316,8 +335,15 @@ export const strings = {
     huntNeedsProfile: (fields: readonly RequiredField[]) =>
       `Before a hunt can run, add ${missingWords(fields)} to your profile.`,
     huntNeedsKey: 'To run a real hunt, add an AI key in Settings. Or run a sample hunt to see how it works.',
-    huntReady:
-      'This version reads the Hacker News hiring thread and checks each opening against your profile. Fresh posts and funding news come later.',
+    /** What a hunt will read, with the sources that are on. At least one is. */
+    huntReady: (community: boolean, funding: boolean, readerKey: boolean) =>
+      community && funding
+        ? 'This version reads the Hacker News hiring thread and funding news. Fresh posts come later.'
+        : funding
+          ? 'This version reads funding news. The Hacker News thread is off in Settings. Fresh posts come later.'
+          : `This version reads the Hacker News hiring thread and checks each opening against your profile. ${
+              readerKey ? 'Funding news is off in Settings.' : 'Funding news needs a Firecrawl key in Settings.'
+            } Fresh posts come later.`,
     sampleHuntNote: 'A sample hunt searches nothing and sends nothing to any service.',
     sourcesOff: 'Every source is off. Turn one on in Settings.',
     offline: 'You’re offline. Hunts need a connection.',
@@ -400,7 +426,7 @@ export const strings = {
     skipReasons: {
       'needs-search': 'Needs web search',
       'not-built': 'Not built yet',
-      'needs-page-reader': "Needs Gemini's page reader",
+      'needs-page-reader': 'Needs a Firecrawl key',
       'switched-off': 'Off for now',
       'no-cost-bound': "Its cost can't be kept under your cap",
     },
@@ -413,6 +439,19 @@ export const strings = {
     yourProvider: 'your AI provider',
     seeReport: 'See the report',
     failedSources: (hosts: readonly string[]) => `We couldn't search ${listWords(hosts)} today.`,
+    /** Why Firecrawl stopped reading funding news partway. The rest of the hunt still ran. */
+    readerFailed: (problem: KeyProblem) =>
+      `Funding news stopped partway: ${
+        problem === 'wrong-key'
+          ? 'your Firecrawl key didn’t work. Check it in Settings.'
+          : problem === 'no-credit'
+            ? 'your Firecrawl plan is out of credits.'
+            : problem === 'rate-limited'
+              ? 'Firecrawl asked us to slow down. Try again in a few minutes.'
+              : problem === 'no-connection'
+                ? 'we couldn’t reach Firecrawl. Check your internet connection.'
+                : 'something went wrong with Firecrawl. Try again later.'
+      }`,
     unread: (count: number) =>
       `We couldn't check ${plural(count, 'possible lead', 'possible leads')} this time. Run the hunt again later to try them.`,
     /** Why a hunt stopped, in one or two sentences. Shared by the banner and the run report. */
@@ -782,7 +821,24 @@ export const strings = {
     dropped: (company: string, reason: string, url: string) => `- ${company}: ${reason}. ${url}`,
     unread: (count: number) => `- ${plural(count, 'possible lead', 'possible leads')} couldn't be checked this time.`,
     notSearched: (step: string, reason: string) => `- ${step}: ${reason}.`,
+    /** One listing's rounds that stopped before a second read, with each cause already counted. */
+    fundingSkips: (host: string, total: number, causes: readonly string[]) =>
+      `- Funding news, ${host}: ${plural(total, 'round', 'rounds')} stopped before a second read: ${causes.join(', ')}.`,
+    fundingSkip: {
+      'company-not-in-text': 'company not in the page',
+      'link-not-on-page': 'link not on the page',
+      'round-not-in-text': 'round words not in the page',
+      'later-stage': 'Series A or later',
+      'unknown-stage': 'no stage named',
+      'listing-link': 'no link of its own',
+      'no-full-date': 'no full date',
+      stale: 'older than 14 days',
+      'future-date': 'dated after today',
+      'listed-twice': 'listed twice',
+    } satisfies Record<FundingSkip, string>,
     provider: (name: string, model: string) => `- Provider: ${name}, model ${model}.`,
+    reader: (credits: number) =>
+      `- Page reader: Firecrawl. ${plural(credits, 'credit', 'credits')} used, from your Firecrawl plan. They don't count toward your monthly cap.`,
     noProvider: '- Provider: none. A sample hunt calls no service.',
     calls: (calls: number, inputTokens: string, outputTokens: string) =>
       `- Model calls: ${calls}. Tokens: ${inputTokens} in, ${outputTokens} out.`,

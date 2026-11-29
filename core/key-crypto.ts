@@ -6,16 +6,16 @@
 //
 // - PBKDF2-SHA-256 turns the passphrase into an AES-GCM key. The parameters are
 //   stored with the keys, so they can change later. The passphrase never is.
-// - Each provider key is encrypted with its own random IV, and bound to its
-//   provider (the provider id is AES-GCM's additional data), so ciphertexts
-//   can't be swapped between providers.
+// - Each key (a provider's, or Firecrawl's) is encrypted with its own random IV,
+//   and bound to its id (AES-GCM's additional data), so ciphertexts can't be
+//   swapped between them.
 // - A check entry, a fixed text encrypted the same way, tells a wrong passphrase
 //   apart even when no key is stored.
 // - The AES key is made non-extractable: code can use it, never read it out.
 //
 // Uses WebCrypto (`crypto.subtle`), which browsers and Node 20+ both have.
 
-import { isProviderId, type ProviderId } from './providers';
+import { isKeyId, isProviderId, type KeyId, type ProviderId } from './providers';
 
 export const KDF = 'PBKDF2-SHA-256';
 /** OWASP's current figure for PBKDF2-SHA-256. */
@@ -39,7 +39,7 @@ export interface SealedKeys {
   iterations: number;
   salt: string;
   check: Sealed;
-  entries: Partial<Record<ProviderId, Sealed>>;
+  entries: Partial<Record<KeyId, Sealed>>;
 }
 
 /**
@@ -128,10 +128,10 @@ export async function newPassphrase(passphrase: string, iterations = KDF_ITERATI
 }
 
 /** Encrypts the keys with an unlocked key. */
-export async function sealKeys(keys: Partial<Record<ProviderId, string>>, unlocked: Unlocked): Promise<SealedKeys> {
+export async function sealKeys(keys: Partial<Record<KeyId, string>>, unlocked: Unlocked): Promise<SealedKeys> {
   const entries: SealedKeys['entries'] = {};
   for (const [id, value] of Object.entries(keys)) {
-    if (isProviderId(id) && typeof value === 'string' && value) entries[id] = await sealOne(unlocked.key, value, id);
+    if (isKeyId(id) && typeof value === 'string' && value) entries[id] = await sealOne(unlocked.key, value, id);
   }
   return {
     v: 1,
@@ -162,11 +162,11 @@ export async function unlock(sealed: SealedKeys, passphrase: string): Promise<Un
  * - an entry that won't open with a key that fits the record → DamagedKeysError,
  *   since the passphrase was already proven right by `unlock`.
  */
-export async function openKeys(sealed: SealedKeys, unlocked: Unlocked): Promise<Partial<Record<ProviderId, string>>> {
+export async function openKeys(sealed: SealedKeys, unlocked: Unlocked): Promise<Partial<Record<KeyId, string>>> {
   if (sealed.salt !== unlocked.salt || sealed.iterations !== unlocked.iterations) throw new WrongPassphraseError();
-  const keys: Partial<Record<ProviderId, string>> = {};
+  const keys: Partial<Record<KeyId, string>> = {};
   for (const [id, entry] of Object.entries(sealed.entries)) {
-    if (isProviderId(id) && entry) keys[id] = await openOne(unlocked.key, entry, id, () => new DamagedKeysError());
+    if (isKeyId(id) && entry) keys[id] = await openOne(unlocked.key, entry, id, () => new DamagedKeysError());
   }
   return keys;
 }
@@ -203,7 +203,7 @@ export function isSealedKeys(value: unknown): value is SealedKeys {
     isSealedEntry(record.check) &&
     typeof record.entries === 'object' &&
     record.entries !== null &&
-    Object.entries(record.entries).every(([id, entry]) => isProviderId(id) && isSealedEntry(entry))
+    Object.entries(record.entries).every(([id, entry]) => isKeyId(id) && isSealedEntry(entry))
   );
 }
 
@@ -218,7 +218,12 @@ export function isDamagedSealedKeys(value: unknown): boolean {
   return 'kdf' in record || 'entries' in record || 'check' in record;
 }
 
-/** The providers that have a key in a sealed record, without opening it. */
+/** What has a key in a sealed record (providers and Firecrawl), without opening it. */
+export function sealedKeyIds(sealed: SealedKeys): KeyId[] {
+  return Object.keys(sealed.entries).filter(isKeyId);
+}
+
+/** The AI providers that have a key in a sealed record, without opening it. */
 export function sealedProviders(sealed: SealedKeys): ProviderId[] {
   return Object.keys(sealed.entries).filter(isProviderId);
 }

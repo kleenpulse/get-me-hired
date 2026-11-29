@@ -12,13 +12,17 @@
 import { Check, ClipboardPaste, ExternalLink, Eye, EyeOff, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  isProviderId,
   PROVIDER_IDS,
   PROVIDERS,
   testProviderKey,
+  type KeyId,
   type KeyProblem,
   type ProviderChecks,
   type ProviderId,
 } from '@/core/providers';
+import { FIRECRAWL_KEY_URL, FIRECRAWL_NAME, testFirecrawlKey } from '@/core/firecrawl';
+import { MAX_FUNDING_PAGES } from '@/core/funding-sources';
 import { closedByCadence } from '@/core/lifecycle';
 import { spentThisMonth } from '@/core/budget';
 import { PRICES_CHECKED_ON } from '@/core/prices';
@@ -110,17 +114,41 @@ function ProviderRow({
   );
 }
 
-function KeyCard({ id }: { id: ProviderId }) {
-  const { keyProviders, keyLock, savingOff, actions } = useApp();
+/** What a key card shows for an AI provider, or for Firecrawl, the page reader (FR-2.3). */
+function keyInfo(id: KeyId) {
+  if (id === 'firecrawl') {
+    return {
+      name: FIRECRAWL_NAME,
+      keyUrl: FIRECRAWL_KEY_URL,
+      steps: t.reader.steps,
+      testNote: t.reader.testNote,
+      test: (key: string, options: { fetch: typeof fetch; signal: AbortSignal }) => testFirecrawlKey(key, options),
+    };
+  }
   const info = PROVIDERS[id];
+  return {
+    name: info.name,
+    keyUrl: info.keyUrl,
+    steps: t.key.steps[id],
+    testNote: t.key.testNote(info.name),
+    test: (key: string, options: { fetch: typeof fetch; signal: AbortSignal }) => testProviderKey(id, key, options),
+  };
+}
+
+function KeyCard({ id }: { id: KeyId }) {
+  const { keyProviders, readerKey, keyLock, savingOff, actions } = useApp();
+  const info = keyInfo(id);
+  const provider = isProviderId(id) ? PROVIDERS[id] : null;
   const k = t.key;
   const inputId = useId();
+  const titleId = useId();
+  const checksId = useId();
   const [key, setKey] = useState('');
   const [shown, setShown] = useState(false);
   const [testing, setTesting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const control = useRef<AbortController | null>(null);
-  const hasKey = keyProviders.includes(id);
+  const hasKey = isProviderId(id) ? keyProviders.includes(id) : readerKey;
   const canPaste = typeof navigator.clipboard?.readText === 'function';
   // A password field makes browsers offer to save the key in their password manager, which
   // can sync it to the cloud (NFR-3). So the field is plain text, with its letters drawn as
@@ -138,7 +166,7 @@ function KeyCard({ id }: { id: ProviderId }) {
     control.current = current;
     setTesting(true);
     setOutcome(null);
-    const result = await testProviderKey(id, key, { fetch: window.fetch.bind(window), signal: current.signal });
+    const result = await info.test(key, { fetch: window.fetch.bind(window), signal: current.signal });
     if (current.signal.aborted) return;
     setTesting(false);
     if (!result.ok) return setOutcome({ kind: 'problem', problem: result.problem });
@@ -191,11 +219,14 @@ function KeyCard({ id }: { id: ProviderId }) {
   })();
 
   return (
-    <Card aria-labelledby="key-title" className="flex flex-col gap-4">
+    <Card aria-labelledby={titleId} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="key-title" className="type-card-title">
-          {k.title(info.name)}
-        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id={titleId} className="type-card-title">
+            {k.title(info.name)}
+          </h2>
+          {!provider && <Tag>{k.optional}</Tag>}
+        </div>
         {/* Lime means confirmed: the key was tested before it was saved. */}
         {hasKey && (
           <span className="on-tint inline-flex min-h-8 items-center gap-1.5 rounded-pill bg-tint-lime px-3 type-readout">
@@ -205,24 +236,31 @@ function KeyCard({ id }: { id: ProviderId }) {
         )}
       </div>
 
-      {/* The FR-2.2 check results, so the user knows before getting a key (AC-2.2, D13). */}
-      <section aria-labelledby="checks-title" className="flex flex-col gap-2">
-        <h3 id="checks-title" className="text-ink-2 type-eyebrow">
-          {c.title}
-        </h3>
-        <dl className="flex flex-col gap-1">
-          {CHECK_ORDER.map((check) => (
-            <div key={check} className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <dt className="type-body">{c.names[check]}</dt>
-              <dd className="type-body-strong">{c.results[info.checks[check]]}</dd>
-            </div>
-          ))}
-        </dl>
-        {c.searchNote[id] && <p className="max-w-[68ch] text-ink-2 type-small">{c.searchNote[id]}</p>}
-      </section>
+      {provider ? (
+        // The FR-2.2 check results, so the user knows before getting a key (AC-2.2, D13).
+        <section aria-labelledby={checksId} className="flex flex-col gap-2">
+          <h3 id={checksId} className="text-ink-2 type-eyebrow">
+            {c.title}
+          </h3>
+          <dl className="flex flex-col gap-1">
+            {CHECK_ORDER.map((check) => (
+              <div key={check} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <dt className="type-body">{c.names[check]}</dt>
+                <dd className="type-body-strong">{c.results[provider.checks[check]]}</dd>
+              </div>
+            ))}
+          </dl>
+          {c.searchNote[provider.id] && <p className="max-w-[68ch] text-ink-2 type-small">{c.searchNote[provider.id]}</p>}
+        </section>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <p className="max-w-[68ch] type-body">{t.reader.caption}</p>
+          <p className="max-w-[68ch] text-ink-2 type-small">{t.reader.credits(MAX_FUNDING_PAGES)}</p>
+        </div>
+      )}
 
       <ol className="flex list-decimal flex-col gap-1.5 pl-5 type-body">
-        {k.steps[id].map((step) => (
+        {info.steps.map((step) => (
           <li key={step}>{step}</li>
         ))}
       </ol>
@@ -249,6 +287,7 @@ function KeyCard({ id }: { id: ProviderId }) {
       >
         <label htmlFor={inputId} className="type-body-strong">
           {hasKey ? k.replaceLabel : k.label}
+          <span className="sr-only">{k.labelFor(info.name)}</span>
         </label>
         <div className="flex items-center gap-2">
           <input
@@ -287,7 +326,7 @@ function KeyCard({ id }: { id: ProviderId }) {
           )}
         </div>
         <p id={`${inputId}-note`} className="max-w-[68ch] text-ink-2 type-small">
-          {k.testNote(info.name)}
+          {info.testNote}
         </p>
       </form>
       )}
@@ -549,6 +588,8 @@ export function Settings() {
         {/* A new card for each provider, so nothing typed for one carries over to another. */}
         <div className="flex flex-col gap-gutter">
           <KeyCard key={selected} id={selected} />
+          {/* The page reader's key: optional, for funding news (FR-2.3). */}
+          <KeyCard id="firecrawl" />
           <PassphraseCard />
         </div>
       </div>
@@ -784,21 +825,21 @@ function RetentionCard() {
 }
 
 /** A source that can't run yet: shown as off, with why, never as a switch that does nothing. */
-function UnavailableSource({ name, why }: { name: string; why: string }) {
+function UnavailableSource({ name, tag, why }: { name: string; tag: string; why: string }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
         <span className="type-body-strong">{name}</span>
-        <Tag>{t.sources.unavailable}</Tag>
+        <Tag>{tag}</Tag>
       </div>
       <p className="max-w-[68ch] text-ink-2 type-small">{why}</p>
     </div>
   );
 }
 
-/** FR-10.3: sources on or off. Only the Hacker News thread can run today. */
+/** FR-10.3: sources on or off. Funding news needs a Firecrawl key, and fresh posts can't run yet. */
 function SourcesCard() {
-  const { data, actions } = useApp();
+  const { data, readerKey, actions } = useApp();
   const s = t.sources;
   const sources = data.settings.sources;
   return (
@@ -820,8 +861,22 @@ function SourcesCard() {
         />
         <p className="max-w-[68ch] text-ink-2 type-small">{s.communityHelp}</p>
       </div>
-      <UnavailableSource name={s.funding} why={s.fundingWhy} />
-      <UnavailableSource name={s.posts} why={s.postsWhy} />
+      {readerKey ? (
+        <div className="flex flex-col gap-1.5">
+          <ChoicePills
+            label={s.funding}
+            name="source-funding"
+            options={['off', 'on'] as const}
+            labels={s.choices}
+            value={sources.funding ? 'on' : 'off'}
+            onChange={(value) => actions.updateSettings({ sources: { ...sources, funding: value === 'on' } })}
+          />
+          <p className="max-w-[68ch] text-ink-2 type-small">{s.fundingHelp}</p>
+        </div>
+      ) : (
+        <UnavailableSource name={s.funding} tag={s.needsKey} why={s.fundingWhy} />
+      )}
+      <UnavailableSource name={s.posts} tag={s.unavailable} why={s.postsWhy} />
     </Card>
   );
 }

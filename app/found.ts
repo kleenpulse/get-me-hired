@@ -53,7 +53,11 @@ export function addFound(data: AppData, result: HuntResult, now: Date, sample: b
     steps: result.steps,
     failedSources: result.failedSources ?? [],
     unread: result.unread ?? 0,
+    ...(result.fundingSkips ? { fundingSkips: result.fundingSkips } : {}),
     usage: result.usage ?? null,
+    ...(result.readerCredits !== undefined || result.readerProblem
+      ? { reader: { credits: result.readerCredits ?? 0, ...(result.readerProblem ? { problem: result.readerProblem } : {}) } }
+      : {}),
     ...(cap ? { cap } : {}),
     leads,
     cadence: data.settings.cadence,

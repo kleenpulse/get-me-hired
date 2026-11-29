@@ -22,14 +22,20 @@ export type CapState =
   /** The model has no known price, so the cap can't be kept. */
   | { kind: 'no-price' };
 
-export function capState(data: Pick<AppData, 'runs' | 'settings' | 'huntInProgress'>, provider: ProviderId, today: string): CapState {
+export function capState(
+  data: Pick<AppData, 'runs' | 'settings' | 'huntInProgress'>,
+  provider: ProviderId,
+  today: string,
+  /** The funding stage will run too, so the estimate counts its model calls. */
+  funding = false,
+): CapState {
   const model = PROVIDERS[provider].model;
   if (isFreeModel(model)) return { kind: 'free' };
-  const estimate = huntEstimate(model);
+  const estimate = huntEstimate(model, funding);
   if (estimate === null) return { kind: 'no-price' };
   const spent = spentThisMonth(spendRecords(data), today);
   const cap = data.settings.monthlyCap;
-  const blocked = capBlocksStart(model, spent, cap);
+  const blocked = capBlocksStart(model, spent, cap, funding);
   return { kind: blocked === 'cap-reached' || blocked === 'over-cap' ? blocked : 'ok', estimate, spent, cap };
 }
 

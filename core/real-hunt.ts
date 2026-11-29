@@ -3,7 +3,7 @@
 // shape, so the screens are the same as for the sample hunt.
 //
 //   posts, freshness  skipped: they need web search (FRD §19)
-//   funding           core/funding.ts: news listings, read by Gemini's page reader
+//   funding           core/funding.ts: news listings, read through Firecrawl (FR-2.3)
 //   community         core/hn-hunt.ts: the Hacker News "Who is hiring?" thread
 //
 // Load this module with a dynamic import: it sets up Zod before any schema
@@ -11,7 +11,17 @@
 
 import { applyBlockList, type BlockEntry } from './block';
 import { Budget, type CallBound } from './budget';
-import { waitingSteps, type DroppedLead, type HuntResult, type HuntRunner, type HuntStep, type HuntStepId } from './hunt';
+import { readPage, type ReadOptions, type ReadResult } from './firecrawl';
+import {
+  waitingSteps,
+  type DroppedLead,
+  type FundingSkip,
+  type FundingSkipCount,
+  type HuntResult,
+  type HuntRunner,
+  type HuntStep,
+  type HuntStepId,
+} from './hunt';
 import type { Lead } from './lead';
 import type { Profile } from './profile';
 import { addUsage, NO_USAGE, type Usage } from './prices';
@@ -28,6 +38,11 @@ export interface RealHuntSettings {
   sources?: { funding?: boolean; community?: boolean };
   /** The funding listing pages to read. Defaults to FUNDING_LISTINGS in funding.ts. */
   fundingListings?: readonly string[];
+  /**
+   * The page reader: a Firecrawl key (FR-2.3). Without one the funding stage is
+   * skipped, and says why. `wait` is for tests, so a "slow down" retry doesn't wait.
+   */
+  pageReader?: { key: string; wait?: ReadOptions['wait'] };
   /** The do-not-contact list (FR-5.7), applied to every lead before it is kept. */
   blockList?: readonly BlockEntry[];
   /**
@@ -52,6 +67,8 @@ export interface StageContext {
   addUnread: (count: number) => void;
   /** A source that couldn't be searched today, by host name (FR-4.11). */
   addFailedSource: (host: string) => void;
+  /** Counts one round a listing gave that the funding stage left out before its second read. */
+  addFundingSkip: (host: string, reason: FundingSkip) => void;
   /**
    * True when a call with this bound fits under the monthly cap (AC-4.13). Ask before
    * every model call. When it's false, don't make the call: stop with `cap-reached`.
@@ -59,6 +76,13 @@ export interface StageContext {
   allows: (bound: CallBound) => boolean;
   /** Adds one answered model call's token counts (FR-4.13), with the bound it was allowed at. */
   addUsage: (usage: { inputTokens?: number | undefined; outputTokens?: number | undefined }, bound: CallBound) => void;
+  /**
+   * Reads one page through the page reader, and counts its credits. Only call it
+   * when `settings.pageReader` is set. `maxAgeMs` is the oldest cached copy allowed.
+   */
+  readPage: (url: string, maxAgeMs: number) => Promise<ReadResult>;
+  /** The page reader stopped working (a wrong key, no credits). Recorded for the message and the report. */
+  setReaderProblem: (problem: KeyProblem) => void;
 }
 
 /** How a stage ended. A key or account problem stops the whole hunt. */
@@ -78,8 +102,12 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
     const leads: Lead[] = [];
     const dropped: DroppedLead[] = [];
     const failedSources: string[] = [];
+    const fundingSkips: FundingSkipCount[] = [];
     let unread = 0;
     let usage: Usage = NO_USAGE;
+    let readerCredits = 0;
+    let readsMade = false;
+    let readerProblem: KeyProblem | null = null;
     // Kept with or without a cap: it also works out what the run cost, with calls that
     // reported nothing at their bound, for the next hunt's monthly total (AC-4.13).
     const budget = new Budget(PROVIDERS[settings.provider].model, settings.cap?.usd ?? Infinity, settings.cap?.spentUsd ?? 0);
@@ -103,8 +131,11 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       ...(problem ? { problem } : {}),
       ...(unread > 0 ? { unread } : {}),
       ...(failedSources.length > 0 ? { failedSources } : {}),
+      ...(fundingSkips.length > 0 ? { fundingSkips: fundingSkips.map((skip) => ({ ...skip })) } : {}),
       usage,
       chargedUsd: budget.runCost(usage),
+      ...(readsMade ? { readerCredits } : {}),
+      ...(readerProblem ? { readerProblem } : {}),
     });
 
     // Fresh posts and their age check need web search, which no free key has (FRD §19).
@@ -165,6 +196,29 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       },
       addFailedSource: (host) => {
         if (!failedSources.includes(host)) failedSources.push(host);
+      },
+      addFundingSkip: (host, reason) => {
+        const known = fundingSkips.find((skip) => skip.host === host && skip.reason === reason);
+        if (known) known.count += 1;
+        else fundingSkips.push({ host, reason, count: 1 });
+      },
+      readPage: async (url, maxAgeMs) => {
+        const reader = settings.pageReader;
+        if (!reader) return { kind: 'failed', credits: 0 };
+        readsMade = true;
+        const read = await readPage({
+          key: reader.key,
+          url,
+          maxAgeMs,
+          fetch: settings.fetch,
+          signal,
+          ...(reader.wait ? { wait: reader.wait } : {}),
+        });
+        readerCredits += read.credits;
+        return read;
+      },
+      setReaderProblem: (problem) => {
+        readerProblem = problem;
       },
     };
 

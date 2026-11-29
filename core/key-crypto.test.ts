@@ -10,6 +10,7 @@ import {
   KDF_ITERATIONS,
   newPassphrase,
   openKeys,
+  sealedKeyIds,
   sealedProviders,
   sealKeys,
   unlock,
@@ -40,6 +41,20 @@ describe('the key passphrase (FR-10.4)', () => {
     const swapped = { ...sealed, entries: { gemini: sealed.entries.openrouter, openrouter: sealed.entries.gemini } };
     const unlocked = await unlock(swapped, 'correct horse');
     await expect(openKeys(swapped, unlocked)).rejects.toBeInstanceOf(DamagedKeysError);
+  });
+
+  it('seals the Firecrawl key with the provider keys, bound to its own id (FR-2.3)', async () => {
+    const all = { ...KEYS, firecrawl: 'fc-test-key-not-real-0000' };
+    const sealed = await sealKeys(all, await newPassphrase('correct horse', FAST));
+    expect(isSealedKeys(sealed)).toBe(true);
+    expect(JSON.stringify(sealed)).not.toContain('fc-test-key');
+    const unlocked = await unlock(sealed, 'correct horse');
+    expect(await openKeys(sealed, unlocked)).toEqual(all);
+    expect(sealedKeyIds(sealed).sort()).toEqual(['firecrawl', 'gemini', 'openrouter']);
+    // Firecrawl is not an AI provider: a hunt can't run on it.
+    expect(sealedProviders(sealed).sort()).toEqual(['gemini', 'openrouter']);
+    const moved = { ...sealed, entries: { gemini: sealed.entries.firecrawl, firecrawl: sealed.entries.gemini } };
+    await expect(openKeys(moved, unlocked)).rejects.toBeInstanceOf(DamagedKeysError);
   });
 
   it('calls a corrupted entry damaged when the passphrase is right, and still wrong when it is not', async () => {

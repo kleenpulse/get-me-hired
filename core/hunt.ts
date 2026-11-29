@@ -17,7 +17,10 @@ export interface HuntStep {
   state: HuntStepState;
   /** How many items the step handled. `null` until it is known. */
   count: number | null;
-  /** Why a `skipped` step didn't run. */
+  /**
+   * Why a `skipped` step didn't run. `needs-page-reader`: funding news needs a
+   * Firecrawl key (FR-2.3). `no-cost-bound` is only in runs saved before Firecrawl.
+   */
   skipReason?: 'needs-search' | 'needs-page-reader' | 'switched-off' | 'not-built' | 'no-cost-bound';
 }
 
@@ -40,6 +43,34 @@ export interface DroppedLead {
   company: string;
   reason: DropReason;
   sourceUrl: string;
+}
+
+/**
+ * Why the funding stage left a round from a listing out before its second read.
+ * Every round a listing gives either gets one of these or goes on to a second
+ * read. Some of them also drop the round with a reason (stale, unverifiable);
+ * the rest were silent before, so a dry run couldn't say why.
+ */
+export const FUNDING_SKIPS = [
+  'company-not-in-text',
+  'link-not-on-page',
+  'round-not-in-text',
+  'later-stage',
+  'unknown-stage',
+  'listing-link',
+  'no-full-date',
+  'stale',
+  'future-date',
+  'listed-twice',
+] as const;
+export type FundingSkip = (typeof FUNDING_SKIPS)[number];
+
+/** How many of one listing's rounds were left out for one cause. */
+export interface FundingSkipCount {
+  /** The listing's host name, as in `failedSources`. */
+  host: string;
+  reason: FundingSkip;
+  count: number;
 }
 
 export interface HuntProgress {
@@ -80,8 +111,18 @@ export interface HuntResult {
   unread?: number;
   /** Sources that couldn't be searched today, by host name (FR-4.11). The rest of the run still finished. */
   failedSources?: string[];
+  /** Rounds the funding stage left out before a second read, by listing and cause. Left out when there were none. */
+  fundingSkips?: FundingSkipCount[];
   /** Model calls and tokens, summed from the SDK's reports (FR-4.13). */
   usage?: Usage;
+  /**
+   * Firecrawl credits the page reads used (FR-4.13). They come from the user's
+   * Firecrawl plan, not from the AI provider, so the monthly cap leaves them out.
+   * Left out when no page was read through Firecrawl.
+   */
+  readerCredits?: number;
+  /** Why the page reader stopped partway: a wrong Firecrawl key, no credits left. The rest of the hunt still ran. */
+  readerProblem?: KeyProblem;
   /**
    * What the run cost at the list price, in US dollars, with every call that
    * reported no tokens counted at the most it could have cost, never at $0.

@@ -2,7 +2,7 @@
 // one transaction, so a closed tab can never leave half a save behind (NFR-7).
 
 import { isDamagedSealedKeys, isSealedKeys, type SealedKeys } from '@/core/key-crypto';
-import { isProviderId, type ProviderId } from '@/core/providers';
+import { isKeyId, type KeyId } from '@/core/providers';
 import { FORMAT_VERSION, withDefaults, type AppData } from './data';
 
 const DATABASE = 'get-me-hired';
@@ -129,17 +129,17 @@ export async function clearData(): Promise<void> {
 }
 
 /**
- * Provider keys live in a record of their own, never inside `AppData`, so no
+ * Provider keys, and the Firecrawl key, live in a record of their own, never inside `AppData`, so no
  * export, backup or log of the data can carry them (FRD §11.1, NFR-3).
  */
-export type StoredKeys = Partial<Record<ProviderId, string>>;
+export type StoredKeys = Partial<Record<KeyId, string>>;
 
 export async function loadKeys(): Promise<StoredKeys> {
   const saved = await transact<unknown>('readonly', (store) => store.get(KEYS_RECORD));
   const keys: StoredKeys = {};
   if (typeof saved !== 'object' || saved === null) return keys;
   for (const [id, value] of Object.entries(saved)) {
-    if (isProviderId(id) && typeof value === 'string' && value) keys[id] = value;
+    if (isKeyId(id) && typeof value === 'string' && value) keys[id] = value;
   }
   return keys;
 }

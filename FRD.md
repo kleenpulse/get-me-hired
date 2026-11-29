@@ -1036,6 +1036,7 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 | D20 | **No cover letters, no form answers.** Principle 1: the person writes those. | 2026-11-29 |
 | D21 | **Design: Ink, for the whole app** ([DESIGN.md](DESIGN.md)). Absolute black and white, round and flat, no lines anywhere, and four pale tints with one meaning each. It replaces Dawn, the first design system (2026-11-14). Fonts: Figtree for headings, Mozilla Text for body, Cascadia Code for data. | 2026-11-29 |
 | D22 | **Fields stay grey pills** (§19, question 7). A field is a nested pill at about 1.10:1 against its card, not the 3:1 edge that strict WCAG 1.4.11 asks for. A visible label, a help line and the 2px focus ring identify every field. Inverse fields were the strict alternative and were turned down: a form of black bars competes with the one main action, and inverse already means "selected". | 2026-11-29 |
+| D23 | **Funding news reads pages through Firecrawl, and only through it** (FR-2.3, FR-4.6). Gemini's page reader can't see links (§19 finding 12), so with it no round could be confirmed, and its path was removed rather than kept switched off. With Firecrawl the app holds the page text, so every fact on a funding lead is checked in code and the lead carries no "read by" label. Leads saved earlier keep theirs (D14). Without a Firecrawl key, funding news shows as off in Settings, with why. Firecrawl credits are reported per run and kept apart from the monthly cap. | 2026-11-29 |
 
 ## 19. Open questions
 
@@ -1120,6 +1121,35 @@ The welcome screen and the Data screen show: "You decide how to use these contac
    10. **Gemini's rate-limit answer has no `retry-after` header the page can read.** The wait time must come from the answer's body, or fall back to the 10 seconds in AC-4.11.
    11. **Gemini's search tool takes a time range** (a start and an end time), so past-day searches may not need Firecrawl (FR-2.3). This is from the SDK's docs and is untested, because the free tier has no search.
    12. **Gemini's page reader can't see links** (measured 2026-11-15, in the app's funding stage, on the free tier). It read all 3 listing pages, and named 32 rounds, but gave every item the listing's own address, not the item's. A round seen only on a list fails AC-4.6, so on a free Gemini key the funding stage keeps nothing: 10 calls in 111 seconds, 0 kept. The stage is built and tested, and the app switches it off until a page source that returns links is added, such as Firecrawl, whose browser access with a real key was confirmed on 2026-11-29 (above). So D13's "funding news at no cost" does not hold yet.
+
+       **Built 2026-11-29 (D23).** Funding news now reads every page through Firecrawl (`core/firecrawl.ts`, `core/funding.ts`). The model gets the page's Markdown only as data, in a call with no tools, and code checks each round against the page: company, round words and date line must be in its text, and the item's link must be a link on the page and not the listing itself. Each round is read again at its own article, which must name the same company, the same stage and the same date (the article's own publish time, from its page data, stands in when the text prints no date, a day either way for time zones). Cached copies may be at most 1 hour old for a listing and 2 days for an article (`maxAge`). A hunt reads at most 9 pages (3 listings, 6 articles), at 1 credit each. Firecrawl asking to slow down is retried twice, 10 and 20 seconds later. A wrong key or no credits stops funding news only: the step fails, the message and the run report say why, and the HN stage still runs. Credits are counted in the run report, apart from the monthly cap, which covers model cost only. Every model call in the stage now has a known prompt, so it runs under the cap on a paid model too. The app turns funding on only with a Firecrawl key saved. The key is stored with the provider keys, under the same passphrase, and tested with `GET /v2/team/credit-usage`, which costs no credits.
+
+       **Smoke test, 2026-11-29** (owner's go-ahead; funding news only, HN off, `gemini-3.1-flash-lite` on the free tier, an invented profile; run from a Bun script, so CORS wasn't part of it):
+
+       | Measure | Result |
+       |---|---|
+       | Whole stage | Completed in 62 seconds, no reader problem, no failed source |
+       | Firecrawl | 6 credits: 3 listings (all fresh reads, not cached) and 3 articles (all served from Firecrawl's cache). Each answered in 0.4 to 2.5 s |
+       | Listings | thesaasnews.com 8,074 characters and 24 links, techcrunch.com/category/venture 17,000 and 58, tech.eu 40,070 and 63 (cut at 40,000) |
+       | Rounds the model copied out | 31: 17, 5 and 9 per listing |
+       | Second reads | 3, all on thesaasnews.com, each with a publish time in its page data |
+       | Kept | 1 seed round, with its amount and its headline as a hook |
+       | Dropped | 1 stale, 2 unverifiable at their article |
+       | Model | 6 calls (7 requests, so one retry), 30,809 tokens in and 3,063 out. $0 on the free tier, about $0.012 at the paid list price. Two calls took 16 and 22 seconds |
+
+       What it shows: the stage works end to end, and it now keeps a round, where Gemini's page reader kept none. Only one of the three listings gave rounds that reached a second read. The other 28 rounds were left out without a drop reason, which the stage only records for seed and pre-seed rounds. So this run can't say whether TechCrunch's and tech.eu's rounds were later stages, had no full printed date, or failed the link check. Counting those silent skips by cause would answer it in the next run. The cap's estimate now adds the funding stage when it will run (`FUNDING_ESTIMATE` in `core/budget.ts`: 9 calls, 40,000 tokens in, 5,000 out, rounded up from this run).
+
+       **Silent skips counted, 2026-11-29.** The stage now counts every round a listing gives that gets no second read, by cause (`fundingSkips` on the hunt result, `FUNDING_SKIPS` in `core/hunt.ts`): company not in the text, link not on the page, round words not in the text, Series A or later, no stage named, the listing's own link, no full date, older than 14 days, dated after today, listed twice. Every copied round is either counted there or read a second time. The run report lists them under "Not searched", one line per listing.
+
+       **Second smoke test, 2026-11-29** (same set-up as the first; 16 seconds, 5 credits, 5 model calls, 28,724 tokens in and 3,094 out, $0 on the free tier, about $0.012 at the paid list price; all 3 listings were served from Firecrawl's cache):
+
+       | Listing | Rounds copied | Why they stopped |
+       |---|---|---|
+       | thesaasnews.com | 17 | 12 Series A or later, 1 company not in the text, 1 no stage named, 1 older than 14 days. 2 seed rounds reached a second read, and both were dropped as unverifiable there |
+       | techcrunch.com/category/venture | 5 | All 5: no stage named |
+       | tech.eu | 10 | All 10: no stage named |
+
+       What it shows: TechCrunch's venture page and tech.eu never give a round the stage can confirm. Their items print no stage words (the model's copy of each round's words named neither seed nor a series), so every round stops before a second read, whatever its date or link. Both runs agree: in two runs neither listing has sent a round to a second read. thesaasnews.com prints the stage, but most of its rounds are Series A or later. Its 2 second reads both had a printed full date and named a seed round, so each failed on the company or on the date matching the listing's; the second read's drop still has no cause of its own, so this run can't say which. Two ways forward, for the owner to pick: replace the two listings with pages whose items print the stage, or let a round with no stage on the listing go to a second read and take its stage from the article (still capped at 6 second reads a hunt).
 
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?

@@ -92,6 +92,17 @@ export function isProviderId(value: unknown): value is ProviderId {
 }
 
 /**
+ * What a key is stored for: an AI provider, or Firecrawl, the optional page
+ * reader (FR-2.3, core/firecrawl.ts). All of them sit in one keys record, so
+ * the key passphrase covers them all (FR-10.4).
+ */
+export type KeyId = ProviderId | 'firecrawl';
+
+export function isKeyId(value: unknown): value is KeyId {
+  return value === 'firecrawl' || isProviderId(value);
+}
+
+/**
  * Why a key test failed, in the causes AC-2.4 names. `rate-limited` is not a
  * failure of the key: the provider knew it, and only asked us to slow down.
  */
