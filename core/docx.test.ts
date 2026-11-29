@@ -44,6 +44,13 @@ describe('reading a Word file (FR-3.1)', () => {
     expect(read.links).toEqual(['https://tilework.example/?a=1&b=2']);
   });
 
+  it('keeps every paragraph when some have empty properties', () => {
+    const xml =
+      '<w:p><w:pPr/><w:r><w:t>One</w:t></w:r></w:p><w:p><w:pPr /><w:r><w:t>Two</w:t></w:r></w:p>' +
+      '<w:p><w:pPr><w:jc w:val="left"/></w:pPr><w:r><w:t>Three</w:t></w:r></w:p><w:p><w:r><w:t>Four</w:t></w:r></w:p>';
+    expect(documentXmlText(xml)).toBe('One\nTwo\nThree\nFour');
+  });
+
   it('keeps text around a text box, and reads the box as its own line', () => {
     const xml =
       '<w:p w:rsidR="1"><w:r><w:t>Out1</w:t></w:r><w:r><w:pict><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></w:pict></w:r>' +

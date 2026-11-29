@@ -40,7 +40,8 @@ export function documentXmlText(xml: string): string {
   const lines: string[] = [];
   const open: string[] = [];
   // Paragraph properties hold tab stops (`<w:tabs><w:tab …/>`), which aren't text.
-  const body = xml.replace(/<w:pPr\b[\s\S]*?<\/w:pPr>/g, '');
+  // Empty ones (`<w:pPr/>`) go first: `[^>]` can't cross a ">", while the second pattern, from one, would run on to a later paragraph's close.
+  const body = xml.replace(/<w:pPr\b[^>]*\/>/g, '').replace(/<w:pPr\b[\s\S]*?<\/w:pPr>/g, '');
   const pattern = /<w:p(?:\s[^>]*)?\/>|<w:p(?:\s[^>]*)?>|<\/w:p>|<w:(t|tab|br|cr)\b[^>]*?(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
   for (const [tag, run, text] of body.matchAll(pattern)) {
     if (!run && tag.endsWith('/>')) lines.push('');

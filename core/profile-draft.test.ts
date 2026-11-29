@@ -199,6 +199,16 @@ describe('drafting a profile with the model (FR-3.1)', () => {
     expect(result.kind === 'ok' && result.draft.roles).toEqual([]);
   });
 
+  it('cuts a long document at a space, never inside an address', async () => {
+    // The old cut, at exactly MAX_DRAFT_TEXT characters, would leave "https://quill.example/a" as the last word.
+    const filler = 'x'.repeat(MAX_DRAFT_TEXT - CV.length - 25);
+    const text = `${CV} ${filler} https://quill.example/a-long-path`;
+    const { sdk, model, bodies } = await setUp(() => gemini(JSON.stringify({ ...FULL_ANSWER, proofLinks: [{ url: 'https://quill.example/a', line: '' }] })));
+    const result = await draftProfile({ text, links: [] }, { sdk, model, allows: () => true });
+    expect(result.kind === 'ok' && result.draft.proofLinks).toEqual([]);
+    expect(JSON.stringify(bodies[0])).not.toContain('quill.example/a');
+  });
+
   it('makes no call for a document with no text, or when the cap would be passed', async () => {
     const { sdk, model, bodies } = await setUp(() => gemini('{}'));
     expect(await draftProfile({ text: '', links: [] }, { sdk, model, allows: () => true })).toEqual({ kind: 'no-text' });
