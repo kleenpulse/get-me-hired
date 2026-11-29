@@ -69,7 +69,8 @@ export function readFrontmatter(text: string): { fields: Record<string, string |
   const fields: Record<string, string | string[]> = {};
   let listKey: string | null = null;
   for (const line of (match[1] ?? '').split(/\r?\n/)) {
-    const item = /^\s+-\s+(.*)$/.exec(line);
+    // A list item under a key, indented or not.
+    const item = /^\s*-\s+(.*)$/.exec(line);
     if (item && listKey) {
       const list = fields[listKey];
       if (Array.isArray(list)) list.push(unquote(item[1] ?? ''));
@@ -100,11 +101,21 @@ export function readFrontmatter(text: string): { fields: Record<string, string |
   return { fields, body: text.slice(match[0].length) };
 }
 
-const MONTH_WORD = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
-const POINT = `(?:${MONTH_WORD}\\s+\\d{4}|\\d{4}-(?:0[1-9]|1[0-2])|\\d{4})`;
+// A month is one of the real names or their short forms, so "marketing" is not March and
+// "maybe" is not May. A year is 1900 to 2099, the span findNumbers also takes for a year,
+// so two counts joined by "to" ("1200 to 4800") are not a date range.
+const MONTH_WORD =
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
+const YEAR = '(?:19|20)\\d{2}';
+const POINT = `(?:${MONTH_WORD}\\s+${YEAR}|${YEAR}-(?:0[1-9]|1[0-2])|${YEAR})`;
 const RANGE = new RegExp(`\\b(${POINT})\\s*(?:–|—|-|to|until|through)\\s*(${POINT}|present|now|today)\\b`, 'gi');
+/** A date written as numbers, such as 2025-03-01 or 2025-03: its parts are not counts. */
+const ISO_DATE = new RegExp(`\\b${YEAR}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01]))?\\b`, 'g');
+/** Words that join a count to what follows, not name what it counts ("from 90 to 30 seconds"). */
+const NOT_A_UNIT = new Set(['to', 'and', 'or', 'of', 'from', 'in', 'on', 'at', 'by', 'for', 'with', 'than', 'a', 'an', 'the', 'per']);
 
 function readPoint(text: string): string {
+  // Only a real month name reaches here (MONTH_WORD), and its first three letters name it.
   const word = /^([a-z]+)\.?\s+(\d{4})$/i.exec(text.trim());
   if (word) {
     const month = MONTHS.indexOf((word[1] ?? '').slice(0, 3).toLowerCase()) + 1;
@@ -124,24 +135,31 @@ export function findDateRanges(text: string): SuggestedDates[] {
 }
 
 /**
- * The counts in a line, each with the word or sign after it. A year (1900 to
- * 2099), a number inside a date range, and a digit inside a word ("D3", "v2")
- * are not counts.
+ * The counts in a line, each with the word or sign after it. A number inside a
+ * date range or a date written as numbers, and a digit inside a word ("D3",
+ * "v2", "2.1.0"), are not counts. Nor is any number from 1900 to 2099, which is
+ * taken for a year: "Served 2000 customers" gives no count, a trade made so that
+ * "in 2024" never becomes one. A joining word after a count ("to", "of") is not
+ * its unit.
  */
 export function findNumbers(text: string): SuggestedNumber[] {
-  const plain = text.replace(RANGE, (range) => ' '.repeat(range.length));
+  const blank = (span: string) => ' '.repeat(span.length);
+  const plain = text.replace(RANGE, blank).replace(ISO_DATE, blank);
   const found: SuggestedNumber[] = [];
   for (const match of plain.matchAll(/(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?![\w.]*\d)(?:\s*(%)|\s+([A-Za-z][A-Za-z-]*)|([A-Za-z]{1,3})\b)?/g)) {
     const value = match[1] ?? '';
     if (/^(19|20)\d{2}$/.test(value)) continue;
     // A number glued to a word ("D3") was skipped by the look-behind; "2s" or "50MB" keep their unit.
-    found.push({ value, unit: match[2] ?? match[3] ?? match[4] ?? '' });
+    const unit = match[2] ?? match[3] ?? match[4] ?? '';
+    found.push({ value, unit: NOT_A_UNIT.has(unit.toLowerCase()) ? '' : unit });
   }
   return found;
 }
 
 const HEADING = /^#{1,6}\s+(.*?)\s*#*\s*$/;
-const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d{1,3}[.)])\s+(.*)$/;
+/** A list item, and the task box it may start with ("[x] "), which is not part of the fact. */
+const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
+const FENCE = /^\s{0,3}(```|~~~)/;
 
 /** One write-up as a suggested entry. Its title falls back to the first heading, then to the file name. */
 export function readWriteUp(file: WriteUpFile): SuggestedEntry {
@@ -169,7 +187,18 @@ export function readWriteUp(file: WriteUpFile): SuggestedEntry {
     }
     open = null;
   };
+  // Lines inside a fenced code block are code, not facts or dates.
+  const prose: string[] = [];
+  let fence: string | null = null;
   for (const line of body.split(/\r?\n/)) {
+    const marker = FENCE.exec(line)?.[1];
+    if (marker && (fence === null || fence === marker)) {
+      close();
+      fence = fence === null ? marker : null;
+      continue;
+    }
+    if (fence !== null) continue;
+    prose.push(line);
     const title = HEADING.exec(line);
     if (title) {
       close();
@@ -197,7 +226,7 @@ export function readWriteUp(file: WriteUpFile): SuggestedEntry {
     date: text('date'),
     stack,
     facts,
-    dates: findDateRanges(body),
+    dates: findDateRanges(prose.join('\n')),
   };
 }
 

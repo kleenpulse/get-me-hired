@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BANK_VERSION, bankProblems, emptyBank, readBank, writeBank, type Bank } from './bank';
+import { BANK_VERSION, bankProblems, emptyBank, holdsNumber, readBank, writeBank, type Bank } from './bank';
 
 // An invented person and invented companies.
 function sampleBank(): Bank {
@@ -14,7 +14,7 @@ function sampleBank(): Bank {
       overlap: 'EU hours and US mornings',
       workStatus: 'Open to remote roles',
       yearsOfExperience: 6,
-      links: [{ label: 'GitHub', url: 'https://github.com/ada-okoro-example', show: 'github.com/ada-okoro-example' }],
+      links: [{ label: 'GitHub', url: 'https://code.example/ada-okoro', show: 'code.example/ada-okoro' }],
     },
     headlines: ['Frontend engineer'],
     summaries: [{ id: 's_main', text: 'Frontend engineer who ships checkout flows.', factIds: ['f_acme-checkout'] }],
@@ -41,7 +41,7 @@ function sampleBank(): Bank {
         skills: ['React'],
         numbers: ['42'],
         from: { kind: 'self', ref: 'typed in the app' },
-        proof: 'https://github.com/ada-okoro-example/tide-chart',
+        proof: 'https://code.example/ada-okoro/tide-chart',
         flags: { alwaysShow: true },
         order: 0,
       },
@@ -147,5 +147,36 @@ describe('bank.json (FRD §11.6)', () => {
   it('keeps a skill with no fact: "listed, no proof" (FR-11.3)', () => {
     expect(bankProblems(sampleBank())).toEqual([]);
     expect(sampleBank().skills.find((skill) => skill.name === 'Figma')?.factIds).toEqual([]);
+  });
+});
+
+describe('what the bank keeps exactly', () => {
+  it('keeps and writes back a field named like one of Object’s own', () => {
+    const value = JSON.parse(writeBank(sampleBank()));
+    const text = JSON.stringify(value).replace(/\}$/, ',"constructor":1,"toString":"x","__proto__":{"a":1},"extra":true}');
+    const read = readBank(text);
+    expect(read.kind).toBe('ok');
+    if (read.kind !== 'ok') return;
+    expect(read.unknown).toEqual(['bank.constructor', 'bank.toString', 'bank.__proto__', 'bank.extra']);
+    const written = JSON.parse(writeBank(read.bank)) as Record<string, unknown>;
+    expect(Object.keys(written).slice(-4)).toEqual(['constructor', 'toString', '__proto__', 'extra']);
+    expect(Object.getOwnPropertyDescriptor(written, '__proto__')?.value).toEqual({ a: 1 });
+  });
+
+  it('matches a fact’s number only as a whole number', () => {
+    expect(holdsNumber('Shipped 212 things', '12')).toBe(false);
+    expect(holdsNumber('Cut it to 12.5 s', '12')).toBe(false);
+    expect(holdsNumber('Grew to 1,200 users', '200')).toBe(false);
+    expect(holdsNumber('Shipped 12 things.', '12')).toBe(true);
+    expect(holdsNumber('Fell by 18%', '18')).toBe(true);
+    expect(holdsNumber('Cut load to 1.8 MB', '1.8')).toBe(true);
+    expect(holdsNumber('Grew to 1,200 users', '1,200')).toBe(true);
+    expect(holdsNumber('Anything', '')).toBe(false);
+    const bank = sampleBank();
+    bank.facts[0]!.numbers = ['8', ''];
+    expect(bankProblems(bank)).toEqual([
+      `bank.facts[0].numbers[0]: "8" is not in the fact's text`,
+      `bank.facts[0].numbers[1]: "" is not in the fact's text`,
+    ]);
   });
 });

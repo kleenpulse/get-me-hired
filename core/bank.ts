@@ -203,7 +203,7 @@ function inspect(value: Json): { problems: string[]; unknown: string[] } {
       for (const field of SHAPES[shape]) {
         const name = fieldName(field);
         const optional = field.endsWith('?');
-        if (!(name in v)) {
+        if (!Object.hasOwn(v, name)) {
           if (!optional) problem(`${path}.${name}`, 'is missing');
           continue;
         }
@@ -270,6 +270,16 @@ function inspect(value: Json): { problems: string[]; unknown: string[] } {
 }
 
 /**
+ * True when `number` is in `text` as a whole number: "12" is not in "212" or
+ * "12.5", and an empty one is never there. The truth guard leans on this.
+ */
+export function holdsNumber(text: string, number: string): boolean {
+  if (!/\d/.test(number)) return false;
+  const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\d.,])${escaped}(?!\\d|[.,]\\d)`).test(text);
+}
+
+/**
  * How the parts of a bank fit together, once its shape is right: ids are
  * unique, a fact's parent is a role or a project, every id a summary or a skill
  * names is a fact, and each number a fact lists is in its text.
@@ -292,7 +302,7 @@ export function bankProblems(bank: Bank): string[] {
   bank.facts.forEach((fact, index) => {
     if (!parents.has(fact.parent)) problems.push(`bank.facts[${index}].parent: "${fact.parent}" is not a role or a project`);
     fact.numbers.forEach((number, at) => {
-      if (!fact.text.includes(number)) problems.push(`bank.facts[${index}].numbers[${at}]: "${number}" is not in the fact's text`);
+      if (!holdsNumber(fact.text, number)) problems.push(`bank.facts[${index}].numbers[${at}]: "${number}" is not in the fact's text`);
     });
   });
   const factRefs = (list: string[], path: string) =>
@@ -338,12 +348,13 @@ export function readBank(text: string): BankRead {
 
 /** Puts an object's known fields first, in the order of §11.6, then any unknown ones as they came. */
 function ordered(shape: ShapeName, value: Json, inner: Partial<Record<string, (v: unknown) => unknown>> = {}): Json {
-  const out: Json = {};
+  // No prototype, so a field named like one of Object's own ("constructor", "__proto__") is stored and written like any other.
+  const out: Json = Object.create(null) as Json;
   for (const field of SHAPES[shape]) {
     const name = fieldName(field);
-    if (name in value) out[name] = inner[name] ? inner[name](value[name]) : value[name];
+    if (Object.hasOwn(value, name)) out[name] = inner[name] ? inner[name](value[name]) : value[name];
   }
-  for (const key of Object.keys(value)) if (!(key in out)) out[key] = value[key];
+  for (const key of Object.keys(value)) if (!Object.hasOwn(out, key)) out[key] = value[key];
   return out;
 }
 
