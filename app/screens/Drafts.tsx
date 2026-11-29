@@ -9,6 +9,7 @@ import { checkDraft, type DraftCheck, type DraftProblem } from '@/core/draft-che
 import { isScrubbed } from '@/core/lead';
 import { Button, Card, cx } from '@/components/ui';
 import { INPUT } from '@/components/fields';
+import { Select } from '@/components/Select';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -93,14 +94,17 @@ export function Drafts() {
               <label htmlFor={leadId} className="type-body-strong">
                 {t.forLead}
               </label>
-              <select id={leadId} value={leadKey} onChange={(event) => setLeadKey(event.target.value)} className="min-h-10 w-full min-w-0 cursor-pointer rounded-pill bg-card-nested px-4 type-body">
-                <option value="">{t.noLead}</option>
-                {leads.map((entry) => (
-                  <option key={entry.key} value={entry.key}>
-                    {entry.role ? t.leadOption(entry.company, entry.role) : entry.company}
-                  </option>
-                ))}
-              </select>
+              <Select
+                id={leadId}
+                label={t.forLead}
+                value={leadKey}
+                options={[
+                  { value: '', label: t.noLead },
+                  ...leads.map((entry) => ({ value: entry.key, label: entry.role ? t.leadOption(entry.company, entry.role) : entry.company })),
+                ]}
+                onChange={setLeadKey}
+                className="w-full"
+              />
             </div>
             <div className="flex flex-col gap-1.5">
               <label htmlFor={subjectId} className="type-body-strong">

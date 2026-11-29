@@ -13,6 +13,7 @@ import { LeadPanel } from '@/components/LeadPanel';
 import { TierChip } from '@/components/lead-parts';
 import { Button, Card, cx, EmptyState, Tag } from '@/components/ui';
 import { INPUT } from '@/components/fields';
+import { Select } from '@/components/Select';
 import { UndoToast } from '@/components/UndoToast';
 import { droppedLead, DRAG_TYPE } from '../board-drop';
 import { filterLeads, isFiltering, NO_FILTER, type BoardFilter } from '../board-filter';
@@ -29,6 +30,7 @@ const MAIN_STATUSES: LeadStatus[] = ['new', 'emailed', 'replied', 'call', 'offer
 /** Shown only when they hold a lead. */
 const CLOSED_STATUSES: LeadStatus[] = ['no-reply', 'rejected'];
 const ALL_STATUSES: LeadStatus[] = [...MAIN_STATUSES, ...CLOSED_STATUSES];
+const STATUS_OPTIONS = ALL_STATUSES.map((status) => ({ value: status, label: strings.statuses[status] }));
 
 /** Dragging needs a pointer and room for columns side by side: wide screens only (FR-6.14). */
 const WIDE = '(min-width: 768px)';
@@ -99,27 +101,15 @@ function Tile({
         {lead.sample && <Tag>{strings.lead.sample}</Tag>}
       </div>
 
-      <label className="flex flex-col gap-1">
-        <span className="text-ink-2 type-small">{strings.lead.moveTo}</span>
-        <select
-          name="status"
-          aria-label={strings.lead.moveToFor(lead.company)}
-          value={lead.status}
-          onChange={(event) => onMove(event.target.value as LeadStatus)}
-          className="min-h-10 cursor-pointer rounded-pill bg-card-nested px-4 type-body"
-        >
-          {ALL_STATUSES.map((status) => (
-            <option key={status} value={status}>
-              {strings.statuses[status]}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="flex flex-col gap-1">
+        <span aria-hidden className="text-ink-2 type-small">
+          {strings.lead.moveTo}
+        </span>
+        <Select label={strings.lead.moveToFor(lead.company)} value={lead.status} options={STATUS_OPTIONS} onChange={onMove} className="w-full" />
+      </div>
     </li>
   );
 }
-
-const SELECT = 'min-h-10 cursor-pointer rounded-pill bg-card-nested px-4 type-body';
 
 function FilterSelect<T extends string>({
   label,
@@ -143,20 +133,16 @@ function FilterSelect<T extends string>({
       <label htmlFor={id} className="text-ink-2 type-small">
         {label}
       </label>
-      <select
+      <Select
         id={id}
+        label={label}
         value={value}
+        options={options.map((option) => ({ value: option, label: labels[option] }))}
+        onChange={onChange}
         disabled={disabledHelp !== null}
         aria-describedby={disabledHelp ? `${id}-why` : undefined}
-        onChange={(event) => onChange(event.target.value as T)}
-        className={cx(SELECT, 'disabled:cursor-not-allowed disabled:opacity-60')}
-      >
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {labels[option]}
-          </option>
-        ))}
-      </select>
+        className="w-56 max-w-full"
+      />
       {disabledHelp && (
         <p id={`${id}-why`} className="max-w-56 text-ink-2 type-small">
           {disabledHelp}
