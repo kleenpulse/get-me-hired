@@ -27,6 +27,9 @@
 //     a first filter, which is safe because it is never earlier than the round's.
 //     When the article prints no date, its publish date from the page data must
 //     match the listing's, a day either way.
+//     Known gap: this holds for the date line the model copies. If it copies the
+//     byline's post date, or a line holding two dates (read as no date), the
+//     post date stands in, and a round posted long after it happened can pass.
 //   - Many listings print no stage words at all (FRD §19 finding 12). Such a round
 //     still gets its second read, after the rounds whose stage is listed, and the
 //     article's own words must name it seed or pre-seed.
