@@ -1327,12 +1327,12 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
        | | Greenhouse | Ashby | Lever |
        |---|---|---|---|
-       | One job | `GET boards-api.greenhouse.io/v1/boards/{token}/jobs/{id}`: 200, about 10 KB | No call for one job: `GET api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true` returns the whole board, 3.3 MB for 183 jobs, 3.4 s in the page | `GET api.lever.co/v0/postings/{company}/{id}`: 200, about 12 KB |
+       | One job | `GET boards-api.greenhouse.io/v1/boards/{token}/jobs/{id}`: 200, about 10 KB | No call for one job: `GET api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true` returns the whole board: about 3 MB for one board of 183 jobs that day, 3.4 s in the page | `GET api.lever.co/v0/postings/{company}/{id}`: 200, about 12 KB |
        | From the page | Read, 1.3 s | Read, 3.4 s | Read, 1.9 s |
        | `access-control-allow-origin` | `*` (also `allow-methods: GET`, `max-age: 7200`) | `*` | The caller's own origin echoed back for one job, `*` for the list |
        | A job that isn't there | 404, JSON, readable from the page | 404 for a missing board, 9 bytes of plain text, not JSON | 404, JSON, readable from the page |
        | Rate-limit headers | None | None | None |
-       | Caching | `max-age=0, private` | `public, max-age=60` | None sent |
+       | Caching (on a 200) | `max-age=0, private` | `public, max-age=60` | None sent |
        | Fields for the brief | `title`, `location.name`, `content` (HTML, entity-encoded, so it must be decoded, then cleaned: AC-12.2), `absolute_url`, `first_published`, `updated_at` | `title`, `location`, `isRemote`, `workplaceType`, `descriptionPlain`, `descriptionHtml`, `publishedAt`, `jobUrl` (`jobs.ashbyhq.com/{board}/{uuid}`), `compensation` | `text`, `categories`, `descriptionPlain`, `lists` (requirements and so on), `additionalPlain`, `workplaceType`, `salaryRange`, `hostedUrl`, `createdAt` |
 
        Lever's EU host (`api.eu.lever.co`) answered 404, as JSON readable from the page, for the job on the US host. A link's host decides which API to call (§11.9).
