@@ -7,12 +7,14 @@ import { PROVIDERS, type ProviderId } from '@/core/providers';
 import type { AppData } from './data';
 
 /**
- * What counts toward this month's spending: the saved runs, and a hunt still
- * running or stopped partway, at what it has spent so far (FR-4.15, AC-4.13).
+ * What counts toward this month's spending: the saved runs, model calls made
+ * outside a hunt (a profile drafted from a CV), and a hunt still running or
+ * stopped partway, at what it has spent so far (FR-4.15, AC-4.13).
  */
-export function spendRecords(data: Pick<AppData, 'runs' | 'huntInProgress'>): SpendRecord[] {
+export function spendRecords(data: Pick<AppData, 'runs' | 'huntInProgress' | 'extraSpend'>): SpendRecord[] {
   const live = data.huntInProgress;
-  return live ? [...data.runs, { date: live.date, sample: false, listCost: live.chargedUsd, unreported: live.usage.unreported }] : data.runs;
+  const records = [...data.runs, ...(data.extraSpend ?? [])];
+  return live ? [...records, { date: live.date, sample: false, listCost: live.chargedUsd, unreported: live.usage.unreported }] : records;
 }
 
 export type CapState =
@@ -23,7 +25,7 @@ export type CapState =
   | { kind: 'no-price' };
 
 export function capState(
-  data: Pick<AppData, 'runs' | 'settings' | 'huntInProgress'>,
+  data: Pick<AppData, 'runs' | 'settings' | 'huntInProgress' | 'extraSpend'>,
   provider: ProviderId,
   today: string,
   /** The funding stage will run too, so the estimate counts its model calls. */

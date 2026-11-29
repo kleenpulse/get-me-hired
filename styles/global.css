@@ -461,7 +461,7 @@
   }
 }
 
-/* The signal dot pulses only while a hunt runs. */
+/* The signal dot pulses only while a hunt or a profile draft runs. */
 @keyframes ink-pulse {
   0%,
   100% {
