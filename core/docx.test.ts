@@ -44,6 +44,31 @@ describe('reading a Word file (FR-3.1)', () => {
     expect(read.links).toEqual(['https://tilework.example/?a=1&b=2']);
   });
 
+  it('keeps text around a text box, and reads the box as its own line', () => {
+    const xml =
+      '<w:p w:rsidR="1"><w:r><w:t>Out1</w:t></w:r><w:r><w:pict><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></w:pict></w:r>' +
+      '<w:r><w:t>Out2</w:t></w:r></w:p><w:p w:rsidR="2"/><w:p><w:r><w:t>Last</w:t></w:r></w:p>';
+    expect(documentXmlText(xml)).toBe('Box\nOut1Out2\n\nLast');
+  });
+
+  it('reads page headers first and footers last, each once, with their links', async () => {
+    const header = '<w:hdr><w:p><w:r><w:t>Ada Quill · Lisbon</w:t></w:r></w:p></w:hdr>';
+    const footer = '<w:ftr><w:p><w:r><w:t>Page 1</w:t></w:r></w:p></w:ftr>';
+    const headerRels = RELS.replace('https://tilework.example/?a=1&amp;b=2', 'https://quill.example');
+    const bytes = writeZip([
+      { name: 'word/document.xml', data: encode('<w:p><w:r><w:t>Body</w:t></w:r></w:p>') },
+      { name: 'word/footer1.xml', data: encode(footer) },
+      { name: 'word/header2.xml', data: encode(header) },
+      { name: 'word/header1.xml', data: encode(header) },
+      { name: 'word/_rels/header1.xml.rels', data: encode(headerRels) },
+      { name: 'word/_rels/document.xml.rels', data: encode(RELS) },
+      { name: 'word/styles.xml', data: encode('<w:p><w:r><w:t>Not text</w:t></w:r></w:p>') },
+    ]);
+    const read = await docxText(bytes, noInflate);
+    expect(read.text).toBe('Ada Quill · Lisbon\n\nBody\n\nPage 1');
+    expect(read.links.sort()).toEqual(['https://quill.example', 'https://tilework.example/?a=1&b=2']);
+  });
+
   it('reads a Word file with no links', async () => {
     const read = await docxText(writeZip([{ name: 'word/document.xml', data: encode(BODY) }]), noInflate);
     expect(read.links).toEqual([]);

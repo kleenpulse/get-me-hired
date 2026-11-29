@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkDraft, draftProfile, hasText, holdsPhrase, MAX_DRAFT_TEXT, plainText, webAddress } from './profile-draft';
+import { checkDraft, documentAddresses, draftProfile, hasText, holdsPhrase, MAX_DRAFT_TEXT, plainText, webAddress } from './profile-draft';
 import { loadModel, loadSdk } from './providers';
 
 // An invented person, companies and addresses. No real CV.
@@ -61,6 +61,39 @@ describe('checking a drafted profile against its document (FR-3.1, FRD §4)', ()
     expect(draft.leftOut.timeZone).toBe(1);
   });
 
+  it('keeps a link only when the document holds that whole address, and keeps the document’s own spelling', () => {
+    const text =
+      'Mail: ada@quill.example / Work: sub.quill.example/work/case-study / Site: quill.example.other.example\n' +
+      'See (https://tilework.example). Also tilework2.example, and WCAG 2.2.';
+    const urls = [
+      'quill.example',
+      'quill.example/work',
+      'sub.quill.example',
+      'other.example',
+      'example.other.example',
+      '2.2',
+      'SUB.quill.example/WORK/Case-Study',
+      'https://tilework.example',
+      'tilework2.example',
+    ];
+    const draft = checkDraft({ ...FULL_ANSWER, proofLinks: urls.map((url) => ({ url, line: '' })) }, { text, links: [] });
+    expect(draft.proofLinks.map((link) => link.url)).toEqual([
+      'https://sub.quill.example/work/case-study',
+      'https://tilework.example/',
+      'https://tilework2.example/',
+    ]);
+    expect(draft.leftOut.proofLinks).toBe(6);
+  });
+
+  it('reads every whole address in the text, and none from an email address', () => {
+    const held = documentAddresses({ text: 'ada@quill.example · <www.quill.example/a> "github.com/adaquill",', links: ['https://Lumen.example/Team'] });
+    expect([...held.entries()]).toEqual([
+      ['lumen.example/team', 'https://lumen.example/Team'],
+      ['quill.example/a', 'https://www.quill.example/a'],
+      ['github.com/adaquill', 'https://github.com/adaquill'],
+    ]);
+  });
+
   it('keeps at most 6 roles', () => {
     const text = Array.from({ length: 8 }, (_, index) => `Role number ${index}`).join('\n');
     const draft = checkDraft({ ...FULL_ANSWER, roles: Array.from({ length: 8 }, (_, index) => `Role number ${index}`) }, { text, links: [] });
@@ -77,6 +110,12 @@ describe('finding a phrase', () => {
     expect(holdsPhrase(hay, 'C++')).toBe(true);
     expect(holdsPhrase(plainText('Rust, Java'), 'Java')).toBe(true);
     expect(holdsPhrase(plainText('JavaScript'), 'Java')).toBe(false);
+    expect(holdsPhrase(plainText('C++ and C#'), 'C')).toBe(false);
+    expect(holdsPhrase(plainText('C++ and C#'), 'C#')).toBe(true);
+    expect(holdsPhrase(plainText('Built in Node.js'), 'Node')).toBe(false);
+    expect(holdsPhrase(plainText('Built in Node.js'), 'js')).toBe(false);
+    expect(holdsPhrase(plainText('Built in Node.js'), 'Node.js')).toBe(true);
+    expect(holdsPhrase(plainText('I write Go. Then Rust.'), 'Go')).toBe(true);
     expect(holdsPhrase(hay, '')).toBe(false);
   });
 
