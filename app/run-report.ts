@@ -30,7 +30,7 @@ export interface ReportInput {
   steps: readonly HuntStep[];
   failedSources: readonly string[];
   unread: number;
-  /** Rounds the funding stage left out before a second read, by listing and cause. */
+  /** Rounds the funding stage left out, by listing and cause. */
   fundingSkips?: readonly FundingSkipCount[];
   usage: Usage | null;
   /**
