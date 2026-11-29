@@ -1,6 +1,7 @@
 // What the app keeps in the browser. Keys are never part of this (FRD §11.1).
 
 import type { BlockEntry } from '@/core/block';
+import type { SpendRecord } from '@/core/budget';
 import { DEFAULT_DISPLAY, isDisplay, type Display } from './display';
 import type { DroppedLead, HuntCheckpointData, HuntResult, HuntStep } from '@/core/hunt';
 import type { Lead } from '@/core/lead';
@@ -116,6 +117,11 @@ export interface AppData {
    */
   huntInProgress?: HuntCheckpoint | null;
   /**
+   * Model calls made outside a hunt, such as drafting the profile from a CV
+   * (FR-3.1), as far as the monthly cap goes (FR-10.2). Only this month's are kept.
+   */
+  extraSpend?: SpendRecord[];
+  /**
    * In this tab's memory only, never saved: which read of the data this copy was
    * built on (tab-sync.ts), so a copy built before another tab's data was read in
    * can't be written over it.
@@ -146,6 +152,23 @@ export function emptyData(): AppData {
   };
 }
 
+function isSpendRecord(value: unknown): value is SpendRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const entry = value as Partial<SpendRecord>;
+  return (
+    typeof entry.date === 'string' &&
+    entry.sample === false &&
+    (entry.listCost === null || (typeof entry.listCost === 'number' && Number.isFinite(entry.listCost) && entry.listCost >= 0)) &&
+    (entry.unreported === undefined || (Number.isInteger(entry.unreported) && entry.unreported >= 0))
+  );
+}
+
+/** Adds one call's cost to `extraSpend`, and drops entries from before this month. */
+export function addExtraSpend(data: AppData, record: SpendRecord): AppData {
+  const month = record.date.slice(0, 7);
+  return { ...data, extraSpend: [...(data.extraSpend ?? []).filter((entry) => entry.date.slice(0, 7) === month), record] };
+}
+
 /** Fills in parts that data saved by an earlier build of the app doesn't have yet. */
 export function withDefaults(saved: AppData): AppData {
   const fresh = emptyData();
@@ -155,6 +178,7 @@ export function withDefaults(saved: AppData): AppData {
     profile: saved.profile ? { ...emptyProfile(), ...saved.profile } : null,
     doNotContact: Array.isArray(saved.doNotContact) ? saved.doNotContact : [],
     huntInProgress: isHuntCheckpoint(saved.huntInProgress) ? saved.huntInProgress : null,
+    extraSpend: Array.isArray(saved.extraSpend) ? saved.extraSpend.filter(isSpendRecord) : undefined,
     settings: {
       ...fresh.settings,
       ...saved.settings,

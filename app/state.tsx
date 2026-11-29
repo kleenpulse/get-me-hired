@@ -13,13 +13,15 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { sameEntry, type BlockEntry } from '@/core/block';
-import { spentThisMonth } from '@/core/budget';
+import { Budget, spentThisMonth } from '@/core/budget';
 import { localDate } from '@/core/dates';
 import { waitingSteps, type HuntProgress, type HuntResult, type HuntRunner, type HuntStep } from '@/core/hunt';
 import { NO_USAGE } from '@/core/prices';
 import type { Lead, LeadStatus, StatusChange } from '@/core/lead';
 import { cleanProfile, missingFields, type Profile } from '@/core/profile';
-import { classifyProviderError, isProviderId, PROVIDER_IDS, PROVIDERS, type KeyId, type ProviderId } from '@/core/providers';
+import type { DocumentText } from '@/core/docx';
+import type { DraftResult } from '@/core/profile-draft';
+import { classifyProviderError, isProviderId, loadModel, loadSdk, PROVIDER_IDS, PROVIDERS, type KeyId, type ProviderId } from '@/core/providers';
 import {
   applyAutomaticMoves,
   markEmailed,
@@ -31,7 +33,7 @@ import {
 } from '@/core/lifecycle';
 import { createSampleHunt, type Pause } from '@/core/sample-hunt';
 import { buildSamplePipeline } from '@/core/sample-leads';
-import { emptyData, type AppData, type HuntCheckpoint, type Settings } from './data';
+import { addExtraSpend, emptyData, type AppData, type HuntCheckpoint, type Settings } from './data';
 import { applyDisplay, clearDisplayCopy, DEFAULT_DISPLAY, writeDisplayCopy } from './display';
 import {
   clearData,
@@ -51,7 +53,7 @@ import {
 import type { Incoming, MergeSummary } from './backup';
 import { downloadBlob } from './download';
 import { deletePerson } from './erase';
-import { capAllowsStart, capState, type CapState } from './cap';
+import { capAllowsStart, capState, spendRecords, type CapState } from './cap';
 import { addFound, applyBlocks } from './found';
 import { browserLocks, HUNT_LOCK, withHuntLock } from './hunt-lock';
 import { settleInterrupted } from './interrupted';
@@ -102,6 +104,13 @@ interface Actions {
   undoStatus: (move: MoveRecord) => boolean;
   /** Saves the profile, cleaned first, so what is saved is what `profile.md` can carry. */
   saveProfile: (profile: Profile) => void;
+  /**
+   * Drafts the profile's facts from a document's text with the hunt's provider
+   * (FR-3.1). The screen asks the user before calling it (FR-3.7). Only the call's
+   * cost is saved, toward the monthly cap: the draft goes back to the screen for
+   * review, and nothing of it is stored before "Save profile" (FR-3.2).
+   */
+  draftProfile: (document: DocumentText, signal: AbortSignal) => Promise<ProfileDraftOutcome>;
   /** Runs the app in memory only, after the browser refused to store data. */
   continueWithoutSaving: () => void;
   /** Changes settings that save as they're made: the daily target, the cadence, the display (FR-10.2, FR-10.5). */
@@ -150,6 +159,9 @@ interface Actions {
   /** Hides the note that another tab changed the data. */
   dismissChangedElsewhere: () => void;
 }
+
+/** How drafting a profile ended. `locked`: the keys are encrypted and this tab hasn't unlocked them. */
+export type ProfileDraftOutcome = DraftResult | { kind: 'no-key' } | { kind: 'locked' };
 
 /** What Undo needs about one move (FR-6.13). */
 export interface MoveRecord {
@@ -851,6 +863,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       saveProfile: (profile) => setData((current) => ({ ...current, profile: cleanProfile(profile) })),
+
+      draftProfile: async (document, signal) => {
+        if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') return { kind: 'locked' };
+        const provider = latest.current.settings.provider;
+        const key = provider ? keys.current[provider] : undefined;
+        if (!provider || !key) return { kind: 'no-key' };
+        const today = localDate(new Date());
+        const model = PROVIDERS[provider].model;
+        // The same check as a hunt's: this month's spending, then the call's bound against the cap.
+        const budget = new Budget(model, latest.current.settings.monthlyCap, spentThisMonth(spendRecords(latest.current), today).usd);
+        let result: DraftResult;
+        try {
+          // In this order: the provider package builds Zod schemas as it loads, after loadSdk sets Zod up.
+          const sdk = await loadSdk();
+          const loaded = await loadModel(provider, key, window.fetch.bind(window));
+          const { draftProfile } = await import('@/core/profile-draft');
+          result = await draftProfile(document, { sdk, model: loaded, signal, allows: (bound) => budget.allows(bound, NO_USAGE) });
+        } catch (error) {
+          return signal.aborted ? { kind: 'cancelled' } : { kind: 'failed', problem: classifyProviderError(error) };
+        }
+        if (result.kind === 'ok') {
+          // A call that didn't say what it used is charged at its bound, never at $0.
+          if (result.usage.unreported > 0) budget.chargeUnreported(result.bound);
+          const record = { date: today, sample: false, listCost: budget.runCost(result.usage), unreported: result.usage.unreported };
+          void commit((current) => addExtraSpend(current, record));
+        }
+        return result;
+      },
 
       updateSettings: (change) => setData((current) => ({ ...current, settings: { ...current.settings, ...change } })),
 

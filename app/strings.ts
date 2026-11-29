@@ -5,6 +5,7 @@
 import type { DropReason, FundingSkip, HuntStepId } from '@/core/hunt';
 import type { Attention, ContactLabel, LeadStatus, Signal, Tier } from '@/core/lead';
 import type { RemotePreference, RequiredField } from '@/core/profile';
+import type { DraftField } from '@/core/profile-draft';
 import type { HuntProblem } from '@/core/hunt';
 import type { CheckResult, KeyProblem, ProviderChecks, ProviderId } from '@/core/providers';
 import type { NewGroup, TodayGroup } from '@/core/ranking';
@@ -152,7 +153,7 @@ export const strings = {
     },
     spend: {
       title: 'Spending',
-      caption: 'A limit on what hunts can cost each month. It saves as you type.',
+      caption: 'A limit on what your AI can cost each month: hunts, and filling in your profile from a CV. It saves as you type.',
       cap: 'Monthly cap in US dollars',
       capHelp: (min: number, max: number) => `A whole number from ${min} to ${max}. A hunt stops before it could go past it.`,
       capBad: (min: number, max: number) => `Use a whole number from ${min} to ${max}.`,
@@ -762,6 +763,57 @@ export const strings = {
     allSavedForNow: 'Saving is off. Download profile.md to keep a copy.',
     fixFirst: 'Fix the proof links marked below, then save.',
     leave: 'Your profile has changes that are not saved. Leave without saving?',
+    fromCv: {
+      title: 'Fill in from your CV',
+      body: 'Pick your CV as a Word file (.docx). Your AI reads its text and adds the roles, skills, place, links and facts it finds. Nothing you typed is changed, and you check every field before you save.',
+      pdfLater: 'PDF files can’t be read yet. Save your CV as a Word file, or fill in the form yourself.',
+      choose: 'Choose a Word file',
+      reading: 'Reading the file…',
+      noKey: 'This needs an AI key. Add one in Settings, or fill in the form yourself.',
+      addKey: 'Add a key',
+      locked: 'Your keys are locked. Enter your passphrase in Settings to use them here.',
+      offline: 'You’re offline. Filling in from a CV needs a connection.',
+      askTitle: (provider: string) => `Send your CV to ${provider}?`,
+      askBody: (file: string, provider: string) =>
+        `To fill in the form, the app sends the text of ${file} to ${provider}, using your key. Nothing else is sent with it. Nothing is saved until you press Save profile.`,
+      send: (provider: string) => `Send to ${provider}`,
+      decline: 'No, I’ll fill it in myself',
+      declined: 'Nothing was sent. Fill in the five questions below.',
+      working: (provider: string) => `${provider} is reading your CV…`,
+      stop: 'Stop',
+      stopped: 'Stopped. Nothing was added to the form.',
+      added: (parts: readonly string[]) =>
+        `Added from your CV: ${listWords(parts)}. Each one is printed in your CV, but check that it’s right, then press Save profile.`,
+      nothingNew: 'Your CV held nothing the form doesn’t have already.',
+      parts: {
+        roles: (count: number) => plural(count, 'role', 'roles'),
+        skills: (count: number) => plural(count, 'skill', 'skills'),
+        location: () => 'where you live',
+        timeZone: () => 'your time zone',
+        proofLinks: (count: number) => plural(count, 'link', 'links'),
+        background: (count: number) => plural(count, 'fact about you', 'facts about you'),
+      } satisfies Record<DraftField, (count: number) => string>,
+      leftOut: (count: number) =>
+        count === 1
+          ? 'The AI gave 1 thing that isn’t in your CV, so it was left out.'
+          : `The AI gave ${count} things that aren’t in your CV, so they were left out.`,
+      truncated: 'Your CV is long, so only its first part was read.',
+      wishes: 'Your pay floor, what you prefer and what to skip aren’t in a CV. Fill those in yourself.',
+      noText: 'We couldn’t read text from this file. It may be a scan. Fill in the five questions below instead.',
+      tooBig: 'This file is bigger than 10 MB. Pick a smaller one.',
+      notWord: 'This file can’t be read as a Word file (.docx).',
+      problems: {
+        'cap-reached': () => 'This could take you past your monthly spending cap. Raise the cap in Settings, or fill in the form yourself.',
+        'wrong-key': (name: string) => `Your ${name} key didn’t work. Check it in Settings.`,
+        'no-credit': (name: string) => `Your ${name} account is out of credit.`,
+        'rate-limited': (name: string) => `${name} asked us to slow down. Wait a minute, then try again.`,
+        'provider-down': (name: string) => `${name} isn’t answering right now. Try again in a few minutes.`,
+        'missing-capability': (name: string) => `${name} can’t do this with your key.`,
+        'no-connection': (name: string) => `We couldn’t reach ${name}. Check your internet connection.`,
+        timeout: (name: string) => `${name} took too long to answer. Try again.`,
+        unknown: (name: string) => `Reading your CV with ${name} failed, and we couldn’t tell why. Try again.`,
+      } satisfies Record<KeyProblem | 'cap-reached', (name: string) => string>,
+    },
     file: {
       title: 'profile.md',
       body: 'The same file the Get Me Hired skill uses. Download it to keep a copy, or open one to fill in this form.',

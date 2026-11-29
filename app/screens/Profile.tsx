@@ -3,10 +3,13 @@
 // profile", and leaving with unsaved changes asks first (AC-3.2). The profile
 // downloads and opens as the skill's `profile.md` (FR-3.5, AC-3.3).
 //
-// Building the profile from a CV, a LinkedIn PDF or a portfolio URL needs an
-// AI provider (FR-3.1, FR-3.7). It comes with the provider key screen.
+// "Fill in from your CV" (FR-3.1) reads a Word file in the browser, asks before
+// its text goes to the user's AI provider and names it (FR-3.7, AC-3.7), and adds
+// what the draft found to the form. Nothing is saved until "Save profile"
+// (FR-3.2): only the call's cost is kept, toward the monthly cap. A LinkedIn PDF
+// and a portfolio URL are not read yet.
 
-import { Check, Download, FileUp, Plus, TriangleAlert, X } from 'lucide-react';
+import { Check, Download, FileText, FileUp, Info, Plus, Send, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import {
   badProofLinks,
@@ -19,10 +22,15 @@ import {
   writeProfileMd,
   type Profile as ProfileData,
 } from '@/core/profile';
+import type { DocumentText } from '@/core/docx';
+import { DRAFT_FIELDS, hasText, type ProfileDraft } from '@/core/profile-draft';
+import { PROVIDERS } from '@/core/providers';
 import { ChipField, FieldLabel, INPUT, TextField } from '@/components/fields';
-import { Banner, Button, Card, cx, IconButton } from '@/components/ui';
+import { Banner, Button, Card, cx, IconButton, StatusPill } from '@/components/ui';
+import { mergeDraft, readCvFile } from '../cv-file';
 import { downloadText } from '../download';
-import { setLeaveGuard } from '../router';
+import { useOnline } from '../online';
+import { Link, setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -216,6 +224,165 @@ function Facts({ facts, onChange }: { facts: string[]; onChange: (facts: string[
   );
 }
 
+type CvStep =
+  | { kind: 'idle' }
+  | { kind: 'reading' }
+  | { kind: 'ask'; document: DocumentText; fileName: string }
+  | { kind: 'working'; controller: AbortController };
+
+type CvNote = { tone: 'info' | 'warning' | 'failure'; lines: string[] };
+
+/**
+ * Fill in from your CV (FR-3.1). `fill` adds a draft to the form and says what
+ * it added. `decline` is the user's no to sending, which points them to the five
+ * questions (FR-3.7).
+ */
+function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; decline: () => void }) {
+  const c = t.fromCv;
+  const { data, keyProviders, keyLock, actions } = useApp();
+  const online = useOnline();
+  const [step, setStep] = useState<CvStep>({ kind: 'idle' });
+  const [note, setNote] = useState<CvNote | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const sendButton = useRef<HTMLButtonElement>(null);
+  const control = useRef<AbortController | null>(null);
+
+  // A call still running when the screen goes away is stopped, and nothing is added.
+  useEffect(() => () => control.current?.abort(), []);
+  // The ask takes focus, so a keyboard user lands on the choice it needs.
+  useEffect(() => {
+    if (step.kind === 'ask') sendButton.current?.focus();
+  }, [step.kind]);
+
+  const provider = data.settings.provider;
+  const name = provider ? PROVIDERS[provider].name : '';
+  const hasKey = provider !== null && keyProviders.includes(provider);
+  const blocked = !hasKey ? c.noKey : keyLock === 'locked' || keyLock === 'damaged' ? c.locked : !online ? c.offline : null;
+
+  const pick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setNote(null);
+    setStep({ kind: 'reading' });
+    const read = await readCvFile(file);
+    if (read.kind !== 'ok') {
+      setStep({ kind: 'idle' });
+      const text = read.kind === 'too-big' ? c.tooBig : read.kind === 'pdf' ? c.pdfLater : c.notWord;
+      return setNote({ tone: 'failure', lines: [text] });
+    }
+    // An image-only file is caught here, before anything is sent (AC-3.1).
+    if (!hasText(read.document)) {
+      setStep({ kind: 'idle' });
+      return setNote({ tone: 'failure', lines: [c.noText] });
+    }
+    setStep({ kind: 'ask', document: read.document, fileName: file.name });
+  };
+
+  const send = async (document: DocumentText) => {
+    const controller = new AbortController();
+    control.current = controller;
+    setStep({ kind: 'working', controller });
+    const outcome = await actions.draftProfile(document, controller.signal);
+    control.current = null;
+    setStep({ kind: 'idle' });
+    if (outcome.kind === 'cancelled') return setNote({ tone: 'info', lines: [c.stopped] });
+    if (outcome.kind === 'no-key') return setNote({ tone: 'failure', lines: [c.noKey] });
+    if (outcome.kind === 'locked') return setNote({ tone: 'failure', lines: [c.locked] });
+    if (outcome.kind === 'no-text') return setNote({ tone: 'failure', lines: [c.noText] });
+    if (outcome.kind === 'failed') return setNote({ tone: 'failure', lines: [c.problems[outcome.problem](name)] });
+    const { draft } = outcome;
+    const leftOut = DRAFT_FIELDS.reduce((total, field) => total + (draft.leftOut[field] ?? 0), 0);
+    const added = fill(draft);
+    // Peach, check first: each value is printed in the CV, which is all the code could check.
+    setNote({
+      tone: added.length > 0 ? 'warning' : 'info',
+      lines: [
+        added.length > 0 ? c.added(added) : c.nothingNew,
+        ...(leftOut > 0 ? [c.leftOut(leftOut)] : []),
+        ...(draft.truncated ? [c.truncated] : []),
+        c.wishes,
+      ],
+    });
+  };
+
+  return (
+    <Card aria-labelledby="cv-title" className="flex flex-col gap-3">
+      <h2 id="cv-title" className="type-card-title">
+        {c.title}
+      </h2>
+      <p className="max-w-[68ch] type-body">{c.body}</p>
+      <p className="max-w-[68ch] text-ink-2 type-small">{c.pdfLater}</p>
+
+      {step.kind === 'ask' ? (
+        <div role="group" aria-labelledby="cv-ask-title" className="flex flex-col gap-3 rounded-tile bg-background p-4">
+          <h3 id="cv-ask-title" className="type-body-strong">
+            {c.askTitle(name)}
+          </h3>
+          <p className="max-w-[68ch] type-body">{c.askBody(step.fileName, name)}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button ref={sendButton} icon={Send} onClick={() => void send(step.document)}>
+              {c.send(name)}
+            </Button>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                setStep({ kind: 'idle' });
+                setNote({ tone: 'info', lines: [c.declined] });
+                decline();
+              }}
+            >
+              {c.decline}
+            </Button>
+          </div>
+        </div>
+      ) : step.kind === 'working' ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <StatusPill dot pulsing>
+            {c.working(name)}
+          </StatusPill>
+          <Button onClick={() => step.controller.abort()}>{c.stop}</Button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button icon={FileText} disabled={blocked !== null || step.kind === 'reading'} onClick={() => fileInput.current?.click()}>
+            {step.kind === 'reading' ? c.reading : c.choose}
+          </Button>
+          {blocked && <p className="min-w-0 flex-1 basis-56 text-ink-2 type-small">{blocked}</p>}
+          {!hasKey && (
+            <Link
+              to="settings"
+              className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
+            >
+              {c.addKey}
+            </Link>
+          )}
+          {/* The button above opens this. It stays hidden, and its label keeps form tools happy. */}
+          <label className="hidden">
+            {c.choose}
+            <input
+              ref={fileInput}
+              type="file"
+              name="cv"
+              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              tabIndex={-1}
+              onChange={(event) => void pick(event)}
+            />
+          </label>
+        </div>
+      )}
+
+      <div role="status" className="empty:hidden">
+        {note && (
+          <Banner tone={note.tone} icon={note.tone === 'failure' ? X : note.tone === 'warning' ? TriangleAlert : Info}>
+            {note.lines.join(' ')}
+          </Banner>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export function Profile() {
   const { data, savingOff, actions } = useApp();
   const saved = data.profile ?? emptyProfile();
@@ -223,6 +390,10 @@ export function Profile() {
   const [showErrors, setShowErrors] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: 'info' | 'failure' } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The form as it is now, for a draft that lands after an await.
+  const current = useRef(draft);
+  current.current = draft;
+  const basics = useRef<HTMLDivElement>(null);
 
   const dirty = !same(draft, saved);
   const missing = missingFields(cleanProfile(draft));
@@ -286,52 +457,68 @@ export function Profile() {
         </Banner>
       )}
 
-      <Group id="group-basics" title={t.groups.basics.title} caption={t.groups.basics.caption}>
-        <ChipField
-          label={f.roles.label}
-          help={f.roles.help}
-          required
-          values={draft.roles}
-          onChange={set('roles')}
-          examples={f.roles.examples}
-        />
-        <ChipField
-          label={f.skills.label}
-          help={f.skills.help}
-          required
-          values={draft.skills}
-          onChange={set('skills')}
-          examples={f.skills.examples}
-        />
-        <div className="grid gap-5 sm:grid-cols-2">
-          <TextField
-            label={f.location.label}
-            help={f.location.help}
-            placeholder={f.location.placeholder}
+      <FromCv
+        fill={(drafted) => {
+          const { profile, added } = mergeDraft(current.current, drafted);
+          setDraft(profile);
+          setShowErrors(true);
+          setMessage(null);
+          return DRAFT_FIELDS.flatMap((field) => {
+            const count = added[field];
+            return count ? [t.fromCv.parts[field](count)] : [];
+          });
+        }}
+        decline={() => basics.current?.querySelector<HTMLInputElement>('input')?.focus()}
+      />
+
+      <div ref={basics} className="contents">
+        <Group id="group-basics" title={t.groups.basics.title} caption={t.groups.basics.caption}>
+          <ChipField
+            label={f.roles.label}
+            help={f.roles.help}
             required
-            autoComplete="address-level2"
-            value={draft.location}
-            onChange={set('location')}
+            values={draft.roles}
+            onChange={set('roles')}
+            examples={f.roles.examples}
           />
+          <ChipField
+            label={f.skills.label}
+            help={f.skills.help}
+            required
+            values={draft.skills}
+            onChange={set('skills')}
+            examples={f.skills.examples}
+          />
+          <div className="grid gap-5 sm:grid-cols-2">
+            <TextField
+              label={f.location.label}
+              help={f.location.help}
+              placeholder={f.location.placeholder}
+              required
+              autoComplete="address-level2"
+              value={draft.location}
+              onChange={set('location')}
+            />
+            <TextField
+              label={f.timeZone.label}
+              help={f.timeZone.help}
+              placeholder={f.timeZone.placeholder}
+              value={draft.timeZone}
+              onChange={set('timeZone')}
+            />
+          </div>
+          <RemoteChoice value={draft.remote} onChange={set('remote')} />
           <TextField
-            label={f.timeZone.label}
-            help={f.timeZone.help}
-            placeholder={f.timeZone.placeholder}
-            value={draft.timeZone}
-            onChange={set('timeZone')}
+            label={f.floor.label}
+            help={f.floor.help}
+            placeholder={f.floor.placeholder}
+            required
+            value={draft.floor}
+            onChange={set('floor')}
           />
-        </div>
-        <RemoteChoice value={draft.remote} onChange={set('remote')} />
-        <TextField
-          label={f.floor.label}
-          help={f.floor.help}
-          placeholder={f.floor.placeholder}
-          required
-          value={draft.floor}
-          onChange={set('floor')}
-        />
-        <ProofLinks links={draft.proofLinks} showErrors={showErrors} onChange={set('proofLinks')} />
-      </Group>
+          <ProofLinks links={draft.proofLinks} showErrors={showErrors} onChange={set('proofLinks')} />
+        </Group>
+      </div>
 
       <Group id="group-prefer" title={t.groups.prefer.title} caption={t.groups.prefer.caption}>
         <ChipField
@@ -401,6 +588,7 @@ export function Profile() {
             <input
               ref={fileInput}
               type="file"
+              name="profile-md"
               accept=".md,text/markdown,text/plain"
               tabIndex={-1}
               onChange={(event) => void open(event)}
