@@ -1285,6 +1285,32 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
        What it shows: the UK page keeps as many rounds as finsmes.com's front page did in the sixth run, and has more left over than the cap can read. Every second read agreed with the listing, and none was dropped. On finsmes.com articles the page-data date does the dating: the model copied a date line that code can't read as one full date in all 6 here and 2 of 6 in the sixth run. The sixth run used the old article ask and this one the new ask (which adds "Copy one line that holds one date"), so this run can't tell whether the rise comes from the UK page or from the ask. With all three listings on, the cap of 6 second reads is shared, seed rounds whose stage is listed go first, newest first, and most will come from the two finsmes.com pages. The UK is in Europe but not the EU, and both finsmes.com pages are one publisher, so open question 3 is narrowed, not closed: an EU source that prints the stage is still to be found.
 
+       **Why finsmes.com's date lines didn't parse, 2026-11-30** (plain fetches of 3 UK-page articles, no credits). Each article prints its date twice: "November 23, 2026" in the header, above the article's text, and "23/11/2026" on its own line after the author's name, where the article's text ends. Firecrawl reads with `onlyMainContent`, which keeps the article's text and tends to drop the header, so the sign-off is most likely the one date the model saw and copied. Code read no slash date at all, since 11/12/2026 could be 11 December or 12 November. That is the likely cause of all 6 unreadable lines in the eighth run, though it isn't proven without the Markdown, which costs credits. `parseDateLine` now reads a slash date when only one reading is a real date: 23/11/2026 and 11/23/2026 are both 23 November, 5/5/2026 is 5 May, and a line holding 11/12/2026 still gives no date. So a finsmes.com round posted on the 13th to the 31st of a month is dated by its article. One posted on the 1st to the 12th still falls back on the page-data date, as all of them did before. Each article's three dates (header, sign-off, page data) were the same day.
+
+       **finsmes.com's EU country pages, 2026-11-30** (plain fetches, no credits; headlines and the dates the listing prints, as in the survey above; "in 14 days" counts seed or pre-seed headlines up to 14 days old):
+
+       | Listing | Funding headlines | Pre-seed / seed / Series / no stage | Ages (days) | Seed or pre-seed in 14 days |
+       |---|---|---|---|---|
+       | finsmes.com/category/uk (for comparison) | 12 | 6 / 1 / 2 / 3 | 2 to 10 | 7 |
+       | finsmes.com/category/france | 12 | 2 / 6 / 4 / 0 | 4 to 31 | 5 |
+       | finsmes.com/category/spain | 12 | 2 / 4 / 0 / 6 | 4 to 41 | 3 |
+       | finsmes.com/category/sweden | 11 | 4 / 2 / 2 / 3 | 5 to 41 | 3 |
+       | finsmes.com/category/germany | 12 | 2 / 1 / 4 / 5 | 4 to 19 | 3 |
+       | finsmes.com/category/finland | 12 | 2 / 3 / 2 / 5 | 11 to 68 | 2 |
+       | finsmes.com/category/belgium | 12 | 1 / 5 / 4 / 2 | 2 to 87 | 2 |
+       | finsmes.com/category/netherlands | 12 | 0 / 1 / 3 / 8 | 4 to 39 | 1 |
+       | finsmes.com/category/ireland | 11 | 0 / 3 / 2 / 6 | 11 to 81 | 1 |
+       | finsmes.com/category/poland | 12 | 4 / 2 / 1 / 5 | 2 to 230 | 1 |
+       | finsmes.com/category/italy | 11 | 2 / 4 / 1 / 4 | 12 to 62 | 1 |
+       | finsmes.com/category/denmark | 11 | 2 / 3 / 3 / 3 | 12 to 55 | 0 |
+       | finsmes.com/category/austria | 11 | 0 / 8 / 1 / 2 | 19 to 279 | 0 |
+       | finsmes.com/category/estonia | 11 | 2 / 3 / 0 / 6 | 27 to 278 | 0 |
+       | finsmes.com/category/portugal | 12 | 1 / 3 / 2 / 6 | 2 to 263 | 0 |
+
+       What it shows: France's page is still the best EU listing that prints the stage, with 5 seed or pre-seed rounds inside 14 days. None of the other 13 EU country pages has more than 3. It is the same publisher as two listings already read, so it adds an EU source but no new publisher. Adding it would raise `MAX_FUNDING_PAGES` from 9 to 10, or replace one listing. Both choices are the owner's.
+
+       **Still open: whether Firecrawl's Markdown of a thesaasnews.com article holds the "Updated" byline.** Plain HTML can't settle it, because it depends on what `onlyMainContent` keeps. One scrape of a thesaasnews.com article (1 credit) would settle it, and would show whether a finsmes.com article's Markdown holds the header date, the sign-off or both. Both wait for the owner's go-ahead.
+
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?
 4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.
