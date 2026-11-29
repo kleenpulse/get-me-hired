@@ -249,7 +249,7 @@ function FilterBar({ shown, total }: { shown: number; total: number }) {
                 onClick={() => toggle(status)}
                 className={cx(
                   'inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-pill px-4 type-button transition-colors duration-150 ease-out-quint',
-                  on ? 'bg-inverse text-inverse-foreground' : 'text-ink-2 hover:bg-card-nested hover:text-foreground',
+                  on ? 'bg-card-nested text-foreground hover:brightness-95' : 'text-ink-2 hover:text-foreground',
                 )}
               >
                 {on && <Check size={16} strokeWidth={1.75} aria-hidden />}

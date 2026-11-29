@@ -125,7 +125,7 @@ Get Me Hired is opened once a day to answer one question: "who do I write to now
 | Black rail with labelled icons, more items pinned to its foot | The rail: Today, Board, Draft checker, History, then Profile, Data and Settings at the foot | Applications and Bank join it |
 | A black feature card ("Your own education way") and the black "Your success" card with pale cards inside | The Day card: the day's count, its groups, and the one main action | The job card: company, role and coverage counts |
 | Pale class cards with a darker icon tile | Banners, check rows and hunt steps, tinted only by their meaning | Requirement cards, tinted by how well they are backed |
-| Pill tabs (Forum, To-do, Members) | Choice pills, Board status filters, the Day card's groups | Steps, inspector tabs |
+| Pill tabs (Forum, To-do, Members) | Choice pills, the Day card's groups | Steps, inspector tabs |
 | Task rows with a tinted circle and a "Done" box | Group rows, provider rows, people in a lead | Change rows with Accept, and check rows |
 | The lilac range across calendar days | A Board column while a lead is dragged over it | The lilac band on a selected or changed line of the page |
 | The profile card | Not used. No photo of anyone, ever (FRD §13.1) | The person card in the Bank (a monogram) |
@@ -144,11 +144,11 @@ Light is drawn first, because the reference is light. Dark mirrors it on pure bl
 | Nested | `bg-card-nested` | `#E9E9E9` | `#1F1F1F` | Anything inside a card: fields, secondary buttons, tags, quotes, banners |
 | Well | `bg-well` | `#F4F4F4` | `#000000` | The area behind the CV page |
 | Rail | `on-rail` | `#000000` | `#141414` | The navigation rail. Its text is white in both themes |
-| Float | `on-float` | `#FFFFFF` | `#1F1F1F` | Menus, dialogs, the side panel, toasts, the save bar |
+| Float | `on-float` | `#FFFFFF` | `#1F1F1F` | Menus, dialogs, the side panel, the save bar |
 | Ink | `text-foreground` | `#000000` | `#FFFFFF` | Primary text and icons |
 | Ink 2 | `text-ink-2` | `#555555` | `#ABABAB` | Secondary text, labels, counts, idle icons |
 | Ink 3 | `text-ink-3` | `#808080` | `#7A7A7A` | Placeholders, disabled, meta only |
-| Inverse | `bg-inverse`, `text-inverse-foreground`, `on-inverse` | `#000000`, `#FFFFFF` | `#FFFFFF`, `#000000` | The main action, the selected thing, the one inverse card |
+| Inverse | `bg-inverse`, `text-inverse-foreground`, `on-inverse` | `#000000`, `#FFFFFF` | `#FFFFFF`, `#000000` | The main action, the selected thing, the one inverse card, the undo toast |
 | Signal | `bg-signal` | `#FF4386` | `#FF4386` | A dot. Nothing else. |
 
 ### Tints
@@ -173,10 +173,10 @@ A surface that is not the ground carries one class, and everything inside it rea
 
 | Class | On | Inside it |
 |---|---|---|
-| `on-inverse` | The one inverse card, a selected row | The other theme's palette. An `on-inverse` inside an `on-inverse` is the ground again, which is how a selected row looks inside the Day card |
+| `on-inverse` | The one inverse card, a selected row, the undo toast | The other theme's palette. An `on-inverse` inside an `on-inverse` is the ground again, which is how a selected row looks inside the Day card |
 | `on-tint` | A tinted card, banner or pill | Black text, `#555555` secondary text, nested fills as 7% black |
 | `on-rail` | The rail | White text, secondary text at 70% white, a white active pill |
-| `on-float` | A menu, dialog, panel or toast | The theme's own palette, one step up in dark, and the one shadow in the system |
+| `on-float` | A menu, dialog or panel | The theme's own palette, one step up in dark, and the one shadow in the system |
 
 Scopes do not nest deeper than one inverse inside another.
 
@@ -227,7 +227,8 @@ Addresses are set in the mono face for a practical reason: `l`, `I` and `1` must
 | Readout | `type-readout` | Figtree | 11px | 600 | 0.08em | Upper | Counts and states in a row: `1 OF 3 EMAILED`, `HUNTED 08:12`, `PUBLISHED`, `NO KEY` |
 | Body | `type-body` | Mozilla Text | 14px | 400 | normal | Sentence | Default text |
 | Body strong | `type-body-strong` | Mozilla Text | 14px | 600 | normal | Sentence | Field labels, a person's name, a row's title |
-| Small | `type-small` | Mozilla Text | 12.5px | 400 | normal | Sentence | Help lines, reason lines, tags, the bottom bar |
+| Small | `type-small` | Mozilla Text | 12.5px | 400 | normal | Sentence | Help lines, reason lines, tags |
+| Tab | `type-tab` | Figtree | 11px | 500 | normal | Sentence | The bottom bar's labels, under their icons |
 | Data | `type-data` | Cascadia Code | 12px | 400 | normal | As is | Addresses, reports, the parsed view, file names, ids |
 
 Rules:
@@ -235,7 +236,7 @@ Rules:
 - **Sizes are in `rem`.** The Text size setting (FR-10.5) sets the root to 100%, 112.5% or 125%. Controls use `min-height`, so they grow with the text.
 - **Weights are 400, 500 and 600.** Nothing bolder.
 - **Every number that lines up or changes is tabular.** Numeral and Readout are tabular by themselves. In body text the `.tabular` class sets the digits alone in Figtree, through the Ink Numerals face, so a count keeps its width.
-- **Nothing under 11px.** The 11px styles are always uppercase and tracked.
+- **Nothing under 11px.** The 11px styles are uppercase and tracked, except Tab: the bottom bar's labels stay in sentence case, because each sits under its icon and "Draft checker" must fit a quarter of a 360px screen.
 - **Body lines stop at 68 characters.**
 - **Inputs are 16px on phones,** so iOS doesn't zoom the page on focus.
 - **Ship the Latin Extended subset.** Founders' names carry accents, and a fallback glyph in the middle of a name looks like a bug.
@@ -270,7 +271,7 @@ The diagrams below map areas. The box characters are not borders: nothing in the
 - **Rail (1024px and up):** 208px, a rounded panel (28px corners) set 8px in from the window edge, and it stays in view. Black in light, `#141414` in dark. The app's name, then Today, Board, Draft checker and History. At the foot: Profile, Data and Settings. Each item is an icon with a text label, at 70% white when idle. The active item is a white pill with black text, one shared pill that slides between items.
 - **Rail foot:** readouts for the key (`NO KEY`, `KEY SAVED` or `KEYS LOCKED`), the storage (`STORAGE KEPT`, or `STORAGE NOT KEPT` with the signal dot) and, when there is no connection, `OFFLINE` with the dot. The offline banner from FRD §10.2 still shows at the top of the screen.
 - **Screen:** fills the rest on the ground colour, 1600px wide at most. Each screen opens with its title and one line of help. Cards sit 16px apart. Space separates groups; nothing is ruled off.
-- **Under 1024px:** a bottom bar, 64px tall, on a `bg-card` strip: Today, Board, Draft checker and More. More opens a floating menu with History, Profile, Data and Settings. The active item is an inverse tile.
+- **Under 1024px:** a bottom bar, 64px tall, on a `bg-card` strip: Today, Board, Draft checker and More, each an icon over a Tab-style label. More opens a floating menu with History, Profile, Data and Settings. The active item is an inverse tile.
 - **Every screen works from 360px wide** (NFR-8).
 
 ### Grid
@@ -392,7 +393,7 @@ The full list is in FRD §10.2. How each kind looks:
 - **Flat.** Ground, card, nested: three fills. No card has a shadow or a border.
 - **Space is the divider.** Groups are 24px apart, cards 16px, rows inside a card 4px. Where a list needs rows told apart, each row is its own rounded fill.
 - **A block that holds its own controls steps back to the ground colour.** A person in a lead card, a tile on the Board and an entry in the do-not-contact list are `bg-background` inside a `bg-card` card, so the nested buttons inside them can still be seen.
-- **Shadows mark only what floats:** menus, dialogs, the side panel, the toast and the save bar carry the one shadow, through `on-float`. They can't use a border, so the shadow is how they separate from what is under them. In dark, a float also steps up to `#1F1F1F`, with its own card and nested steps above that.
+- **Shadows mark only what floats:** menus, dialogs, the side panel and the save bar carry the one shadow, through `on-float`. The toast is inverse (`on-inverse`) and adds the same shadow with `shadow-float`. They can't use a border, so the shadow is how they separate from what is under them. In dark, a float also steps up to `#1F1F1F`, with its own card and nested steps above that.
 - **A scrim** sits behind a dialog or the side panel: 28% black in light, 60% in dark.
 - **The CV page needs neither.** In light it is white on the grey well. In dark it is white on black.
 
@@ -428,7 +429,8 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 | **Destructive button** | `bg-tint-rose-deep` with black text. Only inside a confirm dialog |
 | **Icon button** | `size-10 rounded-full bg-card-nested`, icon 18px. Always has a tooltip and an accessible name |
 | **Pill choice** | A row of pills. Idle: no fill, `text-ink-2`. Picked: `bg-inverse text-inverse-foreground` and a check icon. A real radio input inside each, so arrow keys work. Used for follow-ups, run on open, sources, theme, text size and the remote preference |
-| **Field** | `min-h-10 rounded-pill bg-card-nested px-4`, Body style, with a visible label above it. Text areas use 12px corners. Not valid: the field turns rose, and a line under it starts with the cross and gives the reason. No border in any state |
+| **Toggle pill** | A row of pills where each one shows or hides something, such as the Board's column filters. On: `bg-card-nested` and a check icon. Off: no fill, `text-ink-2`, no check. Hover on an off pill changes only the text. `aria-pressed` set. Not inverse: with every column shown nothing is picked, so nine black pills would shout about the default |
+| **Field** | `min-h-10 rounded-pill bg-card-nested px-4`, Body style, with a visible label above it. Text areas use 12px corners. Not valid: the field turns rose, and a line under it starts with the cross and gives the reason. No border in any state. Decided 2026-11-29 (FRD §19, question 7): fields stay grey, not inverse |
 | **Key field** | A field in Data style, hidden by default, with show, paste and Test (FR-2.4) |
 | **Chip field** | For lists such as roles and skills. Chosen items sit above the field as 36px nested pills, each with a remove button. Enter or a comma adds an item. Under the help line, "Ideas:" and nested pills with a plus icon add an example with one tap (FR-3.4) |
 | **Select** | A nested pill with the browser's own arrow |
@@ -455,7 +457,7 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 | **Empty state** | A centred card, 360px at most: a 48px tile with the hollow circle, a card title, one line of help, one button |
 | **Dialog** | A float with 20px corners and 20px padding, on the scrim. Focus starts on the safe choice |
 | **Side panel** | A float, 480px wide, sliding in from the right. Escape or a click on the scrim closes it |
-| **Toast** | A floating pill at the bottom centre: the message, an Undo button and a close button. It stays 10 seconds (FR-6.13) |
+| **Toast** | An inverse floating pill at the bottom centre (`on-inverse shadow-float`): black in light, white in dark. The message, an Undo button and a close button. It stays 10 seconds (FR-6.13). It is inverse so a 10-second chance to undo is the strongest thing on the Board. It is not a card, so it doesn't count against "one inverse card per screen" |
 | **Save bar** | A floating pill that stays at the bottom of the Profile form: the save state in words, then the main action. A failed save starts with the cross |
 | **Strength mark** (CV half, not built) | A 36px squircle tile (20px inside a compact row) holding one black icon. Backed: `bg-tint-lime-deep`, check. Partly: `bg-tint-peach-deep`, half circle. Gap: `bg-card-nested`, hollow circle. Always with its word for screen readers. |
 | **Kind tag** (CV half, not built) | Eyebrow style, no fill: `MUST`, `NICE`, `DUTY`. |
@@ -724,7 +726,7 @@ For the CV half, when it is built:
   --well: #f4f4f4;
   --rail: #000000;
   --rail-foreground: #ffffff;
-  /* What floats: menus, dialogs, toasts. White in light, a step up in dark. */
+  /* What floats: menus, dialogs, panels. White in light, a step up in dark. */
   --float: #ffffff;
   --float-card: #f4f4f4;
   --float-card-nested: #e9e9e9;
@@ -998,7 +1000,8 @@ For the CV half, when it is built:
  *   on-inverse   the selected thing, the main card: the other palette
  *   on-tint      a tinted card: black text in both themes
  *   on-rail      the navigation rail: white text in both themes
- *   on-float     a menu, dialog or toast: the one surface with a shadow
+ *   on-float     a menu, dialog or panel: the surface with the shadow (the
+ *                inverse toast adds it with `shadow-float`)
  *
  * An inverse surface inside an inverse surface is the ground again. Scopes do
  * not nest deeper than that.
@@ -1201,7 +1204,7 @@ These are low on purpose, as in the reference, and they are the cost of "no line
 | A tint on black (dark theme) | 18.04 to 19.98 | Nothing more needed |
 | Signal dot on background / card | 3.28 / 2.98 light, 6.40 / 5.61 dark | The number or label beside it |
 
-**One open point for the owner (FRD §19, question 7).** In this app a field is a nested pill inside a card, at 1.10:1 (1.21:1 where it sits on the white sheet). Strict WCAG 1.4.11 asks for 3:1 at the edge of an input. Every field here has a visible label or a leading icon in `ink-2` and a 2px focus ring, which is how the reference does it too. If a strict pass is wanted, the answer that keeps "no lines" is to make fields inverse (black pills with white text). That is a heavier look, so it is not the default.
+**Field contrast, decided 2026-11-29 (FRD §19, question 7): fields stay grey.** In this app a field is a nested pill inside a card, at 1.10:1 (1.21:1 where it sits on the white sheet). Strict WCAG 1.4.11 asks for 3:1 at the edge of an input. Every field here has a visible label or a leading icon in `ink-2`, a help line, and a 2px focus ring, which is how the reference does it too. The strict answer that keeps "no lines" was inverse fields (black pills with white text). The owner chose against it: a form of black bars competes with the one main action, and inverse already means "selected".
 
 ### Pairs the hunt half adds
 

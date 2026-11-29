@@ -48,7 +48,7 @@ export function UndoToast({
       onKeyDown={(event) => {
         if (event.key === 'Escape') onClose();
       }}
-      className="on-float fixed inset-x-gutter bottom-[calc(64px+var(--gutter))] z-40 mx-auto flex max-w-[480px] items-center gap-3 rounded-pill py-2 pr-2 pl-5 lg:bottom-gutter"
+      className="on-inverse shadow-float fixed inset-x-gutter bottom-[calc(64px+var(--gutter))] z-40 mx-auto flex max-w-[480px] items-center gap-3 rounded-pill py-2 pr-2 pl-5 lg:bottom-gutter"
     >
       <p className="min-w-0 flex-1 type-body">{message}</p>
       <Button icon={RotateCcw} onClick={onUndo}>

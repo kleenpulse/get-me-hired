@@ -31,7 +31,7 @@ function NavItem({ item, active, bar }: { item: (typeof ITEMS)[number]; active: 
       aria-current={active ? 'page' : undefined}
       className={cx(
         'relative flex items-center no-underline transition-colors duration-150 ease-out-quint',
-        bar ? 'min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 rounded-tile whitespace-nowrap type-small' : 'min-h-10 gap-3 rounded-pill px-3 type-button',
+        bar ? 'min-h-14 min-w-0 flex-1 flex-col justify-center gap-1 rounded-tile text-center type-tab' : 'min-h-10 gap-3 rounded-pill px-3 type-button',
         active ? 'text-inverse-foreground' : 'text-ink-2 hover:text-foreground',
       )}
     >
@@ -159,7 +159,7 @@ function MoreMenu({ items, route }: { items: typeof ITEMS; route: Route }) {
         aria-controls={panelId}
         onClick={() => setOpen(!open)}
         className={cx(
-          'relative flex flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-tile type-small',
+          'relative flex flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-tile text-center type-tab',
           active || open ? 'bg-inverse text-inverse-foreground' : 'text-ink-2 hover:text-foreground',
         )}
       >
