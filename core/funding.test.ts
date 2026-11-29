@@ -166,7 +166,7 @@ describe('the funding stage (FR-4.6)', () => {
       Larkline: 'unverifiable',
       // Its article page is missing.
       Brightmoss: 'unverifiable',
-      // Its article gives a different date.
+      // Its article dates the round after the listing posted it.
       Tidewell: 'unverifiable',
       // No link of its own, so it is seen only on the list.
       Pinecrest: 'unverifiable',
@@ -346,10 +346,48 @@ describe('a round the listing names no stage for (FRD §19 finding 12)', () => {
     expect(scrapes(calls).map((call) => call.body.url)).toEqual([LISTING_URL, ARTICLES.quillstack, ARTICLES.oakhaven]);
   });
 
-  it('is still dropped when its article names another company or date', async () => {
-    const result = await hunt(standIn([], { listingJson: { rounds: [{ ...noStageLarkline, dateLine: 'November 12, 2026' }] } }));
-    expect(result.dropped).toEqual([{ company: 'Larkline', reason: 'unverifiable', sourceUrl: ARTICLES.larkline }]);
+  it('is still dropped when its article names another company, or a later date', async () => {
+    // Oakhaven's article never names Larkline. Tidewell's dates the round after the listing posted it.
+    const otherCompany = { ...noStageLarkline, url: ARTICLES.oakhaven };
+    const laterDate = { company: 'Tidewell', round: '', amount: '', dateLine: 'November 13, 2026', url: ARTICLES.tidewell };
+    const result = await hunt(standIn([], { listingJson: { rounds: [otherCompany, laterDate] } }));
+    expect(result.dropped).toEqual([
+      { company: 'Tidewell', reason: 'unverifiable', sourceUrl: ARTICLES.tidewell },
+      { company: 'Larkline', reason: 'unverifiable', sourceUrl: ARTICLES.oakhaven },
+    ]);
     expect(result.fundingSkips).toBeUndefined();
+  });
+});
+
+describe("the round's date is the one its article prints (FRD §19 finding 12)", () => {
+  const round = (company: string, amount: string, url: string) => ({ company, round: 'Seed', amount, dateLine: 'Posted November 14, 2026', url });
+  const mosswick = round('Mosswick', '$2.5M', ARTICLES.mosswick);
+  const harrowgate = round('Harrowgate', '$1.2M', ARTICLES.harrowgate);
+
+  it('keeps a round the site posted days after it happened, dated the day it happened', async () => {
+    const result = await hunt(standIn([], { listingJson: { rounds: [mosswick] } }));
+    expect(result.dropped).toEqual([]);
+    // The listing and the page data say November 14, the day it was posted. The article's Funding Date wins.
+    expect(result.leads).toHaveLength(1);
+    expect(result.leads[0]).toMatchObject({ company: 'Mosswick', round: '$2.5M seed', postedAt: '2026-11-09T00:00:00.000Z' });
+  });
+
+  it('counts the 14 days again from the date the article prints, and calls an older round stale', async () => {
+    // Posted 1 day ago, but raised on October 20: 26 days ago.
+    const result = await hunt(standIn([], { listingJson: { rounds: [harrowgate] } }));
+    expect(result.leads).toEqual([]);
+    expect(result.dropped).toEqual([{ company: 'Harrowgate', reason: 'stale', sourceUrl: ARTICLES.harrowgate }]);
+    expect(result.fundingSkips).toEqual([{ host: 'news.example', reason: 'stale', count: 1 }]);
+  });
+
+  it('still needs the page data to match the listing when the article prints no date', async () => {
+    // Saltmarsh's article prints no date. Its page data says November 11 (late, Pacific time), and the listing November 12.
+    const saltmarsh = LISTING_JSON.rounds.find((entry) => entry.company === 'Saltmarsh')!;
+    const kept = await hunt(standIn([], { listingJson: { rounds: [saltmarsh] } }));
+    expect(kept.leads[0]).toMatchObject({ company: 'Saltmarsh', postedAt: '2026-11-12T00:00:00.000Z' });
+    // Listed as November 14 instead, the page data is 3 days off.
+    const offByDays = await hunt(standIn([], { listingJson: { rounds: [{ ...saltmarsh, dateLine: 'November 14, 2026' }] } }));
+    expect(offByDays.dropped).toEqual([{ company: 'Saltmarsh', reason: 'unverifiable', sourceUrl: ARTICLES.saltmarsh }]);
   });
 });
 
