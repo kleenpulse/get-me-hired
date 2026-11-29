@@ -2,6 +2,7 @@
 // no lines anywhere, and no class left over from the Dawn system it replaced.
 // The one outline allowed is the keyboard focus ring.
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const sources = import.meta.glob(['./**/*.tsx', '../components/**/*.tsx'], {
@@ -9,6 +10,9 @@ const sources = import.meta.glob(['./**/*.tsx', '../components/**/*.tsx'], {
   import: 'default',
   eager: true,
 }) as Record<string, string>;
+
+// Read from disk: Vitest hands a test an empty string for an imported stylesheet.
+const stylesheet = readFileSync(new URL('../styles/global.css', import.meta.url), 'utf8');
 
 /** Comments talk about borders and rings. Only the code is checked. */
 function code(text: string): string {
@@ -91,6 +95,17 @@ describe('Ink rules', () => {
 
   it('uses no class from the Dawn system', () => {
     expect(findings((_variants, utility) => DAWN.test(utility))).toEqual([]);
+  });
+
+  // A focus ring is drawn outside its element. A surface that set `--ring` on itself would draw
+  // its own ring in the colour meant for its inside: black on the black card it sits on.
+  it('sets the focus ring colour on a surface’s children, never on the surface', () => {
+    expect(stylesheet).toContain('.on-inverse > *');
+    const onSelf = [...stylesheet.matchAll(/([^{}]+)\{([^{}]*--ring:[^{}]*)\}/g)]
+      .map((match) => (match[1] ?? '').replace(/\/\*[\s\S]*?\*\//g, '').trim())
+      .filter((selectors) => selectors.includes('.on-'))
+      .filter((selectors) => !selectors.split(',').every((selector) => selector.trim().endsWith('> *')));
+    expect(onSelf).toEqual([]);
   });
 
   it('sets no inline style: the style policy has no unsafe-inline', () => {

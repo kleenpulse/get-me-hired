@@ -180,6 +180,8 @@ A surface that is not the ground carries one class, and everything inside it rea
 
 Scopes do not nest deeper than one inverse inside another.
 
+A surface's own focus ring is drawn outside it, on whatever it sits on. So each scope sets the ring colour for its children and never for itself: a selected white row inside the black Day card gets a white ring, and the buttons inside that row get a black one.
+
 ### The page
 
 The CV page keeps its own colours in both themes. They are the PDF's colours, not the app's.
@@ -1000,6 +1002,10 @@ For the CV half, when it is built:
  *
  * An inverse surface inside an inverse surface is the ground again. Scopes do
  * not nest deeper than that.
+ *
+ * The focus ring is drawn outside an element, so a surface's own ring belongs
+ * to whatever it sits on. That is why each scope sets `--ring` on its children
+ * and never on itself.
  */
 @layer components {
   .on-inverse {
@@ -1011,9 +1017,11 @@ For the CV half, when it is built:
     --ink-3: var(--flip-ink-3);
     --inverse: var(--base-background);
     --inverse-foreground: var(--base-foreground);
-    --ring: var(--flip-foreground);
     background-color: var(--flip-background);
     color: var(--flip-foreground);
+  }
+  .on-inverse > * {
+    --ring: var(--flip-foreground);
   }
 
   .on-inverse .on-inverse {
@@ -1025,9 +1033,11 @@ For the CV half, when it is built:
     --ink-3: var(--base-ink-3);
     --inverse: var(--flip-background);
     --inverse-foreground: var(--flip-foreground);
-    --ring: var(--base-foreground);
     background-color: var(--base-background);
     color: var(--base-foreground);
+  }
+  .on-inverse .on-inverse > * {
+    --ring: var(--base-foreground);
   }
 
   /* A float starts from the theme's own palette, whatever it was opened from. */
@@ -1040,10 +1050,12 @@ For the CV half, when it is built:
     --ink-3: var(--base-ink-3);
     --inverse: var(--flip-background);
     --inverse-foreground: var(--flip-foreground);
-    --ring: var(--base-foreground);
     background-color: var(--float);
     color: var(--base-foreground);
     box-shadow: var(--shadow-float-value);
+  }
+  .on-float > * {
+    --ring: var(--base-foreground);
   }
 
   .on-float .on-inverse {
@@ -1055,9 +1067,11 @@ For the CV half, when it is built:
     --ink-3: var(--flip-ink-3);
     --inverse: var(--base-background);
     --inverse-foreground: var(--base-foreground);
-    --ring: var(--flip-foreground);
     background-color: var(--flip-background);
     color: var(--flip-foreground);
+  }
+  .on-float .on-inverse > * {
+    --ring: var(--flip-foreground);
   }
 
   .on-tint,
@@ -1070,8 +1084,11 @@ For the CV half, when it is built:
     --ink-3: var(--w-ink-2);
     --inverse: var(--w-foreground);
     --inverse-foreground: var(--w-background);
-    --ring: var(--on-tint);
     color: var(--on-tint);
+  }
+  .on-tint > *,
+  .on-inverse .on-tint > * {
+    --ring: var(--on-tint);
   }
 
   .on-rail {
@@ -1083,9 +1100,11 @@ For the CV half, when it is built:
     --ink-3: rgb(255 255 255 / 0.7);
     --inverse: var(--k-foreground);
     --inverse-foreground: var(--k-background);
-    --ring: var(--rail-foreground);
     background-color: var(--rail);
     color: var(--rail-foreground);
+  }
+  .on-rail > * {
+    --ring: var(--rail-foreground);
   }
 }
 
