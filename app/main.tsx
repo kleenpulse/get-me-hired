@@ -4,6 +4,7 @@ import '@/styles/global.css';
 import { App } from './App';
 import { applyDisplay, readDisplayCopy } from './display';
 import { registerServiceWorker } from './pwa';
+import { mountScrollbar } from './scrollbar';
 import { AppProvider } from './state';
 
 // The theme and text size, before the first paint, so the page doesn't flash (see display.ts).
@@ -14,6 +15,9 @@ if (!root) throw new Error('The page has no #root element');
 
 // Offline use and install (FR-1.3), in production builds only.
 registerServiceWorker();
+
+// The overlay page scrollbar. The native one is hidden in global.css.
+mountScrollbar();
 
 createRoot(root).render(
   <StrictMode>
