@@ -1,6 +1,6 @@
 ---
 title: "Map Lint: a linter for GeoJSON"
-link: https://github.com/ada-okoro-example/map-lint
+link: https://code.example/ada-okoro/map-lint
 date: 2024-02
 stack: [Go, GeoJSON]
 ---

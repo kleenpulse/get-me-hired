@@ -19,7 +19,7 @@ describe('import from write-ups, with no AI (FR-11.4)', () => {
       {
         file: 'write-ups/map-lint.md',
         title: 'Map Lint: a linter for GeoJSON',
-        link: 'https://github.com/ada-okoro-example/map-lint',
+        link: 'https://code.example/ada-okoro/map-lint',
         date: '2024-02',
         stack: ['Go', 'GeoJSON'],
       },
@@ -113,5 +113,49 @@ describe('the pieces', () => {
       { text: '2019-2021', start: '2019', end: '2021' },
     ]);
     expect(findDateRanges('Released 2024-02, version 3')).toEqual([]);
+  });
+});
+
+describe('what is not a date or a count', () => {
+  it('reads only real months and years 1900 to 2099 as dates', () => {
+    expect(findDateRanges('Grew from 1200 to 4800 monthly users')).toEqual([]);
+    expect(findDateRanges('Handled 1200-1500 requests a second')).toEqual([]);
+    expect(findDateRanges('Led marketing 2023 to 2024')).toEqual([{ text: '2023 to 2024', start: '2023', end: '2024' }]);
+    // A range of years as written: no month is added to it.
+    expect(findDateRanges('Maybe 2024 to 2025')).toEqual([{ text: '2024 to 2025', start: '2024', end: '2025' }]);
+    expect(findDateRanges('Sep 2024 to Mar 2025, November 2024 to June 2025, Sept. 2024 until now')).toEqual([
+      { text: 'Sep 2024 to Mar 2025', start: '2024-09', end: '2025-03' },
+      { text: 'November 2024 to June 2025', start: '2024-11', end: '2025-06' },
+      { text: 'Sept. 2024 until now', start: '2024-09', end: 'present' },
+    ]);
+  });
+
+  it('keeps counts that sit either side of "to" or a dash', () => {
+    expect(findNumbers('Grew from 1200 to 4800 monthly users')).toEqual([
+      { value: '1200', unit: '' },
+      { value: '4800', unit: 'monthly' },
+    ]);
+    expect(findNumbers('Handled 1200-1500 requests a second').map((number) => number.value)).toEqual(['1200', '1500']);
+    expect(findNumbers('Cut it from 90 to 30 seconds')).toEqual([
+      { value: '90', unit: '' },
+      { value: '30', unit: 'seconds' },
+    ]);
+  });
+
+  it('reads no counts from a date written as numbers', () => {
+    expect(findNumbers('Shipped on 2025-03-01 and again on 2025-04')).toEqual([]);
+  });
+
+  it('skips fenced code, and drops a task box from a fact', () => {
+    const entry = readWriteUp({
+      name: 'x.md',
+      text: '- [x] Shipped 3 apps\n\n```sh\n- not a fact 2024 to 2025\n1. step\n```\n\n~~~\n- also code\n~~~\n- Real one',
+    });
+    expect(entry.facts.map((fact) => fact.text)).toEqual(['Shipped 3 apps', 'Real one']);
+    expect(entry.dates).toEqual([]);
+  });
+
+  it('reads a frontmatter list written at the left edge', () => {
+    expect(readFrontmatter('---\nstack:\n- React\n- Go\ntitle: X\n---\n').fields).toEqual({ stack: ['React', 'Go'], title: 'X' });
   });
 });
