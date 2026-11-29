@@ -4,9 +4,10 @@
 
 /**
  * Listing pages, not feeds (FRD §19 finding 6). TechCrunch's "seed funding" tag
- * is left out because it stopped in March 2026 (finding 7).
+ * is left out because it stopped in March 2026 (finding 7). finsmes.com replaced
+ * tech.eu, whose items and articles never printed a stage (finding 12).
  */
-export const FUNDING_LISTINGS = ['https://www.thesaasnews.com/', 'https://techcrunch.com/category/venture/', 'https://tech.eu/'];
+export const FUNDING_LISTINGS = ['https://www.thesaasnews.com/', 'https://techcrunch.com/category/venture/', 'https://www.finsmes.com/'];
 
 /** At most this many rounds get their second read per hunt: 1 page read and 1 model call each. */
 export const MAX_CONFIRMS = 6;

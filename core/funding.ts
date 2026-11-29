@@ -18,9 +18,15 @@
 //     date. "14 days" is worked out in code (AC-4.6). An approximate or missing
 //     date is "unverifiable". An older one is "stale".
 //   - Each round is read a second time from its own article, which must name the
-//     same company and give the same date and the same stage. Otherwise it is
-//     "unverifiable". The article's own publish date, from its page data, stands
-//     in when the text prints none.
+//     same company and the same stage. Otherwise it is "unverifiable".
+//   - The date the article prints is the round's date. Some sites post a round
+//     days or weeks after it happened, and date the listing by the post
+//     (thesaasnews.com prints a "Funding Date" apart from its byline: FRD §19
+//     finding 12). So the article's date may be earlier than the listing's, never
+//     later, and the 14 days are counted again from it. The listing's date is only
+//     a first filter, which is safe because it is never earlier than the round's.
+//     When the article prints no date, its publish date from the page data must
+//     match the listing's, a day either way.
 //   - Many listings print no stage words at all (FRD §19 finding 12). Such a round
 //     still gets its second read, after the rounds whose stage is listed, and the
 //     article's own words must name it seed or pre-seed.
@@ -312,15 +318,23 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
     }
     try {
       const article = parsed.value;
-      // The second read must name the same company, the same date and the same stage.
+      // The second read must name the same company and the same stage, and a date that fits the listing's.
       const sameCompany = isQuoted(company, page.markdown);
       const printed = article.dateLine && isQuoted(article.dateLine, page.markdown) ? parseDateLine(article.dateLine) : null;
       // The page data's date is a time, maybe in another time zone than the listing's: a day either way is the same day.
       const published = printed ? null : publishedOn(page);
-      const sameDate = printed ? printed === date : published !== null && Math.abs(daysBetween(published, date)) <= 1;
+      // A site lists a round on or after the day it happened, so the printed date can't be later than the listing's.
+      const dateFits = printed ? printed <= date : published !== null && Math.abs(daysBetween(published, date)) <= 1;
       const articleStage = article.round && isQuoted(article.round, page.markdown) ? roundStage(article.round) : 'unknown';
-      if (!sameCompany || !sameDate || (stage !== 'unknown' && articleStage !== stage)) {
+      if (!sameCompany || !dateFits || (stage !== 'unknown' && articleStage !== stage)) {
         drop();
+        continue;
+      }
+      // The day the round happened: the article's, when it prints one.
+      const roundDate = printed ?? date;
+      if (daysBetween(roundDate, today) > MAX_AGE_DAYS) {
+        context.addFundingSkip(host, 'stale');
+        context.drop({ company, reason: 'stale', sourceUrl: url });
         continue;
       }
       // With no stage on the listing, the article's own words decide it. A later round or
@@ -343,7 +357,7 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
         about: '',
         role: '',
         fit: '',
-        postedAt: `${date}T00:00:00.000Z`,
+        postedAt: `${roundDate}T00:00:00.000Z`,
         postedAtApprox: false,
         likes: 'n/a',
         round: [amount, articleStage].filter(Boolean).join(' '),
