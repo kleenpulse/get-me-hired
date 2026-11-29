@@ -1214,6 +1214,60 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
        What it shows: finsmes.com is the first listing that gives the funding stage a full day's worth of rounds. It kept 6 in one run, where the five runs before kept 1 between them. Every round on it was 2 or 3 days old and named its stage, and every second read agreed with the listing. The new date rule didn't come into play here, since finsmes.com's articles print the same date as the listing. It matters on thesaasnews.com. With all three listings on, the cap of 6 second reads will be shared, and seed rounds whose stage is listed go first, newest first. finsmes.com is global, so open question 3 (a European source) is still open.
 
+       **The round's own date in the article ask, 2026-11-29.** The ask for an article's second read now says: when the article prints the date the round happened apart from its byline, such as a "Funding Date:" line, copy that line, not the byline's "Updated", "Published" or "Posted" date. Otherwise copy the line that dates the article, and copy one line that holds one date. In `core/funding.test.ts` the stand-in model now copies the byline unless the ask names the round's date, as a careless model would. So three tests fail on the old ask and pass on the new one: the two from before, and a new one that lists both invented thesaasnews.com-shaped articles together. Code still can't tell which of two printed dates the model copied, so this narrows the gap. It doesn't close it.
+
+       **Seventh smoke test, 2026-11-29: thesaasnews.com alone** (owner's go-ahead, at most 7 credits; same set-up as the fourth to sixth, with the new ask):
+
+       | Measure | Result |
+       |---|---|
+       | Whole stage | 15 seconds, completed, no reader problem |
+       | Firecrawl | 5 credits: the listing (from Firecrawl's cache, 8,074 characters and 24 links) and 4 articles |
+       | Model | 5 calls in 5 requests, 12,201 tokens in, 1,703 out. $0 on the free tier, about $0.006 at the paid list price |
+       | Rounds copied | 17: 11 Series A or later, 4 seed, 2 with no stage |
+       | Left out on the list | 11 later rounds, 1 company not in the text, 1 stale (54 days old on the listing) |
+       | Second reads | 4, under the cap of 6, so none were left unread |
+       | Kept | 1 |
+
+       Each second read. The date line copied is named by its label, and the age is the copied date's age on the day of the run:
+
+       | Second read | Date line copied | Its age | Outcome |
+       |---|---|---|---|
+       | 1 (seed on the listing) | "Funding Date:" | 89 days | stale |
+       | 2 (seed on the listing) | "Funding Date:" | 53 days | stale |
+       | 3 (no stage on the listing or in the article) | "Funding Date:" | 16 days | stale |
+       | 4 (no stage on the listing, seed in the article) | "Funding Date:" | 5 days | kept, dated by its Funding Date, which equals the listing's date (the page data says a day later) |
+
+       What it shows:
+       - **The model copied the "Funding Date:" line in all 4 second reads**, and none was unverifiable. Reads 1 to 3 are the same articles as in the third to fifth runs, with the same gaps from the listing's date (−87, −51 and −14 days). So the old ask already copied this line on these pages. The run shows the new ask works on thesaasnews.com. It doesn't show that it changed what this model copies there, and no run so far has caught the byline being copied.
+       - **The date rule built earlier the same day gives the right cause.** The 3 old rounds are now dropped as stale, where the fourth run called them unverifiable.
+       - **A copied Funding Date is the article's own.** Plain fetches of the 17 articles linked from thesaasnews.com's front page (no credits) found exactly one "Funding Date" in each, so the line can't come from a sidebar's round.
+       - **Whether Firecrawl's Markdown carries the "Updated" byline is not settled.** A label search of the 4 articles' Markdown found no "Updated", "Published" or "Posted" line with a full date on it. In the plain HTML, every article has the word "Updated". Two more credits went to a probe meant to settle this, but its link pattern picked the site's `/news/` index in place of an article. That page prints one Funding Date for each round it lists, so the probe settled nothing. In all, the run spent 7 credits, the cap the owner set.
+
+       **A European listing that prints the stage (open question 3), surveyed 2026-11-29** with plain fetches only (no credits; hosts, counts and ages only). Funding headlines are a page's link texts with a funding word in them, and ages are those of the dates the page prints:
+
+       | Listing | Funding headlines | Pre-seed / seed / Series / no stage | Ages (days) |
+       |---|---|---|---|
+       | finsmes.com/category/uk | 12 | 6 / 1 / 2 / 3 | 2 to 10 |
+       | finsmes.com/category/france | 12 | 2 / 6 / 4 / 0 | 4 to 31 |
+       | finsmes.com/category/germany | 12 | 2 / 1 / 3 / 6 | 4 to 19 |
+       | finsmes.com/category/switzerland | 11 | 1 / 4 / 2 / 4 | 2 to 38 |
+       | finsmes.com/category/belgium | 12 | 1 / 5 / 4 / 2 | 2 to 87 |
+       | finsmes.com/category/poland | 12 | 4 / 2 / 1 / 5 | 2 to 230 |
+       | finsmes.com/category/norway | 12 | 4 / 1 / 1 / 6 | 2 to 149 |
+       | finsmes.com/category/italy | 11 | 2 / 4 / 1 / 4 | 12 to 62 |
+       | finsmes.com/category/portugal | 12 | 1 / 3 / 2 / 6 | 2 to 263 |
+       | siliconrepublic.com/start-ups | 11 | 0 / 1 / 0 / 10 | 2 to 24 |
+       | therecursive.com | 9 | 0 / 1 / 0 / 8 | 2 |
+       | vestbee.com (blog, now /insights) | 8 | 0 / 0 / 0 / 8 | 67 |
+       | growthbusiness.co.uk/funding | 6 | 0 / 0 / 0 / 6 | none printed |
+       | sifted.eu | 3 | 0 / 0 / 0 / 3 | 146 to 157 |
+       | maddyness.com/uk | 3 | 0 / 0 / 0 / 3 | 121 to 216 |
+       | startupticker.ch/en/news | 2 | 0 / 0 / 0 / 2 | none printed |
+
+       Ruled out at the door: eu-startups.com and arcticstartup.com refuse a plain fetch (403); tech.eu/category/funding is gone (404), and so is a finsmes.com "europe" category; uktech.news's investment page redirects to an unrelated article; deutsche-startups.de and siliconcanals.com showed no funding headlines (Silicon Canals' newest date was 68 days old); techround.co.uk, businesscloud.co.uk and startups.co.uk showed 1 each, with no stage.
+
+       **Proposed: finsmes.com's UK page, `https://www.finsmes.com/category/uk`.** 7 of its 12 items are seed or pre-seed, and all 12 are 2 to 10 days old. It uses the template of the front page the app reads already, and only 2 of its 12 articles are also on that front page (none of France's or Germany's are). Its drawbacks: it is the same publisher as a listing already read, so one outage or template change would take out two listings; the UK is in Europe but not the EU; and a fourth listing raises `MAX_FUNDING_PAGES` from 9 to 10, unless TechCrunch's venture page, which gives a round now and then at best, makes way for it. France's page is the runner-up: 8 of 12 seed or pre-seed, but up to 31 days old, so fewer fall inside 14 days. Changing `FUNDING_LISTINGS` and a Firecrawl run of the page wait for the owner's go-ahead.
+
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?
 4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.
