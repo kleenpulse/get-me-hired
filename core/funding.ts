@@ -83,13 +83,22 @@ function isoDate(year: number, month: number, day: number): string | null {
 /**
  * A printed date line as `YYYY-MM-DD`, or `null` when it holds no single full
  * date. Relative words ("2 days ago", "yesterday") and dates with no year are
- * approximate, so they give `null`. So do slash dates like 11/12/2026, which
- * could be read two ways.
+ * approximate, so they give `null`. A slash date is read only when one way of
+ * reading it is a real date: 23/11/2026 and 11/23/2026 are both 23 November,
+ * but 11/12/2026 could be either, so a line holding it gives `null`.
+ * finsmes.com signs each article off with a date like 23/11/2026 (FRD §19
+ * finding 12).
  */
 export function parseDateLine(line: string): string | null {
   const text = line.toLowerCase();
   if (/\bago\b|yesterday|today|last (week|month)|this (week|month)/.test(text)) return null;
   const found = new Set<string>();
+  for (const match of text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g)) {
+    const [first, second, year] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const readings = new Set([isoDate(year, second, first), isoDate(year, first, second)].filter((date) => date !== null));
+    if (readings.size !== 1) return null;
+    found.add([...readings][0] ?? '');
+  }
   for (const match of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
     const date = isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
     if (date) found.add(date);

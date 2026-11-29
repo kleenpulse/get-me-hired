@@ -116,6 +116,18 @@ describe('reading dates (AC-4.6)', () => {
     expect(parseDateLine('2026-11-09')).toBe('2026-11-09');
   });
 
+  it('reads a slash date only when it can be read one way', () => {
+    expect(parseDateLine('23/11/2026')).toBe('2026-11-23');
+    expect(parseDateLine('FinSMEs 23/11/2026')).toBe('2026-11-23');
+    expect(parseDateLine('11/23/2026')).toBe('2026-11-23');
+    expect(parseDateLine('5/5/2026')).toBe('2026-05-05');
+    expect(parseDateLine('23/11/2026, November 23, 2026')).toBe('2026-11-23');
+    expect(parseDateLine('11/12/2026')).toBeNull();
+    expect(parseDateLine('November 12, 2026 or 11/12/2026')).toBeNull();
+    expect(parseDateLine('31/02/2026')).toBeNull();
+    expect(parseDateLine('23/11/2026, 24/11/2026')).toBeNull();
+  });
+
   it('refuses dates that are approximate, missing a year, ambiguous, impossible or more than one', () => {
     expect(parseDateLine('2 days ago')).toBeNull();
     expect(parseDateLine('Yesterday')).toBeNull();
