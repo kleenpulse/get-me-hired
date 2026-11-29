@@ -1151,6 +1151,22 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
        What it shows: TechCrunch's venture page and tech.eu never give a round the stage can confirm. Their items print no stage words (the model's copy of each round's words named neither seed nor a series), so every round stops before a second read, whatever its date or link. Both runs agree: in two runs neither listing has sent a round to a second read. thesaasnews.com prints the stage, but most of its rounds are Series A or later. Its 2 second reads both had a printed full date and named a seed round, so each failed on the company or on the date matching the listing's; the second read's drop still has no cause of its own, so this run can't say which. Two ways forward, for the owner to pick: replace the two listings with pages whose items print the stage, or let a round with no stage on the listing go to a second read and take its stage from the article (still capped at 6 second reads a hunt).
 
+       **The stage from the article, 2026-11-29** (owner's choice). A round the listing names no stage for now goes on to a second read, after the rounds whose stage is listed (newest first within each group), and its article's own words must name it seed or pre-seed. An article that names a later round counts as "Series A or later". One that names no stage counts as "no stage named on the list or in the article". Neither is a drop, since no check failed. The company and date checks come first, as for every round. The run report's line now reads "N rounds left out", since some of these causes are found at the second read.
+
+       **Third smoke test, 2026-11-29** (same set-up; 87 seconds, 9 credits, the most a hunt reads; 9 model calls in 15 requests, so 6 retries; 38,412 tokens in and 3,343 out; $0 on the free tier, about $0.015 at the paid list price; all 3 listings from Firecrawl's cache; 0 kept). The script also checked each second read against what the listing said, printing no names:
+
+       | Listing | Rounds copied | Left out on the list | Second reads | Not read (cap of 6) |
+       |---|---|---|---|---|
+       | thesaasnews.com | 18 (13 later, 4 seed, 1 no stage) | 13 Series A or later, 1 company not in the text, 1 older than 14 days | 3, all dropped: the article named the company, but its printed date was 14, 51 and 87 days from the listing's | 0 |
+       | techcrunch.com/category/venture | 5 (no stage on any) | 3 older than 14 days | 0 | 2 |
+       | tech.eu | 9 (no stage on any) | 1 no full date | 3: company and date matched, but none of the articles named a stage either | 5 |
+
+       What it shows:
+       - Taking the stage from the article works as built but kept nothing in this run. tech.eu's articles, like its listing, named no stage in all 3 reads, so tech.eu still gives no confirmable round.
+       - TechCrunch's 2 rounds inside 14 days were never read: tech.eu's newer rounds took the 3 places left after thesaasnews.com's. So whether TechCrunch's articles name a stage is still unknown.
+       - The first two runs' unexplained second-read drops on thesaasnews.com were the date. The listing's date and the date the article prints differ by 2 to 12 weeks. The run didn't record whether the article's page data agrees with the listing or with the printed date, or whether the model copied the date of another item on the article page. Either way the check did its job: a round whose own article dates it months back isn't "just raised".
+       - Every hunt now reads all 9 pages when the listings give that many candidates, which is the limit the cap estimate already assumes (`FUNDING_ESTIMATE`).
+
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?
 4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.

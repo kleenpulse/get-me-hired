@@ -46,17 +46,22 @@ export interface DroppedLead {
 }
 
 /**
- * Why the funding stage left a round from a listing out before its second read.
- * Every round a listing gives either gets one of these or goes on to a second
- * read. Some of them also drop the round with a reason (stale, unverifiable);
- * the rest were silent before, so a dry run couldn't say why.
+ * Why the funding stage left a round from a listing out without keeping it,
+ * other than a failed check at its second read. Every round a listing gives
+ * either gets one of these, or is read a second time and then kept or dropped
+ * as unverifiable. Some of them also drop the round with a reason (stale,
+ * unverifiable); the rest were silent before, so a dry run couldn't say why.
+ *
+ * `later-stage` is counted on the listing, or at the article for a round the
+ * listing named no stage for. `no-stage`: neither the listing nor its article
+ * named one.
  */
 export const FUNDING_SKIPS = [
   'company-not-in-text',
   'link-not-on-page',
   'round-not-in-text',
   'later-stage',
-  'unknown-stage',
+  'no-stage',
   'listing-link',
   'no-full-date',
   'stale',
@@ -111,7 +116,7 @@ export interface HuntResult {
   unread?: number;
   /** Sources that couldn't be searched today, by host name (FR-4.11). The rest of the run still finished. */
   failedSources?: string[];
-  /** Rounds the funding stage left out before a second read, by listing and cause. Left out when there were none. */
+  /** Rounds the funding stage left out, by listing and cause (see FUNDING_SKIPS). Left out when there were none. */
   fundingSkips?: FundingSkipCount[];
   /** Model calls and tokens, summed from the SDK's reports (FR-4.13). */
   usage?: Usage;

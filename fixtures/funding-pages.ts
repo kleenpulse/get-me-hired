@@ -89,7 +89,11 @@ export interface ArticlePage {
   json: Record<string, string>;
 }
 
-/** Each article as Firecrawl returns it. Brightmoss's page is missing (404). */
+/**
+ * Each article as Firecrawl returns it. Brightmoss's page is missing (404).
+ * Oakhaven's and Larkline's are read only when a test's listing names no stage
+ * for them: one turns out to be a Series B, the other names no stage at all.
+ */
 export const ARTICLE_PAGES: Record<string, ArticlePage> = {
   [ARTICLES.quillstack]: {
     statusCode: 200,
@@ -105,6 +109,28 @@ export const ARTICLE_PAGES: Record<string, ArticlePage> = {
     },
   },
   [ARTICLES.brightmoss]: { statusCode: 404, markdown: '# Page not found', json: {} },
+  [ARTICLES.oakhaven]: {
+    statusCode: 200,
+    markdown: '# Oakhaven raises $40M Series B for cold storage\n\nNovember 11, 2026\n\nOakhaven raised a $40M Series B.',
+    json: {
+      headline: 'Oakhaven raises $40M Series B for cold storage',
+      company: 'Oakhaven',
+      round: 'Series B',
+      amount: '$40M',
+      dateLine: 'November 11, 2026',
+    },
+  },
+  [ARTICLES.larkline]: {
+    statusCode: 200,
+    markdown: '# Larkline brings in money from Example Ventures\n\nNovember 10, 2026\n\nLarkline did not say how much it raised.',
+    json: {
+      headline: 'Larkline brings in money from Example Ventures',
+      company: 'Larkline',
+      round: '',
+      amount: '',
+      dateLine: 'November 10, 2026',
+    },
+  },
   [ARTICLES.tidewell]: {
     statusCode: 200,
     // The article gives a different date than the listing did.

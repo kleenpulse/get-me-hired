@@ -254,7 +254,7 @@ describe('the funding stage (FR-4.6)', () => {
   });
 });
 
-describe('counting the rounds left out before a second read', () => {
+describe('counting the rounds left out', () => {
   const counts = (result: HuntResult) =>
     Object.fromEntries((result.fundingSkips ?? []).map((skip) => [`${skip.host} ${skip.reason}`, skip.count]));
 
@@ -288,8 +288,6 @@ describe('counting the rounds left out before a second read', () => {
         { ...quillstack, company: 'Ghostfield' },
         // Round words the page never prints.
         { ...quillstack, round: 'Seed extension' },
-        // No round words at all, so no stage.
-        { ...quillstack, round: '' },
       ],
     };
     const result = await hunt(standIn([], { listingJson }));
@@ -297,7 +295,6 @@ describe('counting the rounds left out before a second read', () => {
       'news.example listed-twice': 1,
       'news.example company-not-in-text': 1,
       'news.example round-not-in-text': 1,
-      'news.example unknown-stage': 1,
     });
     expect(result.leads.map((lead) => lead.company)).toEqual(['Quillstack']);
   });
@@ -314,6 +311,44 @@ describe('counting the rounds left out before a second read', () => {
 
   it('is left out when no round was skipped', async () => {
     const result = await hunt(standIn([], { listingJson: { rounds: [LISTING_JSON.rounds[0]!] } }));
+    expect(result.fundingSkips).toBeUndefined();
+  });
+});
+
+describe('a round the listing names no stage for (FRD §19 finding 12)', () => {
+  const [quillstack, , , oakhaven] = LISTING_JSON.rounds;
+  // The listing prints only "Oakhaven raises $40M" and no stage.
+  const noStageOakhaven = { ...oakhaven!, round: '' };
+  // Larkline's listing date isn't a full date in the fixture, so it borrows one the listing prints.
+  const noStageLarkline = { company: 'Larkline', round: '', amount: '', dateLine: 'November 10, 2026', url: ARTICLES.larkline };
+
+  it("is read a second time, and kept with the stage its article names", async () => {
+    const result = await hunt(standIn([], { listingJson: { rounds: [{ ...quillstack!, round: '' }] } }));
+    expect(result.leads).toHaveLength(1);
+    expect(result.leads[0]).toMatchObject({ company: 'Quillstack', round: '$3M seed' });
+    expect(result.fundingSkips).toBeUndefined();
+  });
+
+  it('is left out, not dropped, when its article names a later round or no stage', async () => {
+    const result = await hunt(standIn([], { listingJson: { rounds: [noStageOakhaven, noStageLarkline] } }));
+    expect(result.leads).toEqual([]);
+    expect(result.dropped).toEqual([]);
+    expect(Object.fromEntries((result.fundingSkips ?? []).map((skip) => [skip.reason, skip.count]))).toEqual({
+      'later-stage': 1,
+      'no-stage': 1,
+    });
+  });
+
+  it('gets its second read after the rounds the listing names a stage for, even when newer', async () => {
+    const calls: Call[] = [];
+    await hunt(standIn(calls, { listingJson: { rounds: [noStageOakhaven, quillstack!] } }));
+    // Oakhaven is dated November 11, Quillstack November 10.
+    expect(scrapes(calls).map((call) => call.body.url)).toEqual([LISTING_URL, ARTICLES.quillstack, ARTICLES.oakhaven]);
+  });
+
+  it('is still dropped when its article names another company or date', async () => {
+    const result = await hunt(standIn([], { listingJson: { rounds: [{ ...noStageLarkline, dateLine: 'November 12, 2026' }] } }));
+    expect(result.dropped).toEqual([{ company: 'Larkline', reason: 'unverifiable', sourceUrl: ARTICLES.larkline }]);
     expect(result.fundingSkips).toBeUndefined();
   });
 });

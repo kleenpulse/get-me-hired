@@ -130,7 +130,7 @@ describe('the run report (FR-8.1)', () => {
     expect(writeRunReport(INPUT)).not.toContain('Firecrawl');
   });
 
-  it('lists the funding rounds that stopped before a second read, one line per listing, under Not searched', () => {
+  it('lists the funding rounds left out, one line per listing, under Not searched', () => {
     const report = writeRunReport({
       ...INPUT,
       fundingSkips: [
@@ -141,10 +141,10 @@ describe('the run report (FR-8.1)', () => {
     });
     const notSearched = report.split('## Not searched\n\n')[1]?.split('\n\n')[0] ?? '';
     expect(notSearched.split('\n').slice(-2)).toEqual([
-      '- Funding news, news.example: 5 rounds stopped before a second read: 3 Series A or later, 2 no full date.',
-      '- Funding news, tracker.example: 1 round stopped before a second read: 1 link not on the page.',
+      '- Funding news, news.example: 5 rounds left out: 3 Series A or later, 2 no full date.',
+      '- Funding news, tracker.example: 1 round left out: 1 link not on the page.',
     ]);
-    expect(writeRunReport(INPUT)).not.toContain('stopped before a second read');
+    expect(writeRunReport(INPUT)).not.toContain('left out:');
   });
 
   it('says when Firecrawl stopped partway, under what it could not search', () => {

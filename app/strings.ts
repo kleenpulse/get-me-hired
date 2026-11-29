@@ -821,15 +821,15 @@ export const strings = {
     dropped: (company: string, reason: string, url: string) => `- ${company}: ${reason}. ${url}`,
     unread: (count: number) => `- ${plural(count, 'possible lead', 'possible leads')} couldn't be checked this time.`,
     notSearched: (step: string, reason: string) => `- ${step}: ${reason}.`,
-    /** One listing's rounds that stopped before a second read, with each cause already counted. */
+    /** One listing's rounds that were left out, with each cause already counted. */
     fundingSkips: (host: string, total: number, causes: readonly string[]) =>
-      `- Funding news, ${host}: ${plural(total, 'round', 'rounds')} stopped before a second read: ${causes.join(', ')}.`,
+      `- Funding news, ${host}: ${plural(total, 'round', 'rounds')} left out: ${causes.join(', ')}.`,
     fundingSkip: {
       'company-not-in-text': 'company not in the page',
       'link-not-on-page': 'link not on the page',
       'round-not-in-text': 'round words not in the page',
       'later-stage': 'Series A or later',
-      'unknown-stage': 'no stage named',
+      'no-stage': 'no stage named on the list or in the article',
       'listing-link': 'no link of its own',
       'no-full-date': 'no full date',
       stale: 'older than 14 days',

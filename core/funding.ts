@@ -21,6 +21,9 @@
 //     same company and give the same date and the same stage. Otherwise it is
 //     "unverifiable". The article's own publish date, from its page data, stands
 //     in when the text prints none.
+//   - Many listings print no stage words at all (FRD §19 finding 12). Such a round
+//     still gets its second read, after the rounds whose stage is listed, and the
+//     article's own words must name it seed or pre-seed.
 
 import { knownPromptBound } from './budget';
 import { daysBetween, localDate } from './dates';
@@ -194,7 +197,8 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
   });
 
   const today = localDate(now);
-  const candidates: { round: ListedRound; date: string; stage: RoundStage }[] = [];
+  /** `host` is the listing's, for the skip counts. */
+  const candidates: { round: ListedRound; date: string; stage: RoundStage; host: string }[] = [];
   let checked = 0;
 
   /** The page reader stopped (a wrong key, no credits): the rest of the hunt still runs. */
@@ -242,8 +246,9 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
       }
       const stage = roundStage(round.round);
       // Series A and later are not listed yet (FR-4.6 lists them apart, at lower priority).
-      if (stage === 'later' || stage === 'unknown') {
-        skip(stage === 'later' ? 'later-stage' : 'unknown-stage');
+      // A round the listing names no stage for goes on: its article must name it.
+      if (stage === 'later') {
+        skip('later-stage');
         continue;
       }
       const drop = (reason: 'stale' | 'unverifiable') => context.drop({ company: round.company.trim(), reason, sourceUrl: url });
@@ -269,14 +274,15 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
       }
       // The same round listed twice (on one page or two) is read only once.
       else if (candidates.some((known) => normaliseUrl(known.round.url) === normaliseUrl(url))) skip('listed-twice');
-      else candidates.push({ round, date, stage });
+      else candidates.push({ round, date, stage, host });
     }
     set('funding', { count: checked });
   }
 
-  // The newest rounds get their second read first.
-  candidates.sort((a, b) => b.date.localeCompare(a.date));
-  for (const [index, { round, date, stage }] of candidates.entries()) {
+  // Rounds the listing calls seed or pre-seed get their second read first, then those it
+  // names no stage for, which more often turn out to be later rounds. The newest first in each.
+  candidates.sort((a, b) => Number(a.stage === 'unknown') - Number(b.stage === 'unknown') || b.date.localeCompare(a.date));
+  for (const [index, { round, date, stage, host }] of candidates.entries()) {
     const company = round.company.trim();
     const url = round.url.trim();
     if (index >= MAX_CONFIRMS) {
@@ -313,8 +319,14 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
       const published = printed ? null : publishedOn(page);
       const sameDate = printed ? printed === date : published !== null && Math.abs(daysBetween(published, date)) <= 1;
       const articleStage = article.round && isQuoted(article.round, page.markdown) ? roundStage(article.round) : 'unknown';
-      if (!sameCompany || !sameDate || articleStage !== stage) {
+      if (!sameCompany || !sameDate || (stage !== 'unknown' && articleStage !== stage)) {
         drop();
+        continue;
+      }
+      // With no stage on the listing, the article's own words decide it. A later round or
+      // none at all isn't a failed check: it just isn't a seed round, so it is left out.
+      if (articleStage !== 'pre-seed' && articleStage !== 'seed') {
+        context.addFundingSkip(host, articleStage === 'later' ? 'later-stage' : 'no-stage');
         continue;
       }
 
@@ -334,7 +346,7 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
         postedAt: `${date}T00:00:00.000Z`,
         postedAtApprox: false,
         likes: 'n/a',
-        round: [amount, stage].filter(Boolean).join(' '),
+        round: [amount, articleStage].filter(Boolean).join(' '),
         location: '',
         hooks: headline ? [{ text: headline, url }] : [],
         // Checked by the app against the page's own text, so no `readBy`.
