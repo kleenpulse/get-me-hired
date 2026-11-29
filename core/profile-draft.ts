@@ -8,9 +8,13 @@
 //   - Every role, skill, place, time zone and background fact must be copied
 //     from the text. One that isn't found there, as a whole phrase, is left out
 //     and counted, never shown.
-//   - A proof link must be an http or https address that the document holds,
-//     in its text or among its links. Its line is kept only when it is in the
-//     text too.
+//   - A proof link must be an http or https address that the document holds
+//     whole, among its links or as a word of its text, never a part of a longer
+//     address or of an email address. The link kept is the document's own, as
+//     written there. Its line is kept only when it is in the text too.
+//   - These checks show that each value is printed in the document, not that
+//     it is the right label: the role "CEO" passes on "Worked with the CEO."
+//     So the user reviews every field before it is saved.
 //   - Only facts are drafted. The pay floor, relocation, visa needs, domains,
 //     stages and what to skip are the user's wishes, which no document states,
 //     so the user fills them in.
@@ -81,19 +85,26 @@ export function plainText(text: string): string {
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
+const isWordChar = (char: string | undefined) => char !== undefined && WORD_CHAR.test(char);
+
 /**
  * True when `phrase` is in `plainHaystack` as a whole phrase: "Go" is not
- * found inside "Google". `plainHaystack` must already be `plainText`.
+ * found inside "Google", "C" inside "C++" or "C#", or "Node" and "js" inside
+ * "Node.js". `plainHaystack` must already be `plainText`.
  */
 export function holdsPhrase(plainHaystack: string, phrase: string): boolean {
   const needle = plainText(phrase);
   if (!needle) return false;
+  const startsWord = isWordChar(needle[0]);
+  const endsWord = isWordChar(needle[needle.length - 1]);
   for (let at = plainHaystack.indexOf(needle); at >= 0; at = plainHaystack.indexOf(needle, at + 1)) {
-    const before = plainHaystack[at - 1] ?? '';
-    const after = plainHaystack[at + needle.length] ?? '';
-    const startsWord = WORD_CHAR.test(needle[0] ?? '');
-    const endsWord = WORD_CHAR.test(needle[needle.length - 1] ?? '');
-    if ((!startsWord || !WORD_CHAR.test(before)) && (!endsWord || !WORD_CHAR.test(after))) return true;
+    const end = at + needle.length;
+    const before = plainHaystack[at - 1];
+    const after = plainHaystack[end];
+    // A dot between two word characters joins them, as in "Node.js"; "+" and "#" end a name, as in "C++".
+    const joinedBefore = isWordChar(before) || (before === '.' && isWordChar(plainHaystack[at - 2]));
+    const joinedAfter = isWordChar(after) || after === '+' || after === '#' || (after === '.' && isWordChar(plainHaystack[end + 1]));
+    if ((!startsWord || !joinedBefore) && (!endsWord || !joinedAfter)) return true;
   }
   return false;
 }
@@ -121,6 +132,29 @@ function bareAddress(href: string): string {
     .replace(/^https?:\/\//, '')
     .replace(/^www\./, '')
     .replace(/\/+$/, '');
+}
+
+/** A host whose last part is a name, not a number: "2.2" and "1.5" in a CV are not addresses. */
+const NAMED_HOST = /\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/;
+
+/**
+ * Every web address the document holds, keyed by `bareAddress`: its links, then
+ * each word of its text that reads as one on its own, with the punctuation
+ * around it taken off. A part of an address ("quill.example" in
+ * "ada@quill.example" or "sub.quill.example/work") is not an address it holds.
+ */
+export function documentAddresses(document: DocumentText): Map<string, string> {
+  const addresses = new Map<string, string>();
+  const add = (href: string | null) => {
+    if (href && !addresses.has(bareAddress(href))) addresses.set(bareAddress(href), href);
+  };
+  for (const link of document.links) add(webAddress(link));
+  for (const word of document.text.split(/[\s|·•]+/)) {
+    const token = word.replace(/^[([<"'“‘]+/, '').replace(/[)\]>"'”’.,;:!?]+$/, '');
+    const href = webAddress(token);
+    if (href && NAMED_HOST.test(new URL(href).hostname)) add(href);
+  }
+  return addresses;
 }
 
 interface Answer {
@@ -166,15 +200,16 @@ export function checkDraft(answer: Answer, document: DocumentText): Omit<Profile
     return '';
   };
 
-  const linked = new Set(document.links.map((link) => webAddress(link)).filter((href) => href !== null).map(bareAddress));
+  const held = documentAddresses(document);
   const proofLinks: ProofLink[] = [];
   const seenLinks = new Set<string>();
   for (const { url, line } of answer.proofLinks) {
-    const href = webAddress(url);
-    const bare = href ? bareAddress(href) : '';
-    if (href && seenLinks.has(bare)) continue;
-    const held = href !== null && (linked.has(bare) || holdsPhrase(haystack, bare));
-    if (!held || href.length > MAX_VALUE || proofLinks.length >= LIMITS.proofLinks) {
+    const asked = webAddress(url);
+    const bare = asked ? bareAddress(asked) : '';
+    if (asked && seenLinks.has(bare)) continue;
+    // The model's address is only a key: the link kept is the document's own, as it is written there.
+    const href = asked ? held.get(bare) : undefined;
+    if (!href || href.length > MAX_VALUE || proofLinks.length >= LIMITS.proofLinks) {
       leave('proofLinks');
       continue;
     }
