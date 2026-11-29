@@ -1069,6 +1069,16 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
    Not measured yet: Google models (the account ran out of credit first), Claude with search, and the cost and yield of a whole hunt (question 2).
 
+   **Firecrawl with a real key, 2026-11-29: passes check (a).** A page served from `http://localhost:5183` in Chrome called Firecrawl's v2 API with a real free-plan key (`bun run spike`, section 5; `spike/firecrawl.ts`). Every answer was readable, with status 200. Its preflight answers `Access-Control-Allow-Origin: *` for any origin, the production address included (checked with no key), so the result holds beyond localhost.
+
+   | Request | Result | Credits |
+   |---|---|---|
+   | `GET /v2/team/credit-usage` | Readable: remaining credits, plan credits and the billing period | 0 |
+   | `POST /v2/scrape` of a funding listing, `formats: ["markdown", "links"]` | 1.0 s. 8,074 characters of markdown holding 81 inline links, a `links` list of 24 absolute URLs, and 18 full printed dates. `metadata` carries `statusCode`, `creditsUsed`, `cacheState` and `cachedAt` | 1 |
+   | `POST /v2/search`, 3 results, past day (`tbs: "qdr:d"`) | 1.4 s. Each result has `url`, `title`, `description` and `position`; the answer carries `creditsUsed` | 2 |
+
+   What it means for the build: a Firecrawl scrape gives the app the page itself, as text with each item's own link beside it. So the funding stage can check company, round, date and link in code (the gap in finding 12 below), with any AI provider, not only Gemini. `cacheState` means Firecrawl may answer from a cached copy: the app must set how old a copy it accepts (`maxAge`). A scrape costs 1 credit and a search about 2 per 3 results, so FR-4.13's cost note needs Firecrawl credits as well as model tokens.
+
    **What these runs mean for the build:**
 
    1. **A tool and JSON output don't mix in one call.** With a search or fetch tool in the request, 5 of 6 runs didn't return the JSON that was asked for. In the 2 runs where the raw answer was kept, the model had answered in plain sentences. The fix is two calls: one with the tool that answers in text, then one with no tools that turns the text into checked JSON. This also keeps fetched page text away from any call that holds tools (NFR-4). Both free models passed page reading this way.
@@ -1109,7 +1119,7 @@ The welcome screen and the Data screen show: "You decide how to use these contac
    9. **HN needs no search and gave most of the leads,** as in the first live hunt (Appendix A).
    10. **Gemini's rate-limit answer has no `retry-after` header the page can read.** The wait time must come from the answer's body, or fall back to the 10 seconds in AC-4.11.
    11. **Gemini's search tool takes a time range** (a start and an end time), so past-day searches may not need Firecrawl (FR-2.3). This is from the SDK's docs and is untested, because the free tier has no search.
-   12. **Gemini's page reader can't see links** (measured 2026-11-15, in the app's funding stage, on the free tier). It read all 3 listing pages, and named 32 rounds, but gave every item the listing's own address, not the item's. A round seen only on a list fails AC-4.6, so on a free Gemini key the funding stage keeps nothing: 10 calls in 111 seconds, 0 kept. The stage is built and tested, and the app switches it off until a page source that returns links is added, such as Firecrawl, whose browser access with a real key is still unconfirmed. So D13's "funding news at no cost" does not hold yet.
+   12. **Gemini's page reader can't see links** (measured 2026-11-15, in the app's funding stage, on the free tier). It read all 3 listing pages, and named 32 rounds, but gave every item the listing's own address, not the item's. A round seen only on a list fails AC-4.6, so on a free Gemini key the funding stage keeps nothing: 10 calls in 111 seconds, 0 kept. The stage is built and tested, and the app switches it off until a page source that returns links is added, such as Firecrawl, whose browser access with a real key was confirmed on 2026-11-29 (above). So D13's "funding news at no cost" does not hold yet.
 
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?

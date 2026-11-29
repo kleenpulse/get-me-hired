@@ -11,6 +11,7 @@
 // sdk-probe.ts.
 
 import { runKeyedChecks, type CheckOptions, type CheckResult } from './checks';
+import { runFirecrawlChecks, type FirecrawlReport } from './firecrawl';
 import { runFreeHunt, type HuntReport, type HuntStage } from './hunt';
 import { PROVIDER_NAMES, providerKey, snippet, type ProviderId } from './keys';
 import { runSdkChecks, type SdkResult } from './sdk-probe';
@@ -223,6 +224,8 @@ declare global {
     runSpikeChecks?: typeof runChecks;
     spikeHunt?: HuntReport;
     runSpikeHunt?: typeof runHunt;
+    spikeFirecrawl?: FirecrawlReport;
+    runSpikeFirecrawl?: typeof runFirecrawl;
   }
 }
 
@@ -300,8 +303,19 @@ async function runHunt(stages?: HuntStage[]): Promise<HuntReport> {
   }
 }
 
+async function runFirecrawl(): Promise<FirecrawlReport> {
+  const output = document.querySelector('#firecrawl-report');
+  if (output) output.textContent = 'Running…';
+  const report = await runFirecrawlChecks();
+  window.spikeFirecrawl = report;
+  if (output) output.textContent = JSON.stringify(report, null, 2);
+  return report;
+}
+
 window.runSpikeChecks = runChecks;
 window.runSpikeHunt = runHunt;
+window.runSpikeFirecrawl = runFirecrawl;
+document.querySelector('#run-firecrawl')?.addEventListener('click', () => void runFirecrawl());
 document.querySelector('#run-hunt')?.addEventListener('click', () => void runHunt());
 document.querySelector('#run')?.addEventListener('click', () => void run());
 document.querySelector('#run-checks')?.addEventListener('click', () => void runChecks());

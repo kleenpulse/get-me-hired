@@ -95,6 +95,15 @@
     </p>
     <button id="run-hunt" type="button">Run the free hunt</button>
     <pre id="hunt-report" role="status"></pre>
+
+    <h2>5. Firecrawl with a real key</h2>
+    <p class="note">
+      FRD §19 question 1 and FR-2.3: can this page read a successful Firecrawl answer, and does a scrape return the
+      page's links? Needs <code>FIRECRAWL_API_KEY</code>. Spends about 3 free-plan credits: one scrape and one
+      search of 3 results. Shows shapes and counts only, never page text.
+    </p>
+    <button id="run-firecrawl" type="button">Run the Firecrawl checks</button>
+    <pre id="firecrawl-report" role="status"></pre>
     <script type="module" src="./probe.ts"></script>
   </body>
 </html>
