@@ -1323,6 +1323,22 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
        What it shows: the draft works on the free tier, and code checks that each value is printed in the text. It can't tell a wrong label from a right one: the role "CEO" would pass on "Worked with the CEO." Nor can it catch an instruction in the document whose words are printed there too: "Kubernetes expert" would have passed, since the document holds it. The document is the user's own and every field is shown for review before it is saved (FR-3.2), so this is a limit to state, not a hole. Pay floor, relocation, visa needs, domains, stages and what to skip are wishes no CV states, so they aren't drafted. The screen, the PDF reader and the portfolio URL are not built yet.
 
+    14. **The three job APIs answer a real page** (measured 2026-11-30, the CV half's spike, FRD §17). One public board on each, the same boards as RESEARCH §7.2, read with plain `GET`s and no key: a few requests each from the terminal, then the same calls from a page on `http://localhost:5174` (the dev server, so no Content Security Policy) in Chrome 158. Only shapes, sizes and headers were kept: no company, person or posting text.
+
+       | | Greenhouse | Ashby | Lever |
+       |---|---|---|---|
+       | One job | `GET boards-api.greenhouse.io/v1/boards/{token}/jobs/{id}`: 200, about 10 KB | No call for one job: `GET api.ashbyhq.com/posting-api/job-board/{board}?includeCompensation=true` returns the whole board, 3.3 MB for 183 jobs, 3.4 s in the page | `GET api.lever.co/v0/postings/{company}/{id}`: 200, about 12 KB |
+       | From the page | Read, 1.3 s | Read, 3.4 s | Read, 1.9 s |
+       | `access-control-allow-origin` | `*` (also `allow-methods: GET`, `max-age: 7200`) | `*` | The caller's own origin echoed back for one job, `*` for the list |
+       | A job that isn't there | 404, JSON, readable from the page | 404 for a missing board, 9 bytes of plain text, not JSON | 404, JSON, readable from the page |
+       | Rate-limit headers | None | None | None |
+       | Caching | `max-age=0, private` | `public, max-age=60` | None sent |
+       | Fields for the brief | `title`, `location.name`, `content` (HTML, entity-encoded, so it must be decoded, then cleaned: AC-12.2), `absolute_url`, `first_published`, `updated_at` | `title`, `location`, `isRemote`, `workplaceType`, `descriptionPlain`, `descriptionHtml`, `publishedAt`, `jobUrl` (`jobs.ashbyhq.com/{board}/{uuid}`), `compensation` | `text`, `categories`, `descriptionPlain`, `lists` (requirements and so on), `additionalPlain`, `workplaceType`, `salaryRange`, `hostedUrl`, `createdAt` |
+
+       Lever's EU host (`api.eu.lever.co`) answered 404, as JSON readable from the page, for the job on the US host. A link's host decides which API to call (§11.9).
+
+       What it shows: a static page can read a job from all three with no server, as RESEARCH §7.2 expected from its terminal check. Link intake should plan for three things. Ashby can be slow and large, since the whole board comes down to find one job, so the read needs a size cap and a "Reading the job…" state. A missing job reads differently on each, and on Ashby isn't JSON, so the "say why, offer the paste box" path (FR-12.2) must not assume JSON. No board sends a rate limit, so the app should keep to one read per link pasted. Lever echoing the origin, where its docs say "from your company's domains", may change; the paste box stays the fallback. Not done: the same page test in Firefox and Safari, and the deployed site with its Content Security Policy, whose allow-list for these four hosts is still to be added when link intake is built (§11.9).
+
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?
 4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.

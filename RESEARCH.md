@@ -156,7 +156,7 @@ Checked 2026-11-29 with a `GET` carrying an `Origin` header from another site:
 
 All three answer any origin. Lever's docs say cross-origin calls are allowed "from your company's domains", which is narrower than what the server sent, so this may change.
 
-Limit: this was a header check from a terminal, not a call from a page. It must be repeated in a real browser, in Chrome, Firefox and Safari (FRD §17, spike).
+Limit: this was a header check from a terminal, not a call from a page. It must be repeated in a real browser, in Chrome, Firefox and Safari (FRD §17, spike). Repeated from a page in Chrome 158 on 2026-11-30: all three were read (FRD §19 finding 14). Firefox and Safari are still to do.
 
 ### 7.3 Everything else
 
