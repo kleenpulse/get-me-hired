@@ -54,7 +54,8 @@ export interface DroppedLead {
  *
  * `later-stage` is counted on the listing, or at the article for a round the
  * listing named no stage for. `no-stage`: neither the listing nor its article
- * named one.
+ * named one. `stale` is counted on the listing, or at the article when the date
+ * it prints is more than 14 days old (and the round is dropped as stale too).
  */
 export const FUNDING_SKIPS = [
   'company-not-in-text',
