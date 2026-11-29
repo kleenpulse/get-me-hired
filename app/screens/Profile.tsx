@@ -245,13 +245,26 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
   const [note, setNote] = useState<CvNote | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const sendButton = useRef<HTMLButtonElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const chooseButton = useRef<HTMLButtonElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const control = useRef<AbortController | null>(null);
+  const lastStep = useRef<CvStep['kind']>('idle');
 
   // A call still running when the screen goes away is stopped, and nothing is added.
   useEffect(() => () => control.current?.abort(), []);
-  // The ask takes focus, so a keyboard user lands on the choice it needs.
+  // Each step unmounts the button that started it, so focus moves to the next one a keyboard
+  // user needs: Send when the ask opens, Stop while it works, then back to the file button.
+  // After No, `decline` has already moved focus to the five questions, so it stays there.
   useEffect(() => {
+    const from = lastStep.current;
+    lastStep.current = step.kind;
     if (step.kind === 'ask') sendButton.current?.focus();
+    else if (step.kind === 'working') stopButton.current?.focus();
+    else if (step.kind === 'idle' && (from === 'working' || from === 'reading')) {
+      // The file button is disabled while the keys are locked or the browser is offline.
+      (chooseButton.current?.disabled ? title.current : chooseButton.current)?.focus();
+    }
   }, [step.kind]);
 
   const provider = data.settings.provider;
@@ -308,7 +321,7 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
 
   return (
     <Card aria-labelledby="cv-title" className="flex flex-col gap-3">
-      <h2 id="cv-title" className="type-card-title">
+      <h2 ref={title} id="cv-title" tabIndex={-1} className="type-card-title">
         {c.title}
       </h2>
       <p className="max-w-[68ch] type-body">{c.body}</p>
@@ -341,11 +354,13 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
           <StatusPill dot pulsing>
             {c.working(name)}
           </StatusPill>
-          <Button onClick={() => step.controller.abort()}>{c.stop}</Button>
+          <Button ref={stopButton} onClick={() => step.controller.abort()}>
+            {c.stop}
+          </Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          <Button icon={FileText} disabled={blocked !== null || step.kind === 'reading'} onClick={() => fileInput.current?.click()}>
+          <Button ref={chooseButton} icon={FileText} disabled={blocked !== null || step.kind === 'reading'} onClick={() => fileInput.current?.click()}>
             {step.kind === 'reading' ? c.reading : c.choose}
           </Button>
           {blocked && <p className="min-w-0 flex-1 basis-56 text-ink-2 type-small">{blocked}</p>}

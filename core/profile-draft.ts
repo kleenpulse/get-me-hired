@@ -126,7 +126,7 @@ export function webAddress(value: string): string | null {
 }
 
 /** An address with its scheme, `www.` and trailing slash taken off, to compare two ways of writing it. */
-function bareAddress(href: string): string {
+export function bareAddress(href: string): string {
   return href
     .toLowerCase()
     .replace(/^https?:\/\//, '')
