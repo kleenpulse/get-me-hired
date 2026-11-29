@@ -1,0 +1,367 @@
+// The fact bank, `bank.json` (FRD §6.11, §11.6): every true thing a CV may say
+// about the user. A CV line needs a fact behind it (principle 8), so this file is
+// what the CV half reads from and never writes into on its own.
+//
+// Reading follows §11.4: an older `version` is read, a newer one is refused with
+// its number, and a field this app doesn't know is kept as it is and listed, never
+// dropped in silence. Writing gives the same bytes for the same bank (AC-16.4),
+// with the fields in the order of §11.6.
+
+export const BANK_VERSION = 1;
+
+export interface PersonLink {
+  label: string;
+  url: string;
+  /** The text printed on the CV, such as "github.com/example". */
+  show: string;
+}
+
+export interface Person {
+  name: string;
+  email: string;
+  phone: string;
+  place: string;
+  timeZone: string;
+  overlap: string;
+  workStatus: string;
+  yearsOfExperience: number;
+  links: PersonLink[];
+}
+
+export interface Summary {
+  id: string;
+  text: string;
+  factIds: string[];
+}
+
+export const ROLE_KINDS = ['employee', 'contract', 'client', 'own'] as const;
+export type RoleKind = (typeof ROLE_KINDS)[number];
+
+export interface Role {
+  id: string;
+  employer: string;
+  title: string;
+  /** `YYYY-MM`. */
+  start: string;
+  /** `YYYY-MM`, or "present". */
+  end: string;
+  kind: RoleKind;
+  stack: string[];
+  link?: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  tagline: string;
+  link?: string;
+  /** The repository's address. */
+  source?: string;
+  date?: string;
+  stack: string[];
+}
+
+export const FACT_SOURCES = ['portfolio', 'cv', 'profile', 'self'] as const;
+export type FactSource = (typeof FACT_SOURCES)[number];
+
+export interface Fact {
+  id: string;
+  /** A role id or a project id. */
+  parent: string;
+  /** The master wording. */
+  text: string;
+  skills: string[];
+  /** As written in `text`, such as "212". */
+  numbers: string[];
+  /** Where the fact came from. `ref` is a file path or a note. */
+  from: { kind: FactSource; ref: string };
+  /** A public address that proves it. */
+  proof?: string;
+  flags: { alwaysShow?: boolean; notForCv?: boolean };
+  /** Position under its parent. */
+  order: number;
+}
+
+export const SKILL_GROUPS = ['language', 'framework', 'tool', 'platform', 'practice'] as const;
+export type SkillGroup = (typeof SKILL_GROUPS)[number];
+
+export interface Skill {
+  name: string;
+  aliases: string[];
+  group: SkillGroup;
+  factIds: string[];
+}
+
+export interface Education {
+  school: string;
+  field: string;
+  degree: string;
+  start: string;
+  end: string;
+}
+
+export interface Bank {
+  version: typeof BANK_VERSION;
+  person: Person;
+  /** The only headlines a CV may use. */
+  headlines: string[];
+  summaries: Summary[];
+  roles: Role[];
+  projects: Project[];
+  facts: Fact[];
+  skills: Skill[];
+  education: Education[];
+  awards: { text: string; year: string }[];
+  voice: { avoid: string[]; maxChars: number; samples: string[] };
+}
+
+export function emptyBank(): Bank {
+  return {
+    version: BANK_VERSION,
+    person: { name: '', email: '', phone: '', place: '', timeZone: '', overlap: '', workStatus: '', yearsOfExperience: 0, links: [] },
+    headlines: [],
+    summaries: [],
+    roles: [],
+    projects: [],
+    facts: [],
+    skills: [],
+    education: [],
+    awards: [],
+    voice: { avoid: [], maxChars: 0, samples: [] },
+  };
+}
+
+export type BankRead =
+  /** `unknown`: the paths of fields this app doesn't know. They are kept, and written back. */
+  | { kind: 'ok'; bank: Bank; unknown: string[] }
+  /** Written by a newer app (§11.4): refused, never read in part. */
+  | { kind: 'newer'; version: number }
+  /** Not a bank this app can read: each problem names the path of a field. */
+  | { kind: 'invalid'; problems: string[] };
+
+type Json = Record<string, unknown>;
+type Check = (value: unknown, path: string) => void;
+
+const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The fields of each object, in the order they are written. `?` marks an
+ * optional one. Anything else on an object is unknown: kept and listed.
+ */
+const SHAPES = {
+  bank: ['version', 'person', 'headlines', 'summaries', 'roles', 'projects', 'facts', 'skills', 'education', 'awards', 'voice'],
+  person: ['name', 'email', 'phone', 'place', 'timeZone', 'overlap', 'workStatus', 'yearsOfExperience', 'links'],
+  link: ['label', 'url', 'show'],
+  summary: ['id', 'text', 'factIds'],
+  role: ['id', 'employer', 'title', 'start', 'end', 'kind', 'stack', 'link?'],
+  project: ['id', 'name', 'tagline', 'link?', 'source?', 'date?', 'stack'],
+  fact: ['id', 'parent', 'text', 'skills', 'numbers', 'from', 'proof?', 'flags', 'order'],
+  from: ['kind', 'ref'],
+  flags: ['alwaysShow?', 'notForCv?'],
+  skill: ['name', 'aliases', 'group', 'factIds'],
+  education: ['school', 'field', 'degree', 'start', 'end'],
+  award: ['text', 'year'],
+  voice: ['avoid', 'maxChars', 'samples'],
+} as const;
+
+type ShapeName = keyof typeof SHAPES;
+
+const fieldName = (field: string) => field.replace(/\?$/, '');
+
+/** Checks a whole bank. Collects every problem and every unknown field, so one read can name them all. */
+function inspect(value: Json): { problems: string[]; unknown: string[] } {
+  const problems: string[] = [];
+  const unknown: string[] = [];
+  const problem = (path: string, what: string) => problems.push(`${path}: ${what}`);
+
+  const string: Check = (v, path) => {
+    if (typeof v !== 'string') problem(path, 'must be text');
+  };
+  const number: Check = (v, path) => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) problem(path, 'must be a number');
+  };
+  const boolean: Check = (v, path) => {
+    if (typeof v !== 'boolean') problem(path, 'must be true or false');
+  };
+  const oneOf =
+    (allowed: readonly string[]): Check =>
+    (v, path) => {
+      if (typeof v !== 'string' || !allowed.includes(v)) problem(path, `must be one of ${allowed.join(', ')}`);
+    };
+  const list =
+    (item: Check): Check =>
+    (v, path) => {
+      if (!Array.isArray(v)) return problem(path, 'must be a list');
+      v.forEach((entry, index) => item(entry, `${path}[${index}]`));
+    };
+  const object =
+    (shape: ShapeName, fields: Record<string, Check>): Check =>
+    (v, path) => {
+      if (!isObject(v)) return problem(path, 'must be an object');
+      const known = new Set(SHAPES[shape].map(fieldName));
+      for (const key of Object.keys(v)) if (!known.has(key)) unknown.push(`${path}.${key}`);
+      for (const field of SHAPES[shape]) {
+        const name = fieldName(field);
+        const optional = field.endsWith('?');
+        if (!(name in v)) {
+          if (!optional) problem(`${path}.${name}`, 'is missing');
+          continue;
+        }
+        fields[name]?.(v[name], `${path}.${name}`);
+      }
+    };
+
+  const strings = list(string);
+  const month: Check = (v, path) => {
+    if (typeof v !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(v)) problem(path, 'must be a month, YYYY-MM');
+  };
+  const endMonth: Check = (v, path) => {
+    if (v !== 'present') month(v, path);
+  };
+
+  object('bank', {
+    version: number,
+    person: object('person', {
+      name: string,
+      email: string,
+      phone: string,
+      place: string,
+      timeZone: string,
+      overlap: string,
+      workStatus: string,
+      yearsOfExperience: number,
+      links: list(object('link', { label: string, url: string, show: string })),
+    }),
+    headlines: strings,
+    summaries: list(object('summary', { id: string, text: string, factIds: strings })),
+    roles: list(
+      object('role', {
+        id: string,
+        employer: string,
+        title: string,
+        start: month,
+        end: endMonth,
+        kind: oneOf(ROLE_KINDS),
+        stack: strings,
+        link: string,
+      }),
+    ),
+    projects: list(object('project', { id: string, name: string, tagline: string, link: string, source: string, date: string, stack: strings })),
+    facts: list(
+      object('fact', {
+        id: string,
+        parent: string,
+        text: string,
+        skills: strings,
+        numbers: strings,
+        from: object('from', { kind: oneOf(FACT_SOURCES), ref: string }),
+        proof: string,
+        flags: object('flags', { alwaysShow: boolean, notForCv: boolean }),
+        order: number,
+      }),
+    ),
+    skills: list(object('skill', { name: string, aliases: strings, group: oneOf(SKILL_GROUPS), factIds: strings })),
+    education: list(object('education', { school: string, field: string, degree: string, start: string, end: string })),
+    awards: list(object('award', { text: string, year: string })),
+    voice: object('voice', { avoid: strings, maxChars: number, samples: strings }),
+  })(value, 'bank');
+
+  return { problems, unknown };
+}
+
+/**
+ * How the parts of a bank fit together, once its shape is right: ids are
+ * unique, a fact's parent is a role or a project, every id a summary or a skill
+ * names is a fact, and each number a fact lists is in its text.
+ */
+export function bankProblems(bank: Bank): string[] {
+  const problems: string[] = [];
+  const ids = new Map<string, string>();
+  const claim = (id: string, path: string) => {
+    const first = ids.get(id);
+    if (first) problems.push(`${path}.id: "${id}" is also used by ${first}`);
+    else ids.set(id, path);
+  };
+  bank.roles.forEach((role, index) => claim(role.id, `bank.roles[${index}]`));
+  bank.projects.forEach((project, index) => claim(project.id, `bank.projects[${index}]`));
+  bank.facts.forEach((fact, index) => claim(fact.id, `bank.facts[${index}]`));
+  bank.summaries.forEach((summary, index) => claim(summary.id, `bank.summaries[${index}]`));
+
+  const parents = new Set([...bank.roles.map((role) => role.id), ...bank.projects.map((project) => project.id)]);
+  const facts = new Set(bank.facts.map((fact) => fact.id));
+  bank.facts.forEach((fact, index) => {
+    if (!parents.has(fact.parent)) problems.push(`bank.facts[${index}].parent: "${fact.parent}" is not a role or a project`);
+    fact.numbers.forEach((number, at) => {
+      if (!fact.text.includes(number)) problems.push(`bank.facts[${index}].numbers[${at}]: "${number}" is not in the fact's text`);
+    });
+  });
+  const factRefs = (list: string[], path: string) =>
+    list.forEach((id, at) => {
+      if (!facts.has(id)) problems.push(`${path}[${at}]: "${id}" is not a fact`);
+    });
+  bank.summaries.forEach((summary, index) => factRefs(summary.factIds, `bank.summaries[${index}].factIds`));
+  bank.skills.forEach((skill, index) => factRefs(skill.factIds, `bank.skills[${index}].factIds`));
+
+  const names = new Map<string, string>();
+  bank.skills.forEach((skill, index) => {
+    for (const name of [skill.name, ...skill.aliases]) {
+      const key = name.trim().toLowerCase();
+      const first = names.get(key);
+      if (first) problems.push(`bank.skills[${index}]: "${name}" is also a name of ${first}`);
+      else names.set(key, `bank.skills[${index}]`);
+    }
+  });
+  return problems;
+}
+
+/** Reads `bank.json` (§11.4, §11.6). It never changes what it reads, and never fills in a fact. */
+export function readBank(text: string): BankRead {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { kind: 'invalid', problems: ['bank: is not JSON'] };
+  }
+  if (!isObject(value)) return { kind: 'invalid', problems: ['bank: must be an object'] };
+  const version = value.version;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    return { kind: 'invalid', problems: ['bank.version: must be a whole number from 1'] };
+  }
+  if (version > BANK_VERSION) return { kind: 'newer', version };
+  const { problems, unknown } = inspect(value);
+  if (problems.length > 0) return { kind: 'invalid', problems };
+  const bank = value as unknown as Bank;
+  const links = bankProblems(bank);
+  if (links.length > 0) return { kind: 'invalid', problems: links };
+  return { kind: 'ok', bank, unknown };
+}
+
+/** Puts an object's known fields first, in the order of §11.6, then any unknown ones as they came. */
+function ordered(shape: ShapeName, value: Json, inner: Partial<Record<string, (v: unknown) => unknown>> = {}): Json {
+  const out: Json = {};
+  for (const field of SHAPES[shape]) {
+    const name = fieldName(field);
+    if (name in value) out[name] = inner[name] ? inner[name](value[name]) : value[name];
+  }
+  for (const key of Object.keys(value)) if (!(key in out)) out[key] = value[key];
+  return out;
+}
+
+const each = (shape: ShapeName, inner?: Partial<Record<string, (v: unknown) => unknown>>) => (list: unknown) =>
+  (list as Json[]).map((item) => ordered(shape, item, inner));
+
+/** Writes `bank.json`: the current version, fields in a fixed order, two-space indent, one newline at the end. */
+export function writeBank(bank: Bank): string {
+  const out = ordered('bank', { ...(bank as unknown as Json), version: BANK_VERSION }, {
+    person: (person) => ordered('person', person as Json, { links: each('link') }),
+    summaries: each('summary'),
+    roles: each('role'),
+    projects: each('project'),
+    facts: each('fact', { from: (from) => ordered('from', from as Json), flags: (flags) => ordered('flags', flags as Json) }),
+    skills: each('skill'),
+    education: each('education'),
+    awards: each('award'),
+    voice: (voice) => ordered('voice', voice as Json),
+  });
+  return `${JSON.stringify(out, null, 2)}\n`;
+}
