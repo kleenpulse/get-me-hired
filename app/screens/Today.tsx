@@ -5,6 +5,7 @@ import {
   Banknote,
   BellRing,
   Check,
+  Circle,
   FlaskConical,
   HardDrive,
   Megaphone,
@@ -15,12 +16,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useState } from 'react';
 import { daysBetween } from '@/core/dates';
 import { missingFields } from '@/core/profile';
 import { buildToday, type TodayGroup } from '@/core/ranking';
 import { LeadCard } from '@/components/LeadCard';
-import { Banner, Button, Card, cx, EmptyState, StatusPill, type Icon } from '@/components/ui';
+import { Banner, Button, Card, cx, EmptyState, SignalDot, StatusPill, type Icon } from '@/components/ui';
 import { capAllowsStart, capState, type CapState } from '../cap';
 import { clockTime, usd } from '../format';
 import { anySourceOn } from '../sources';
@@ -44,33 +45,22 @@ const GROUP_ICONS: Record<Filter, Icon> = {
 
 const GROUP_ORDER: TodayGroup[] = ['followup', 'attention', 'post', 'funding', 'community'];
 
-const RING_RADIUS = 24;
-const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
-
-/** The daily counter (FR-6.11): a ring that fills as people are emailed. */
+/**
+ * The daily counter (FR-6.11): a count, with one small square for each person
+ * in the day's target. Counts, never a ring or a percent (DESIGN.md).
+ */
 function Counter({ done, target }: { done: number; target: number }) {
-  const share = target > 0 ? Math.min(1, done / target) : 0;
-  const style = { '--ring-gap': `${RING_LENGTH * (1 - share)}` } as CSSProperties;
   return (
-    <div className="flex items-center gap-3.5">
-      <svg aria-hidden width="56" height="56" viewBox="0 0 56 56" className="-rotate-90 shrink-0" style={style}>
-        <circle cx="28" cy="28" r={RING_RADIUS} fill="none" strokeWidth="4" className="stroke-glass" />
-        <circle
-          cx="28"
-          cy="28"
-          r={RING_RADIUS}
-          fill="none"
-          strokeWidth="4"
-          strokeLinecap="round"
-          strokeDasharray={RING_LENGTH}
-          strokeDashoffset="var(--ring-gap)"
-          className="stroke-foreground transition-[stroke-dashoffset] duration-[600ms] ease-dawn"
-        />
-      </svg>
+    <div className="flex flex-col gap-3">
       <p className="flex flex-col">
-        <span className="type-display tabular">{t.counter(done, target)}</span>
-        <span className="text-ink-2 type-caption">{t.counterCaption}</span>
+        <span className="type-numeral">{t.counter(done, target)}</span>
+        <span className="text-ink-2 type-small">{t.counterCaption}</span>
       </p>
+      <div aria-hidden className="flex flex-wrap gap-1">
+        {Array.from({ length: target }, (_, slot) => (
+          <span key={slot} className={cx('size-2.5 rounded-[3px]', slot < done ? 'bg-foreground' : 'bg-card-nested')} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -95,16 +85,23 @@ function GroupRow({
       aria-pressed={selected}
       onClick={onSelect}
       className={cx(
-        'flex min-h-14 shrink-0 cursor-pointer items-center gap-3 rounded-pill py-1 pr-4 pl-1.5 text-left transition-[background-color,box-shadow] duration-150 ease-dawn lg:w-full',
-        selected ? 'bg-lift elev-lift' : 'hover:bg-glass',
+        'flex min-h-13 shrink-0 cursor-pointer items-center gap-3 rounded-pill py-1 pr-4 pl-1.5 text-left transition-colors duration-150 ease-out-quint lg:w-full',
+        // Selected turns inverse. Inside the Day card that is the ground colour again.
+        selected ? 'on-inverse' : 'hover:bg-card-nested',
       )}
     >
-      <span className={cx('flex size-[46px] shrink-0 items-center justify-center rounded-pill', selected ? 'bg-nested' : 'bg-glass')}>
-        <Glyph size={20} strokeWidth={1.5} aria-hidden />
+      {/* Peach means "check before you act": a follow-up is due. No other group is tinted. */}
+      <span
+        className={cx(
+          'flex size-10 shrink-0 items-center justify-center rounded-pill',
+          filter === 'followup' ? 'on-tint bg-tint-peach-deep' : 'bg-card-nested',
+        )}
+      >
+        <Glyph size={18} strokeWidth={1.75} aria-hidden />
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="type-label">{label}</span>
-        <span className="text-ink-2 type-caption tabular">{t.people(people)}</span>
+        <span className="type-body-strong">{label}</span>
+        <span className="text-ink-2 type-readout">{t.people(people)}</span>
       </span>
     </button>
   );
@@ -114,8 +111,9 @@ function HuntCard({ hunt, onCancel }: { hunt: HuntState; onCancel: () => void })
   const h = strings.hunt;
   const progress = hunt.progress;
   return (
-    <Card tone="slate" aria-labelledby="hunt-title" className="flex flex-col gap-4">
-      <h2 id="hunt-title" className="type-title">
+    <Card aria-labelledby="hunt-title" className="flex flex-col gap-4">
+      <h2 id="hunt-title" className="flex items-center gap-2 type-card-title">
+        <SignalDot pulsing />
         {hunt.sample ? h.sampleTitle : h.title}
       </h2>
 
@@ -123,32 +121,37 @@ function HuntCard({ hunt, onCancel }: { hunt: HuntState; onCancel: () => void })
       <ol aria-live="polite" className="flex flex-col gap-2">
         {(progress?.steps ?? []).map((step) => (
           <li key={step.id} className="flex items-center gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-pill bg-lift">
-              {step.state === 'done' && <Check size={16} strokeWidth={1.5} aria-hidden />}
-              {step.state === 'failed' && <X size={16} strokeWidth={1.5} aria-hidden />}
-              {step.state === 'running' && <span aria-hidden className="size-2 animate-fresh-dot rounded-pill bg-signal" />}
-              {step.state === 'waiting' && <span aria-hidden className="size-3 rounded-pill border border-ink-3" />}
-              {step.state === 'skipped' && <Minus size={16} strokeWidth={1.5} aria-hidden />}
+            <span
+              className={cx(
+                'flex size-8 shrink-0 items-center justify-center rounded-pill',
+                step.state === 'done' && 'on-tint bg-tint-lime-deep',
+                step.state === 'failed' && 'on-tint bg-tint-rose-deep',
+                step.state !== 'done' && step.state !== 'failed' && 'bg-card-nested',
+              )}
+            >
+              {step.state === 'done' && <Check size={16} strokeWidth={1.75} aria-hidden />}
+              {step.state === 'failed' && <X size={16} strokeWidth={1.75} aria-hidden />}
+              {step.state === 'running' && <SignalDot pulsing />}
+              {step.state === 'waiting' && <Circle size={14} strokeWidth={1.75} aria-hidden className="text-ink-3" />}
+              {step.state === 'skipped' && <Minus size={16} strokeWidth={1.75} aria-hidden />}
             </span>
-            <span className="min-w-0 flex-1 type-label">
+            <span className="min-w-0 flex-1 type-body-strong">
               {h.steps[step.id]}
               <span className="sr-only">. {h.stepStates[step.state]}</span>
             </span>
             {step.state === 'skipped' && step.skipReason && (
-              <span className="rounded-pill bg-glass px-2.5 py-1 text-ink-2 type-caption">{h.skipReasons[step.skipReason]}</span>
+              <span className="rounded-pill bg-card-nested px-2.5 py-1 text-ink-2 type-readout">{h.skipReasons[step.skipReason]}</span>
             )}
             {step.count !== null && (
-              <span className="rounded-pill bg-glass px-2.5 py-1 type-caption tabular">{h.stepCount(step.count)}</span>
+              <span className="rounded-pill bg-card-nested px-2.5 py-1 type-readout">{h.stepCount(step.count)}</span>
             )}
           </li>
         ))}
       </ol>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="type-label tabular">{h.tally(progress?.kept ?? 0, progress?.dropped ?? 0)}</p>
-        <Button onClick={onCancel} className="bg-glass">
-          {h.cancel}
-        </Button>
+        <p className="type-readout">{h.tally(progress?.kept ?? 0, progress?.dropped ?? 0)}</p>
+        <Button onClick={onCancel}>{h.cancel}</Button>
       </div>
     </Card>
   );
@@ -227,9 +230,10 @@ export function Today() {
     <div className="grid grid-cols-[minmax(0,1fr)] gap-gutter lg:grid-cols-4 lg:items-start">
       <h1 className="sr-only">{t.title}</h1>
 
-      <Card tone="dawn" as="aside" aria-label={t.title} className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-gutter lg:order-last">
+      {/* The Day card: the one inverse card on the screen. */}
+      <Card tone="inverse" as="aside" aria-label={t.title} className="flex min-w-0 flex-col gap-5 lg:sticky lg:top-6 lg:order-last">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="type-title">{t.title}</h2>
+          <h2 className="type-card-title">{t.title}</h2>
           {hunt.running ? (
             <StatusPill dot pulsing>
               {t.hunting}
@@ -240,8 +244,6 @@ export function Today() {
         </div>
 
         <Counter done={list.done.emailed} target={dailyTarget} />
-
-        <span aria-hidden className="h-px bg-hairline" />
 
         <div role="group" aria-label={t.groupsLabel} className="-mx-1.5 flex gap-2 overflow-x-auto px-1.5 py-1 [scrollbar-width:none] lg:flex-col lg:overflow-visible [&::-webkit-scrollbar]:hidden">
           <GroupRow filter="all" label={t.all} people={totalPeople} selected={filter === 'all'} onSelect={() => setFilter('all')} />
@@ -268,7 +270,7 @@ export function Today() {
           >
             {sampleMode ? t.runSampleHunt : t.runHunt}
           </Button>
-          <p id="hunt-note" className="text-ink-2 type-caption">
+          <p id="hunt-note" className="text-ink-2 type-small">
             {sampleMode
               ? t.sampleHuntNote
               : missing.length > 0
@@ -284,7 +286,7 @@ export function Today() {
                     : t.huntReady}
           </p>
           {cap && (
-            <p id="hunt-cost" className={cx('type-caption', capOk ? 'text-ink-2' : 'text-foreground')}>
+            <p id="hunt-cost" className={cx('type-small', capOk ? 'text-ink-2' : 'text-foreground')}>
               {capNote(cap)}
             </p>
           )}
@@ -306,7 +308,7 @@ export function Today() {
               action={
                 <Link
                   to="history"
-                  className="inline-flex min-h-11 items-center rounded-pill bg-glass px-4 no-underline type-label hover:brightness-95"
+                  className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
                 >
                   {strings.hunt.seeReport}
                 </Link>
@@ -334,7 +336,7 @@ export function Today() {
             >
               <span className="flex flex-col gap-1">
                 <span>{t.interrupted.body(interruptedHunt.leads.length, interruptedHunt.chargedUsd === null ? null : usd(interruptedHunt.chargedUsd))}</span>
-                <span className="text-ink-2 type-caption">{t.interrupted.note}</span>
+                <span className="text-ink-2 type-small">{t.interrupted.note}</span>
               </span>
             </Banner>
           </div>
@@ -346,7 +348,7 @@ export function Today() {
             action={
               <Link
                 to="data"
-                className="inline-flex min-h-11 items-center rounded-pill bg-glass px-4 no-underline type-label hover:brightness-95"
+                className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
               >
                 {strings.data.backup.reminderAction}
               </Link>
@@ -370,7 +372,7 @@ export function Today() {
               <div className="flex flex-wrap justify-center gap-2">
                 <Link
                   to="profile"
-                  className="inline-flex min-h-[46px] items-center rounded-pill bg-nested px-5 no-underline type-label hover:brightness-95"
+                  className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
                 >
                   {t.empty.noProfile.action}
                 </Link>
@@ -389,7 +391,7 @@ export function Today() {
               <div className="flex flex-wrap justify-center gap-2">
                 <Link
                   to="settings"
-                  className="inline-flex min-h-[46px] items-center rounded-pill bg-nested px-5 no-underline type-label hover:brightness-95"
+                  className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
                 >
                   {t.empty.first.settings}
                 </Link>
@@ -407,7 +409,7 @@ export function Today() {
             action={
               <Link
                 to="profile"
-                className="inline-flex min-h-[46px] items-center rounded-pill bg-nested px-5 no-underline type-label hover:brightness-95"
+                className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
               >
                 {t.empty.nothingYet.action}
               </Link>
@@ -427,7 +429,7 @@ export function Today() {
             action={
               <Link
                 to="board"
-                className="inline-flex min-h-[46px] items-center rounded-pill bg-nested px-5 no-underline type-label hover:brightness-95"
+                className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
               >
                 {t.empty.done.action}
               </Link>
@@ -452,7 +454,7 @@ export function Today() {
           </ol>
         )}
 
-        {list.leftOut > 0 && filter === 'all' && <p className="px-2 text-ink-2 type-caption">{t.leftOut(list.leftOut)}</p>}
+        {list.leftOut > 0 && filter === 'all' && <p className="px-2 text-ink-2 type-small">{t.leftOut(list.leftOut)}</p>}
       </div>
     </div>
   );

@@ -6,7 +6,7 @@
 import { TriangleAlert } from 'lucide-react';
 import { Component, type ReactNode } from 'react';
 import { strings } from '@/app/strings';
-import { Button, Card } from './ui';
+import { Button, Card, IconTile } from './ui';
 
 interface Props {
   /** When this changes (the route), a failed screen gets another try. */
@@ -30,8 +30,8 @@ export class ScreenBoundary extends Component<Props, { failed: boolean; key: str
     if (!this.state.failed) return this.props.children;
     const t = strings.errors.screen;
     return (
-      <Card role="alert" className="flex max-w-[560px] flex-col gap-3">
-        <TriangleAlert size={24} strokeWidth={1.5} aria-hidden />
+      <Card tone="rose" role="alert" className="flex max-w-[560px] flex-col gap-3">
+        <IconTile icon={TriangleAlert} className="bg-tint-rose-deep" />
         <h1 className="type-title">{t.title}</h1>
         <p className="max-w-[68ch] type-body">{t.body}</p>
         <div>

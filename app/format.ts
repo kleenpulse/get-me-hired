@@ -52,7 +52,10 @@ export function whyLine(reason: TodayReason, lead: Lead, today: string, nowMs: n
   return [strings.lead.why.group[reason.group], age, strings.lead.tier(reason.tier)].join(' · ');
 }
 
-/** The freshness ring: how much of the lead's window is left, from 1 (just found) to 0 (FRD design). */
+/**
+ * How fresh a lead is: how much of its window is left, from 1 (just found) to 0, or `null` when its
+ * age is unknown. A fresh post has the `signal` tone: the lead tile shows the signal dot for it.
+ */
 export function freshness(lead: Lead, nowMs: number): { left: number | null; tone: 'signal' | 'ink' } {
   const hours = ageHours(lead, nowMs);
   const group = newGroupOf(lead);

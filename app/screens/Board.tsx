@@ -72,9 +72,10 @@ function Tile({
       }}
       onDragEnd={() => onDragChange(null)}
       className={cx(
-        'flex flex-col gap-2.5 rounded-tile bg-lift p-3.5',
+        // A tile holds its own menu, so it takes the ground colour inside the column's card.
+        'flex flex-col gap-2.5 rounded-tile bg-background p-3.5',
         canDrag && 'cursor-grab active:cursor-grabbing',
-        dragging && 'opacity-60 elev-lift',
+        dragging && 'opacity-60',
       )}
     >
       <div className="flex items-start justify-between gap-2">
@@ -82,30 +83,30 @@ function Tile({
           <button
             type="button"
             onClick={onOpen}
-            className="cursor-pointer text-left underline-offset-4 type-label hover:underline"
+            className="cursor-pointer text-left underline-offset-4 type-body-strong hover:underline"
           >
             {lead.company}
           </button>
-          <span className="text-ink-2 type-caption">{roleText(lead)}</span>
+          <span className="text-ink-2 type-small">{roleText(lead)}</span>
         </div>
         <TierChip tier={lead.tier} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {total > 0 && (
-          <span className="text-ink-2 type-caption tabular">{strings.lead.peopleProgress(emailedCount(lead), total)}</span>
+          <span className="text-ink-2 type-readout">{strings.lead.peopleProgress(emailedCount(lead), total)}</span>
         )}
         {lead.sample && <Tag>{strings.lead.sample}</Tag>}
       </div>
 
       <label className="flex flex-col gap-1">
-        <span className="text-ink-2 type-caption">{strings.lead.moveTo}</span>
+        <span className="text-ink-2 type-small">{strings.lead.moveTo}</span>
         <select
           name="status"
           aria-label={strings.lead.moveToFor(lead.company)}
           value={lead.status}
           onChange={(event) => onMove(event.target.value as LeadStatus)}
-          className="min-h-11 cursor-pointer rounded-pill bg-nested px-4 type-label"
+          className="min-h-10 cursor-pointer rounded-pill bg-card-nested px-4 type-body"
         >
           {ALL_STATUSES.map((status) => (
             <option key={status} value={status}>
@@ -118,7 +119,7 @@ function Tile({
   );
 }
 
-const SELECT = 'min-h-11 cursor-pointer rounded-pill bg-nested px-4 type-label';
+const SELECT = 'min-h-10 cursor-pointer rounded-pill bg-card-nested px-4 type-body';
 
 function FilterSelect<T extends string>({
   label,
@@ -139,7 +140,7 @@ function FilterSelect<T extends string>({
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-ink-2 type-caption">
+      <label htmlFor={id} className="text-ink-2 type-small">
         {label}
       </label>
       <select
@@ -157,7 +158,7 @@ function FilterSelect<T extends string>({
         ))}
       </select>
       {disabledHelp && (
-        <p id={`${id}-why`} className="max-w-56 text-ink-2 type-caption">
+        <p id={`${id}-why`} className="max-w-56 text-ink-2 type-small">
           {disabledHelp}
         </p>
       )}
@@ -191,7 +192,7 @@ function FilterBar({ shown, total }: { shown: number; total: number }) {
         {f.title}
       </h2>
       <div className="flex flex-col gap-1">
-        <label htmlFor={searchId} className="text-ink-2 type-caption">
+        <label htmlFor={searchId} className="text-ink-2 type-small">
           {f.search}
         </label>
         <input
@@ -203,7 +204,7 @@ function FilterBar({ shown, total }: { shown: number; total: number }) {
           autoComplete="off"
           className={cx(INPUT, 'max-w-xl')}
         />
-        <p id={`${searchId}-help`} className="text-ink-2 type-caption">
+        <p id={`${searchId}-help`} className="text-ink-2 type-small">
           {f.searchHelp}
         </p>
       </div>
@@ -236,7 +237,7 @@ function FilterBar({ shown, total }: { shown: number; total: number }) {
         <FilterSelect label={f.found} value={filter.found} options={['any', '7', '30'] as const} labels={f.foundChoices} onChange={(found) => set({ found })} />
       </div>
       <fieldset className="flex flex-col gap-1">
-        <legend className="text-ink-2 type-caption">{f.columns}</legend>
+        <legend className="text-ink-2 type-small">{f.columns}</legend>
         <div className="flex flex-wrap gap-2">
           {ALL_STATUSES.map((status) => {
             const on = filter.statuses === null || filter.statuses.includes(status);
@@ -247,11 +248,11 @@ function FilterBar({ shown, total }: { shown: number; total: number }) {
                 aria-pressed={on}
                 onClick={() => toggle(status)}
                 className={cx(
-                  'inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-pill px-4 type-label transition-[background-color,box-shadow] duration-150 ease-dawn',
-                  on ? 'bg-lift elev-lift' : 'bg-nested text-ink-2 hover:brightness-95',
+                  'inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-pill px-4 type-button transition-colors duration-150 ease-out-quint',
+                  on ? 'bg-inverse text-inverse-foreground' : 'text-ink-2 hover:bg-card-nested hover:text-foreground',
                 )}
               >
-                {on && <Check size={16} strokeWidth={1.5} aria-hidden />}
+                {on && <Check size={16} strokeWidth={1.75} aria-hidden />}
                 {strings.statuses[status]}
               </button>
             );
@@ -260,7 +261,7 @@ function FilterBar({ shown, total }: { shown: number; total: number }) {
       </fieldset>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <p role="status" className="text-ink-2 type-caption tabular">
+        <p role="status" className="text-ink-2 type-readout">
           {f.showing(shown, total)}
         </p>
         {isFiltering(filter) && <Button onClick={() => actions.setBoardFilter(NO_FILTER)}>{f.clear}</Button>}
@@ -330,7 +331,7 @@ export function Board() {
   return (
     <div className="flex flex-col gap-gutter">
       <header className="px-2 pt-2">
-        <h1 className="type-display">{t.title}</h1>
+        <h1 className="type-title">{t.title}</h1>
         <p className="mt-1 text-ink-2 type-body">{t.intro}</p>
       </header>
 
@@ -346,7 +347,7 @@ export function Board() {
           action={
             <Link
               to="today"
-              className="inline-flex min-h-[46px] items-center rounded-pill bg-nested px-5 no-underline type-label hover:brightness-95"
+              className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
             >
               {t.empty.action}
             </Link>
@@ -359,6 +360,8 @@ export function Board() {
           {columns.map(({ status, leads }) => (
             <Card
               key={status}
+              // Lilac means "selected by you": the column a dragged lead would land in.
+              tone={dropOn === status ? 'lilac' : 'plain'}
               aria-labelledby={`column-${status}`}
               onDragOver={(event) => {
                 if (!wide || !dragKey || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
@@ -378,19 +381,16 @@ export function Board() {
                 // The same move as the menu, so Not now asks for a date and Undo works.
                 if (lead) move(lead, status);
               }}
-              className={cx(
-                'flex flex-col gap-3 transition-[box-shadow] duration-150 md:w-[300px] md:shrink-0',
-                dropOn === status && 'outline-2 outline-offset-2 outline-ring',
-              )}
+              className="flex flex-col gap-3 transition-colors duration-150 md:w-[300px] md:shrink-0"
             >
               <div className="flex items-baseline justify-between gap-2">
-                <h2 id={`column-${status}`} className="type-title">
+                <h2 id={`column-${status}`} className="type-card-title">
                   {strings.statuses[status]}
                 </h2>
-                <span className="text-ink-2 type-caption tabular">{t.count(leads.length)}</span>
+                <span className="text-ink-2 type-readout">{t.count(leads.length)}</span>
               </div>
               {leads.length === 0 ? (
-                <p className="text-ink-2 type-caption">{t.emptyColumn}</p>
+                <p className="text-ink-2 type-small">{t.emptyColumn}</p>
               ) : (
                 <ul className="flex flex-col gap-2">
                   {leads.map((lead) => (
@@ -430,7 +430,7 @@ export function Board() {
         ref={dialog}
         aria-labelledby="not-now-title"
         onClose={() => setNotNowFor(null)}
-        className="m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card border border-hairline bg-sheet p-card text-foreground elev-overlay"
+        className="on-float m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
       >
         {notNowFor && (
           <form
@@ -442,12 +442,12 @@ export function Board() {
               dialog.current?.close();
             }}
           >
-            <h2 id="not-now-title" className="type-title">
+            <h2 id="not-now-title" className="type-card-title">
               {t.notNow.title(notNowFor.company)}
             </h2>
             <p className="max-w-[68ch] type-body">{t.notNow.body}</p>
             <div className="flex flex-col gap-1.5">
-              <label htmlFor={dateId} className="type-label">
+              <label htmlFor={dateId} className="type-body-strong">
                 {t.notNow.date}
               </label>
               <input

@@ -23,7 +23,7 @@
 #   api.firecrawl.dev                  Firecrawl (optional search provider)
 #   hn.algolia.com                     Hacker News, read directly with no AI
 #
-# style-src has no 'unsafe-inline': rings and sliders set CSS custom properties
+# style-src has no 'unsafe-inline': the text size is a CSS custom property set
 # from script, which the policy allows (DESIGN.md, "Tokens as CSS").
 [[headers]]
   for = "/*"

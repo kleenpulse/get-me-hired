@@ -3,7 +3,8 @@
 
 /*
  * Self-hosted fonts (NFR-2): nothing is loaded from another site.
- * Figtree sets the big, bold text. Poppins sets everything smaller. Geist Mono sets addresses.
+ * Figtree sets titles, buttons and numerals. Mozilla Text sets everything read
+ * as prose. Cascadia Code sets addresses and other real data.
  */
 @font-face {
   font-family: "Figtree";
@@ -26,95 +27,33 @@
     U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* Poppins is not a variable font: one file for each weight the text styles use. */
 @font-face {
-  font-family: "Poppins";
+  font-family: "Mozilla Text";
   font-style: normal;
-  font-weight: 400;
+  font-weight: 200 700;
   font-display: swap;
-  src: url("../assets/fonts/poppins-latin-400-normal.woff2") format("woff2");
+  src: url("../assets/fonts/mozilla-text-latin-wght-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
-  font-family: "Poppins";
+  font-family: "Mozilla Text";
   font-style: normal;
-  font-weight: 400;
+  font-weight: 200 700;
   font-display: swap;
-  src: url("../assets/fonts/poppins-latin-ext-400-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
-    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Poppins";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("../assets/fonts/poppins-latin-500-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "Poppins";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("../assets/fonts/poppins-latin-ext-500-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
-    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Poppins";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("../assets/fonts/poppins-latin-600-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "Poppins";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("../assets/fonts/poppins-latin-ext-600-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
-    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Poppins";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("../assets/fonts/poppins-latin-700-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "Poppins";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("../assets/fonts/poppins-latin-ext-700-normal.woff2") format("woff2");
+  src: url("../assets/fonts/mozilla-text-latin-ext-wght-normal.woff2") format("woff2");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
     U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 /*
- * Poppins has no tabular figures: its "1" is narrower than its "0", so a count
- * set in it changes width as it changes. This face holds only the digits of
- * Figtree, which has them. `.tabular` puts it first, so the digits come from
- * Figtree and the words around them stay in Poppins.
+ * A count must not change width as it changes. This face holds only the digits
+ * of Figtree, which are tabular. `.tabular` puts it first, so the digits come
+ * from Figtree and the words around them stay in the body face.
  */
 @font-face {
-  font-family: "Dawn Numerals";
+  font-family: "Ink Numerals";
   font-style: normal;
   font-weight: 300 900;
   font-display: swap;
@@ -123,131 +62,142 @@
 }
 
 @font-face {
-  font-family: "Geist Mono";
+  font-family: "Cascadia Code";
   font-style: normal;
-  font-weight: 100 900;
+  font-weight: 200 700;
   font-display: swap;
-  src: url("../assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
+  src: url("../assets/fonts/cascadia-code-latin-wght-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
-  font-family: "Geist Mono";
+  font-family: "Cascadia Code";
   font-style: normal;
-  font-weight: 100 900;
+  font-weight: 200 700;
   font-display: swap;
-  src: url("../assets/fonts/geist-mono-latin-ext-wght-normal.woff2") format("woff2");
+  src: url("../assets/fonts/cascadia-code-latin-ext-wght-normal.woff2") format("woff2");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
     U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* Tailwind names for the Dawn tokens. The values stay in tokens.css. */
+/* Tailwind names for the Ink tokens. The colour values stay in tokens.css. */
 @theme inline {
-  --color-band: var(--band);
-  --color-sheet: var(--sheet);
+  --color-background: var(--background);
   --color-card: var(--card);
-  --color-nested: var(--card-nested);
-  --color-lift: var(--lift);
-  --color-slate: var(--slate);
-  --color-glass: var(--glass);
+  --color-card-nested: var(--card-nested);
+  --color-well: var(--well);
+  --color-rail: var(--rail);
+  --color-rail-foreground: var(--rail-foreground);
   --color-foreground: var(--foreground);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
-  --color-hairline: var(--border);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
+  --color-inverse: var(--inverse);
+  --color-inverse-foreground: var(--inverse-foreground);
+  --color-ring: var(--ring);
   --color-signal: var(--signal);
-  --color-signal-ink: var(--signal-ink);
-  --color-ok: var(--ok);
-  --color-ok-soft: var(--ok-soft);
-  --color-warn: var(--warn);
-  --color-warn-soft: var(--warn-soft);
-  --color-critical: var(--critical);
-  --color-critical-soft: var(--critical-soft);
-  --color-critical-foreground: var(--critical-foreground);
-  --color-scrim: var(--scrim);
+
+  --color-tint-lime: var(--tint-lime);
+  --color-tint-lime-deep: var(--tint-lime-deep);
+  --color-tint-peach: var(--tint-peach);
+  --color-tint-peach-deep: var(--tint-peach-deep);
+  --color-tint-lilac: var(--tint-lilac);
+  --color-tint-lilac-deep: var(--tint-lilac-deep);
+  --color-tint-rose: var(--tint-rose);
+  --color-tint-rose-deep: var(--tint-rose-deep);
+  --color-on-tint: var(--on-tint);
+
+  --color-paper: var(--paper);
+  --color-paper-ink: var(--paper-ink);
+  --color-paper-meta: var(--paper-meta);
+
+  --font-display: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Mozilla Text", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Cascadia Code", ui-monospace, "SFMono-Regular", monospace;
+  --font-numeric: "Ink Numerals", "Mozilla Text", ui-sans-serif, system-ui, sans-serif;
+
+  --radius-paper: 2px;
+  --radius-tile: 12px;
+  --radius-card: 20px;
+  --radius-frame: 28px;
+  --radius-pill: 9999px;
+
+  --shadow-float: var(--shadow-float-value);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
 
   --spacing-gutter: var(--gutter);
   --spacing-card: var(--pad-card);
-
-  --ease-dawn: var(--ease-out);
 }
 
 /*
- * Radius and shadow utilities. They are written out here, not mapped in @theme,
- * because the tokens already use the names Tailwind would generate.
+ * The text styles from DESIGN.md. Sizes are in rem so the Text size setting can
+ * scale them. The Figtree styles name their face. The rest inherit Mozilla Text
+ * from the page.
  */
-@utility rounded-note {
-  border-radius: var(--radius-note);
+@utility type-title {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
-@utility rounded-tile {
-  border-radius: var(--radius-tile);
-}
-@utility rounded-card {
-  border-radius: var(--radius-card);
-}
-@utility rounded-frame {
-  border-radius: var(--radius-frame);
-}
-@utility rounded-pill {
-  border-radius: var(--radius-pill);
-}
-@utility elev-lift {
-  box-shadow: var(--shadow-lift);
-}
-@utility elev-overlay {
-  box-shadow: var(--shadow-overlay);
-}
-
-/*
- * The seven text styles from DESIGN.md. Sizes are in rem so the Text size setting can scale them.
- * Display and title name Figtree. The rest inherit Poppins from the page.
- */
-@utility type-display {
+@utility type-numeral {
   font-family: var(--font-display);
   font-size: 1.75rem;
   line-height: 1.15;
   font-weight: 600;
   letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
 }
-@utility type-title {
+@utility type-card-title {
   font-family: var(--font-display);
-  font-size: 1.125rem;
+  font-size: 0.9375rem;
   line-height: 1.35;
   font-weight: 600;
 }
-@utility type-label {
-  font-size: 0.875rem;
-  line-height: 1.45;
+@utility type-button {
+  font-family: var(--font-display);
+  font-size: 0.8125rem;
+  line-height: 1.4;
   font-weight: 600;
+}
+@utility type-eyebrow {
+  font-family: var(--font-display);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+@utility type-readout {
+  font-family: var(--font-display);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
 }
 @utility type-body {
   font-size: 0.875rem;
   line-height: 1.55;
   font-weight: 400;
 }
-@utility type-caption {
-  font-size: 0.75rem;
-  line-height: 1.35;
-  font-weight: 500;
+@utility type-body-strong {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  font-weight: 600;
 }
-@utility type-action {
-  font-size: 0.75rem;
-  line-height: 1.35;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+@utility type-small {
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  font-weight: 400;
 }
 @utility type-data {
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  line-height: 1.55;
+  font-size: 0.75rem;
+  line-height: 1.5;
   font-weight: 400;
-}
-
-@utility bg-dawn {
-  background-image: var(--dawn);
 }
 
 @layer base {
@@ -255,7 +205,7 @@
     /* The Text size setting (FR-10.5): 100%, 112.5% or 125%, set from script. */
     font-size: var(--text-scale, 100%);
     font-family: var(--font-sans);
-    background: var(--band);
+    background: var(--background);
     color: var(--foreground);
     -webkit-text-size-adjust: 100%;
   }
@@ -267,12 +217,16 @@
     line-height: 1.55;
   }
 
-  /* Keyboard focus: a 2px ring with a 2px gap in the ground colour. */
+  /* Keyboard focus: a 2px ring with a 2px gap. The only outline in the system. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
 
+  /*
+   * Links in running text keep an underline. Ink has no coloured text, so
+   * nothing else would mark a link (WCAG 1.4.1).
+   */
   a {
     color: inherit;
     text-decoration: underline;
@@ -298,6 +252,107 @@
 }
 
 /*
+ * Surface scopes. A surface that is not the ground sets the roles again for
+ * everything inside it, so `text-ink-2`, `bg-card-nested`, a button or the
+ * focus ring is right on a black card, a tint or the rail with no extra class.
+ *
+ *   on-inverse   the selected thing, the main card: the other palette
+ *   on-tint      a tinted card: black text in both themes
+ *   on-rail      the navigation rail: white text in both themes
+ *   on-float     a menu, dialog or toast: the one surface with a shadow
+ *
+ * An inverse surface inside an inverse surface is the ground again. Scopes do
+ * not nest deeper than that.
+ */
+@layer components {
+  .on-inverse {
+    --background: var(--flip-background);
+    --card: var(--flip-card);
+    --card-nested: var(--flip-card-nested);
+    --foreground: var(--flip-foreground);
+    --ink-2: var(--flip-ink-2);
+    --ink-3: var(--flip-ink-3);
+    --inverse: var(--base-background);
+    --inverse-foreground: var(--base-foreground);
+    --ring: var(--flip-foreground);
+    background-color: var(--flip-background);
+    color: var(--flip-foreground);
+  }
+
+  .on-inverse .on-inverse {
+    --background: var(--base-background);
+    --card: var(--base-card);
+    --card-nested: var(--base-card-nested);
+    --foreground: var(--base-foreground);
+    --ink-2: var(--base-ink-2);
+    --ink-3: var(--base-ink-3);
+    --inverse: var(--flip-background);
+    --inverse-foreground: var(--flip-foreground);
+    --ring: var(--base-foreground);
+    background-color: var(--base-background);
+    color: var(--base-foreground);
+  }
+
+  /* A float starts from the theme's own palette, whatever it was opened from. */
+  .on-float {
+    --background: var(--float);
+    --card: var(--float-card);
+    --card-nested: var(--float-card-nested);
+    --foreground: var(--base-foreground);
+    --ink-2: var(--base-ink-2);
+    --ink-3: var(--base-ink-3);
+    --inverse: var(--flip-background);
+    --inverse-foreground: var(--flip-foreground);
+    --ring: var(--base-foreground);
+    background-color: var(--float);
+    color: var(--base-foreground);
+    box-shadow: var(--shadow-float-value);
+  }
+
+  .on-float .on-inverse {
+    --background: var(--flip-background);
+    --card: var(--flip-card);
+    --card-nested: var(--flip-card-nested);
+    --foreground: var(--flip-foreground);
+    --ink-2: var(--flip-ink-2);
+    --ink-3: var(--flip-ink-3);
+    --inverse: var(--base-background);
+    --inverse-foreground: var(--base-foreground);
+    --ring: var(--flip-foreground);
+    background-color: var(--flip-background);
+    color: var(--flip-foreground);
+  }
+
+  .on-tint,
+  .on-inverse .on-tint {
+    --background: var(--w-background);
+    --card: rgb(255 255 255 / 0.6);
+    --card-nested: rgb(0 0 0 / 0.07);
+    --foreground: var(--on-tint);
+    --ink-2: var(--w-ink-2); /* 5.45 or more on every tint */
+    --ink-3: var(--w-ink-2);
+    --inverse: var(--w-foreground);
+    --inverse-foreground: var(--w-background);
+    --ring: var(--on-tint);
+    color: var(--on-tint);
+  }
+
+  .on-rail {
+    --background: var(--rail);
+    --card: rgb(255 255 255 / 0.08);
+    --card-nested: rgb(255 255 255 / 0.14);
+    --foreground: var(--rail-foreground);
+    --ink-2: rgb(255 255 255 / 0.7); /* 10.02 on the rail in light, 9.39 in dark */
+    --ink-3: rgb(255 255 255 / 0.7);
+    --inverse: var(--k-foreground);
+    --inverse-foreground: var(--k-background);
+    --ring: var(--rail-foreground);
+    background-color: var(--rail);
+    color: var(--rail-foreground);
+  }
+}
+
+/*
  * 16px inputs on phones, so iOS doesn't zoom the page on focus. Outside any
  * layer on purpose: unlayered rules beat the type-* utilities, which set a
  * smaller size on the same inputs.
@@ -310,8 +365,8 @@
   }
 }
 
-/* The fresh dot pulses only while a hunt runs. */
-@keyframes dawn-pulse {
+/* The signal dot pulses only while a hunt runs. */
+@keyframes ink-pulse {
   0%,
   100% {
     opacity: 1;
@@ -321,11 +376,11 @@
   }
 }
 
-@utility animate-fresh-dot {
-  animation: dawn-pulse 2s ease-in-out infinite;
+@utility animate-signal-dot {
+  animation: ink-pulse 2s ease-in-out infinite;
 }
 
-@keyframes dawn-panel-in {
+@keyframes ink-panel-in {
   from {
     opacity: 0;
     transform: translateX(24px);
@@ -333,7 +388,7 @@
 }
 
 @utility animate-panel-in {
-  animation: dawn-panel-in 320ms var(--ease-out);
+  animation: ink-panel-in 320ms var(--ease-out-quint);
 }
 
 /* Reduced motion (NFR-1): no slides, no pulse, nothing staggered. */
@@ -341,9 +396,9 @@
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
+    animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 120ms !important;
+    transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
 }

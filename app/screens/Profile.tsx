@@ -37,11 +37,11 @@ const same = (a: ProfileData, b: ProfileData) => JSON.stringify(cleanProfile(a))
 function Group({ id, title, caption, children }: { id: string; title: string; caption: string; children: ReactNode }) {
   return (
     <Card aria-labelledby={id} className="flex flex-col gap-5">
-      <div className="flex flex-col gap-1 border-b border-hairline pb-4">
-        <h2 id={id} className="type-title">
+      <div className="flex flex-col gap-1">
+        <h2 id={id} className="type-card-title">
           {title}
         </h2>
-        <p className="max-w-[68ch] text-ink-2 type-caption">{caption}</p>
+        <p className="max-w-[68ch] text-ink-2 type-small">{caption}</p>
       </div>
       {children}
     </Card>
@@ -51,15 +51,15 @@ function Group({ id, title, caption, children }: { id: string; title: string; ca
 function RemoteChoice({ value, onChange }: { value: ProfileData['remote']; onChange: (value: ProfileData['remote']) => void }) {
   return (
     <fieldset className="flex flex-col gap-1.5">
-      <legend className="mb-1.5 type-label">{f.remote.label}</legend>
+      <legend className="mb-1.5 type-body-strong">{f.remote.label}</legend>
       <div className="flex flex-wrap gap-2">
         {REMOTE_PREFERENCES.map((option) => (
           <label
             key={option}
             className={cx(
-              'inline-flex min-h-[46px] cursor-pointer items-center gap-2 rounded-pill px-4 type-label transition-[background-color,box-shadow] duration-150 ease-dawn',
+              'inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-pill px-4 type-button transition-colors duration-150 ease-out-quint',
               'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring',
-              value === option ? 'bg-lift elev-lift' : 'bg-nested hover:brightness-95',
+              value === option ? 'bg-inverse text-inverse-foreground' : 'text-ink-2 hover:bg-card-nested hover:text-foreground',
             )}
           >
             <input
@@ -70,7 +70,7 @@ function RemoteChoice({ value, onChange }: { value: ProfileData['remote']; onCha
               onChange={() => onChange(option)}
               className="sr-only"
             />
-            {value === option && <Check size={16} strokeWidth={1.5} aria-hidden />}
+            {value === option && <Check size={16} strokeWidth={1.75} aria-hidden />}
             {f.remote.options[option]}
           </label>
         ))}
@@ -108,7 +108,7 @@ function ProofLinks({
   return (
     <div className="flex flex-col gap-2">
       <FieldLabel id="proof-label">{p.label}</FieldLabel>
-      <p className="max-w-[68ch] text-ink-2 type-caption">{p.help}</p>
+      <p className="max-w-[68ch] text-ink-2 type-small">{p.help}</p>
       {links.length > 0 && (
         <ol ref={list} aria-labelledby="proof-label" className="flex flex-col gap-2">
           {links.map((link, index) => {
@@ -116,9 +116,9 @@ function ProofLinks({
             const number = index + 1;
             return (
               // Rows have no stable id, and their order is the order the user typed them.
-              <li key={index} className="flex flex-col gap-2 rounded-tile bg-nested p-3">
+              <li key={index} className="flex flex-col gap-2 rounded-tile bg-card-nested p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-ink-2 type-caption">{p.item(number)}</span>
+                  <span className="text-ink-2 type-small">{p.item(number)}</span>
                   <IconButton
                     icon={X}
                     label={p.remove(number)}
@@ -126,7 +126,6 @@ function ProofLinks({
                       onChange(links.filter((_, at) => at !== index));
                       setFocusRow(-1);
                     }}
-                    className="size-9 bg-lift"
                   />
                 </div>
                 <TextField
@@ -178,7 +177,7 @@ function Facts({ facts, onChange }: { facts: string[]; onChange: (facts: string[
   return (
     <div className="flex flex-col gap-2">
       <FieldLabel id="facts-label">{b.label}</FieldLabel>
-      <p className="max-w-[68ch] text-ink-2 type-caption">{b.help}</p>
+      <p className="max-w-[68ch] text-ink-2 type-small">{b.help}</p>
       {facts.length > 0 && (
         <ol ref={list} aria-labelledby="facts-label" className="flex flex-col gap-2">
           {facts.map((fact, index) => (
@@ -277,7 +276,7 @@ export function Profile() {
   return (
     <div className="flex max-w-[760px] flex-col gap-gutter">
       <header className="px-2 pt-2">
-        <h1 className="type-display">{t.title}</h1>
+        <h1 className="type-title">{t.title}</h1>
         <p className="mt-1 max-w-[68ch] text-ink-2 type-body">{t.intro}</p>
       </header>
 
@@ -385,7 +384,7 @@ export function Profile() {
       </Group>
 
       <Card aria-labelledby="file-title" className="flex flex-col gap-3">
-        <h2 id="file-title" className="type-title">
+        <h2 id="file-title" className="type-card-title">
           {t.file.title}
         </h2>
         <p className="max-w-[68ch] type-body">{t.file.body}</p>
@@ -412,14 +411,16 @@ export function Profile() {
 
       {/* The save bar stays in view while the form scrolls. */}
       <div className="sticky bottom-[calc(64px+var(--gutter))] z-10 lg:bottom-gutter">
-        <Card as="div" className="flex items-center justify-between gap-3 border border-hairline elev-overlay">
-          <p role="status" className={cx('min-w-0 flex-1 type-body', message?.tone === 'failure' && 'text-critical')}>
+        <div className="on-float flex items-center justify-between gap-3 rounded-pill py-2 pr-2 pl-5">
+          <p role="status" className="flex min-w-0 flex-1 items-center gap-2 type-body">
+            {/* A failed save is marked with the cross, never with coloured text. */}
+            {message?.tone === 'failure' && <X size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />}
             {message?.text ?? (dirty ? t.unsaved : savingOff ? t.allSavedForNow : t.allSaved)}
           </p>
           <Button variant="primary" onClick={save} disabled={!dirty && data.profile !== null} className="shrink-0">
             {t.save}
           </Button>
-        </Card>
+        </div>
       </div>
     </div>
   );
