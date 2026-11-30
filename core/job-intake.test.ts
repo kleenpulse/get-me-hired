@@ -209,3 +209,40 @@ describe('no "<" that could start a tag is left before decoding (AC-12.2)', () =
     expect(performance.now() - start).toBeLessThan(200);
   });
 });
+
+describe('the rule holds for any input, not only the ones thought of (AC-12.2)', () => {
+  /** A small seeded generator, so a failure can be found again. */
+  function generator(seed: number) {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const alphabets = [
+    ['<', '>', 'a', '/', '!', '?', '"', "'", ' ', '='],
+    ['<', '>', '<script', '</script>', '<!--', '-->', '<li', 'img', ' src=q', ' onerror=x', '"', "'", 'p', '<<', '>>', '/', 'T'],
+  ];
+
+  it('never leaves a "<" that could start a tag, over 30,000 random strings', () => {
+    const random = generator(20261130);
+    for (let index = 0; index < 30_000; index++) {
+      const alphabet = alphabets[index % alphabets.length] as string[];
+      const length = 1 + Math.floor(random() * 16);
+      let input = '';
+      for (let piece = 0; piece < length; piece++) input += alphabet[Math.floor(random() * alphabet.length)];
+      const out = stripMarkup(input);
+      if (TAG_START.test(out)) throw new Error(`A tag start survived: ${JSON.stringify(input)} -> ${JSON.stringify(out)}`);
+    }
+  });
+
+  it('never builds a tag out of layers that each pass peels off', () => {
+    for (const input of ['<<<<x>y>z>img src=q onerror=alert(1)>T', '<<<<a>b>c>script>alert(1)<<<<a>b>c>/script>', '<<!>p>']) {
+      expect(stripMarkup(input)).not.toMatch(TAG_START);
+      expect(htmlToText(input)).not.toMatch(/<img|<script|<p>/i);
+    }
+  });
+});
