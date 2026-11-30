@@ -303,6 +303,7 @@ describe('every string a brief stores loses the person, fields this app does not
     expect(out.knockouts[0]).toMatchObject(known.knockouts[0]!);
   });
 
+  // Asserts outputs, not speed: a loaded machine can push these runs past vitest's 5 s default, so it gets 20 s.
   it('leaves nothing of the person in the whole written brief, for 2,000 seeded briefs with unknown fields', () => {
     const next = random(77);
     const PIECES = ['Jane Doe', 'jane@acme.example', 'JANE@ACME.EXAMPLE', 'React', 'Contact', ' ', '(removed)', 'x'];
@@ -320,7 +321,7 @@ describe('every string a brief stores loses the person, fields this app does not
       expect(holdsAddress(written, person.addresses), `run ${run}`).toBe(false);
       expect(namesPerson(written, person.name), `run ${run}: ${written}`).toBe(false);
     }
-  });
+  }, 20_000);
 });
 
 describe('a person named like the fields or values of a brief (FIX)', () => {
@@ -346,6 +347,7 @@ describe('a person named like the fields or values of a brief (FIX)', () => {
     });
   }
 
+  // Asserts outputs, not speed: a loaded machine can push these runs past vitest's 5 s default, so it gets 20 s.
   it('reads back ok and holds nothing of the person, for 3,000 seeded briefs over field names and values as names', () => {
     const next = random(99);
     const NAMES_TOO = ['quote', 'label', 'kind', 'id', 'must', 'nice', 'hours', 'place', 'q1', 'skills', 'requirements', 'knockouts', 'Jane Doe', 'removed'];
@@ -376,7 +378,7 @@ describe('a person named like the fields or values of a brief (FIX)', () => {
       // A knockout has no label of its own: a field named so is one this app doesn't know.
       for (const knockout of out.knockouts) expect(namesPerson(knockout.quote, name), `run ${run}: ${name}`).toBe(false);
     }
-  });
+  }, 20_000);
 });
 
 describe('the scrub leaves evidence and readings as they are (ids and enums, no words)', () => {

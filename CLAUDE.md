@@ -117,6 +117,8 @@ Build from the repo root with `bun run build` (what Netlify runs). An absolute `
 
 Before saying a screen works, run it in a real browser at 1280px and at 360px, in light and dark, and check the console. `bun run preview` doesn't send the security headers from `netlify.toml`: to test the policy, serve `dist/` with those headers.
 
+Clock-bound tests: the two linear-time tests in `core/job-intake.test.ts` race a clock, so a loaded machine can fail them; rerun, name them in the PR body, and never loosen them (the owner's call). The two seeded brief fuzz tests in `core/application-scrub.test.ts` (2,000 briefs with unknown fields, 3,000 over field names) assert outputs, not speed, and have a 20 s limit for a loaded machine.
+
 ## Styling notes
 
 - `styles/tokens.css` is a copy of the token block in DESIGN.md. Change DESIGN.md first, then the copy.
