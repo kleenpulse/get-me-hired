@@ -259,21 +259,35 @@ export function checkBriefWithEvidence(brief: Brief, post: string, bank: Pick<Ba
 
 /**
  * The evidence after the bank changed under it (FR-11.8, FRD D24), for the
- * records a bank edit rewrites in its own transaction. A link stays only to a
+ * records a bank change rewrites in its own transaction. A link stays only to a
  * fact the bank held before the change and still holds, for CVs, under the same
  * id: so a fact made by this change never inherits a link, even one to an id
  * that was free. A "backed" or "partly" that lost a link, or that rests on a
  * fact whose numbers changed, is undecided again: the user judged other words.
+ *
+ * `across: 'replace'` is for a bank that came whole from somewhere else (a
+ * backup or the folder), where one id may name another fact: a link stays only
+ * when the fact under that id has the same text, compared exactly as stored, so
+ * a fact reworded since counts as another fact. With `before` empty (a brief
+ * with no bank to vouch for its ids), every link goes.
+ *
+ * An entry with no judged strength that lost no link is left as it is; a gap
+ * entry that somehow holds links is put right where it is read (resolveEvidence).
  * Null when nothing changes, so an untouched record isn't written.
  */
-export function evidenceAfterBankChange(evidence: readonly Evidence[], before: Pick<Bank, 'facts'>, after: Pick<Bank, 'facts'>): { evidence: Evidence[]; reset: number } | null {
+export function evidenceAfterBankChange(
+  evidence: readonly Evidence[],
+  before: Pick<Bank, 'facts'>,
+  after: Pick<Bank, 'facts'>,
+  across: 'edit' | 'replace' = 'edit',
+): { evidence: Evidence[]; reset: number } | null {
   const was = new Map(before.facts.map((fact) => [fact.id, fact]));
   const now = new Map(after.facts.filter((fact) => !fact.flags.notForCv).map((fact) => [fact.id, fact]));
   const sameNumbers = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
   let changed = false;
   let reset = 0;
   const next = evidence.map((entry): Evidence => {
-    const factIds = entry.factIds.filter((id) => was.has(id) && now.has(id));
+    const factIds = entry.factIds.filter((id) => was.has(id) && now.has(id) && (across === 'edit' || was.get(id)!.text === now.get(id)!.text));
     const lost = factIds.length !== entry.factIds.length;
     const renumbered = factIds.some((id) => !sameNumbers(was.get(id)!.numbers, now.get(id)!.numbers));
     const judged = entry.strength === 'backed' || entry.strength === 'partly';

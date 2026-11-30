@@ -732,3 +732,45 @@ describe('brief.json in a linked folder, decided with its post (FRD D24)', () =>
     expect(settledBase.briefs[FOLDER]).toBe(hash(writeBrief(brief('Rust', '5 years of Rust'))));
   });
 });
+
+describe('evidence across a bank the folder brings (FRD D24, PR 8)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const BRIEF_PATH = `applications/${FOLDER}/brief.json`;
+  const POST_PATH = `applications/${FOLDER}/posting.md`;
+  const POST: Posting = { link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text: 'We need 3+ years of React.' };
+  const req = { id: 'q1', kind: 'must' as const, label: '3+ years of React', quote: '3+ years of React', skills: [] };
+  const backed: Brief = { requirements: [req], knockouts: [], evidence: [{ requirementId: 'q1', factIds: ['f_x'], strength: 'backed' }] };
+  const UNDECIDED = [{ requirementId: 'q1', factIds: [], strength: null }];
+  const bankOf = (text: string) => ({
+    ...sampleBank(),
+    facts: [{ id: 'f_x', parent: sampleBank().roles[0]!.id, text, skills: [], numbers: [], from: { kind: 'self' as const, ref: '' }, flags: {}, order: 0 }],
+    summaries: [],
+    skills: [],
+  });
+
+  it('a Read takes the folder\'s brief with its links only where the folder\'s bank and this one agree', async () => {
+    const files = new Map<string, Uint8Array>([
+      ['bank.json', enc(writeBank(bankOf('Rebuilt the checkout in React.')))],
+      [POST_PATH, enc(writePostingMd(POST))],
+      [BRIEF_PATH, enc(writeBrief(backed))],
+    ]);
+    const { folder } = memFolder(files);
+    const read = await readFolder(folder);
+    if (!read.ok) throw new Error(read.problem);
+    const other = mergeBackup(appData({ applications: [], bank: bankOf('Wrote the onboarding guide.') }), read.incoming, false, false);
+    expect(other.records.create?.[0]?.brief?.evidence).toEqual(UNDECIDED);
+    const same = mergeBackup(appData({ applications: [], bank: bankOf('Rebuilt the checkout in React.') }), read.incoming, false, false);
+    expect(same.records.create?.[0]?.brief?.evidence).toEqual(backed.evidence);
+  });
+
+  it('a Save plans briefs as they will be once the folder\'s bank comes in, so no dropped link goes out', async () => {
+    // This browser has no bank; the folder has one, so it is added on Read, and the held link can only dangle.
+    const files = new Map<string, Uint8Array>([['bank.json', enc(writeBank(bankOf('Rebuilt the checkout in React.')))]]);
+    const { folder } = memFolder(files);
+    const held: ApplicationRecord = { folder: FOLDER, posting: POST, brief: backed, writtenAt: 1 };
+    const result = await writeFolder(folder, appData({ applications: [], bank: null }), DAY, { records: [held] });
+    if (!result.ok) throw new Error(result.problem);
+    const written = readBrief(dec(files.get(BRIEF_PATH))!);
+    expect(written.kind === 'ok' && written.brief.evidence).toEqual(UNDECIDED);
+  });
+});

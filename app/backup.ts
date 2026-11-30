@@ -30,7 +30,8 @@ import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/
 import { readBank, writeBank, type Bank } from '@/core/bank';
 import { isApplicationFolder, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
-import { checkBriefWithEvidence, readBrief, writeBrief, type Brief } from '@/core/brief';
+import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief, type Brief } from '@/core/brief';
+import { evidenceRepair, repairedBrief } from './evidence-repair';
 import { FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
@@ -518,7 +519,10 @@ export interface ApplicationsMerge {
   refused: number;
   /** Brief items brought in whose quote the post doesn't hold: marked for review, never shown as checked. */
   marked: number;
-  /** Strengths set back to undecided because a link they rested on didn't come in (a fact the bank lacks, or not for CVs). */
+  /**
+   * Strengths set back to undecided because a link they rested on didn't hold: a fact the bank in force lacks
+   * or holds as not for CVs, or, across a bank that came whole from elsewhere, a fact whose words differ there.
+   */
   reset: number;
 }
 
@@ -549,6 +553,12 @@ export function mergeApplications(
   replace: boolean,
   /** The bank as merged: a brief's skills are found again from it, and its evidence read against its facts. */
   bank: Pick<Bank, 'skills' | 'facts'> = { skills: [], facts: [] },
+  /**
+   * The banks each brief's evidence was made against (FRD D24): the backup's for a brief it brings (null when
+   * it carries no usable bank: then nothing vouches for its ids), and this browser's for one held here. A link
+   * is kept only to a fact with the same words in that bank and in `bank`. Left out, both are `bank`.
+   */
+  madeAgainst: { theirs: Pick<Bank, 'facts'> | null; held: Pick<Bank, 'facts'> | null } | null = null,
 ): { applications: AppApplication[]; change: RecordChange; summary: ApplicationsMerge } {
   const applications = [...current];
   const summary: ApplicationsMerge = {
@@ -568,9 +578,13 @@ export function mergeApplications(
   const theirBrief = new Map(incoming.briefs.map(({ folder, brief }) => [folder, brief]));
   // Counted only for records actually taken (see take): a check here may be for one that is kept as it is.
   const resets = new Map<Brief, number>();
-  const check = (brief: Brief, post: string) => {
-    const checked = checkBriefWithEvidence(brief, post, bank);
-    resets.set(checked.brief, checked.reset);
+  const NO_FACTS = { facts: [] };
+  const fromBackup = madeAgainst ? (madeAgainst.theirs ?? NO_FACTS) : bank;
+  const fromHere = madeAgainst ? (madeAgainst.held ?? NO_FACTS) : bank;
+  const check = (brief: Brief, post: string, from: Pick<Bank, 'facts'>) => {
+    const across = brief.evidence ? evidenceAfterBankChange(brief.evidence, from, bank, 'replace') : null;
+    const checked = checkBriefWithEvidence(across ? { ...brief, evidence: across.evidence } : brief, post, bank);
+    resets.set(checked.brief, checked.reset + (across?.reset ?? 0));
     return checked.brief;
   };
 
@@ -583,15 +597,15 @@ export function mergeApplications(
     if (!mine) {
       // A brief is checked against its post, so one with no post anywhere can't be kept.
       if (!posting) return { state: 'refused' };
-      return { state: 'new', record: { folder, posting, ...(brief ? { brief: check(brief, posting.text) } : {}) } };
+      return { state: 'new', record: { folder, posting, ...(brief ? { brief: check(brief, posting.text, fromBackup) } : {}) } };
     }
     const post = posting ?? mine.posting;
-    const theirs = brief ? check(brief, post.text) : undefined;
+    const theirs = brief ? check(brief, post.text, fromBackup) : undefined;
     const samePost = !posting || postingBytes(posting) === postingBytes(mine.posting);
     // No brief.json in the backup is no difference: the brief held here is never taken away.
     const sameBrief = !theirs || (mine.brief !== undefined && writeBrief(theirs) === writeBrief(mine.brief));
     if (samePost && sameBrief) return { state: 'same' };
-    const kept = theirs ?? (mine.brief ? check(mine.brief, post.text) : undefined);
+    const kept = theirs ?? (mine.brief ? check(mine.brief, post.text, fromHere) : undefined);
     // Built from this copy: the save refuses it if the record moved since (a brief saved in another tab).
     return { state: 'differ', record: { folder, posting: post, ...(kept ? { brief: kept } : {}), writtenAt: mine.writtenAt } };
   };
@@ -745,13 +759,28 @@ export function mergeBackup(
             : 'kept');
 
   const mergedBank = bank === 'added' || bank === 'replaced' ? incoming.bank : mine;
-  const apps = mergeApplications(current.applications ?? [], applicationsHeld.records, incoming, applicationsHeld.replace, {
-    skills: mergedBank?.skills ?? [],
-    facts: mergedBank?.facts ?? [],
-  });
+  const apps = mergeApplications(
+    current.applications ?? [],
+    applicationsHeld.records,
+    incoming,
+    applicationsHeld.replace,
+    { skills: mergedBank?.skills ?? [], facts: mergedBank?.facts ?? [] },
+    // A refused bank.json vouches for nothing (incoming.bank is null then).
+    { theirs: incoming.bank, held: mine },
+  );
+
+  // A bank that came whole from the backup: every record held here and not written from the backup in this
+  // save has its evidence read across it, in the same transaction (FRD D24). Counted from the records as read.
+  let records = apps.change;
+  if ((bank === 'added' || bank === 'replaced') && incoming.bank) {
+    const skip = new Set([...(apps.change.create ?? []), ...(apps.change.replace ?? [])].map((record) => record.folder));
+    const before = mine ?? { facts: [] };
+    records = { ...apps.change, ...evidenceRepair(before, incoming.bank, { across: 'replace', skip }) };
+    for (const record of applicationsHeld.records) apps.summary.reset += repairedBrief(record, before, incoming.bank, { across: 'replace', skip })?.reset ?? 0;
+  }
 
   return {
-    records: apps.change,
+    records,
     data: {
       ...current,
       applications: apps.applications,
