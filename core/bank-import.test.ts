@@ -1,0 +1,174 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { emptyBank, readBank, writeBank, type Bank } from './bank';
+import { acceptSuggestion, slug, type Acceptance, type EntryTarget } from './bank-import';
+import { importWriteUps } from './write-ups';
+
+const folder = new URL('../fixtures/write-ups/', import.meta.url);
+const entries = importWriteUps(readdirSync(folder).map((name) => ({ name: `write-ups/${name}`, text: readFileSync(new URL(name, folder), 'utf8') })));
+const tide = entries.find((entry) => entry.file.endsWith('tide-chart.md'))!;
+const acme = entries.find((entry) => entry.file.endsWith('acme-checkout.md'))!;
+
+// An invented person's bank, with one field this app doesn't know.
+function baseBank(): Bank {
+  const bank: Bank = {
+    ...emptyBank(),
+    roles: [{ id: 'r_acme', employer: 'Acme', title: 'Frontend engineer', start: '2024-09', end: '2025-03', kind: 'employee', stack: ['TypeScript'] }],
+    facts: [
+      {
+        id: 'f_acme-first',
+        parent: 'r_acme',
+        text: 'Shipped the new login page.',
+        skills: ['React'],
+        numbers: [],
+        from: { kind: 'self', ref: 'typed in the app' },
+        flags: {},
+        order: 0,
+      },
+    ],
+    skills: [
+      { name: 'React', aliases: ['React.js'], group: 'framework', factIds: ['f_acme-first'] },
+      { name: 'Playwright', aliases: [], group: 'tool', factIds: [] },
+    ],
+  };
+  return Object.assign(bank, { extra: { note: 'kept' } });
+}
+
+const project: EntryTarget = { kind: 'project', name: 'Tide Chart', link: 'https://tide-chart.example', date: '2025-06', stack: ['TypeScript', 'React'] };
+
+describe('a suggestion reaches the bank only on the user\'s word (FR-11.6)', () => {
+  it('adds a new project with the fields the user confirmed, and each kept fact with its source', () => {
+    const acceptance: Acceptance = {
+      target: project,
+      facts: [{ kind: 'keep', skills: ['react.js'] }, { kind: 'edit', text: 'Cut the first load to 240 KB.' }, { kind: 'drop' }, { kind: 'drop' }],
+    };
+    const result = acceptSuggestion(baseBank(), tide, acceptance);
+    expect(result.kind).toBe('ok');
+    if (result.kind !== 'ok') return;
+    expect(result.parent).toBe('p_tide-chart');
+    expect(result.bank.projects).toEqual([
+      { id: 'p_tide-chart', name: 'Tide Chart', tagline: '', link: 'https://tide-chart.example', date: '2025-06', stack: ['TypeScript', 'React'] },
+    ]);
+    expect(result.bank.facts.slice(1)).toEqual([
+      {
+        id: 'f_built-a-chart-library-of-42',
+        parent: 'p_tide-chart',
+        text: 'Built a chart library of 42 components for tide curves, moon phases and wind arrows.',
+        skills: ['React'],
+        numbers: ['42'],
+        from: { kind: 'portfolio', ref: 'write-ups/tide-chart.md' },
+        flags: {},
+        order: 0,
+      },
+      {
+        id: 'f_cut-the-first-load-to-240',
+        parent: 'p_tide-chart',
+        text: 'Cut the first load to 240 KB.',
+        skills: [],
+        // Read from the user's words, not the write-up's ("1.8" was in the suggestion).
+        numbers: ['240'],
+        from: { kind: 'portfolio', ref: 'write-ups/tide-chart.md' },
+        flags: {},
+        order: 1,
+      },
+    ]);
+    expect(result.factIds).toEqual(['f_built-a-chart-library-of-42', 'f_cut-the-first-load-to-240']);
+    expect(result.bank.skills[0]?.factIds).toEqual(['f_acme-first', 'f_built-a-chart-library-of-42']);
+    // The result is a bank that reads back, the unknown field included.
+    const read = readBank(writeBank(result.bank));
+    expect(read.kind === 'ok' && read.unknown).toEqual(['bank.extra']);
+  });
+
+  it('leaves no trace of a dropped fact (AC-11.4)', () => {
+    const result = acceptSuggestion(baseBank(), tide, { target: project, facts: [{ kind: 'keep' }, { kind: 'drop' }, { kind: 'drop' }, { kind: 'drop' }] });
+    expect(result.kind).toBe('ok');
+    if (result.kind !== 'ok') return;
+    const written = writeBank(result.bank);
+    // The three dropped facts: their text, the words only they hold, their counts, and the ids they would have had.
+    for (const dropped of tide.facts.slice(1)) expect(written).not.toContain(dropped.text);
+    for (const trace of ['1.8', '240', '310', 'commits', 'SVG', 'canvas', '500', 'f_cut', 'f_wrote', 'f_plain']) {
+      expect(written).not.toContain(trace);
+    }
+    expect(result.bank.facts.map((fact) => fact.id)).toEqual(['f_acme-first', 'f_built-a-chart-library-of-42']);
+  });
+
+  it('never changes the bank passed in', () => {
+    const bank = baseBank();
+    const before = writeBank(bank);
+    acceptSuggestion(bank, tide, { target: project, facts: [{ kind: 'keep', skills: ['React'] }, { kind: 'keep' }, { kind: 'keep' }, { kind: 'keep' }] });
+    acceptSuggestion(bank, acme, { target: { kind: 'existing', id: 'r_acme' }, facts: [{ kind: 'keep', skills: ['Playwright'] }, { kind: 'drop' }, { kind: 'drop' }] });
+    expect(writeBank(bank)).toBe(before);
+    expect(bank.skills[0]?.factIds).toEqual(['f_acme-first']);
+  });
+
+  it('joins a role already in the bank without changing it, and continues its order', () => {
+    const result = acceptSuggestion(baseBank(), acme, {
+      target: { kind: 'existing', id: 'r_acme' },
+      facts: [{ kind: 'keep' }, { kind: 'keep', skills: ['Playwright'] }, { kind: 'drop' }],
+    });
+    expect(result.kind).toBe('ok');
+    if (result.kind !== 'ok') return;
+    expect(result.bank.roles).toEqual(baseBank().roles);
+    expect(result.bank.facts.filter((fact) => fact.parent === 'r_acme').map((fact) => [fact.order, fact.numbers])).toEqual([
+      [0, []],
+      [1, ['18']],
+      [2, ['64']],
+    ]);
+    expect(result.bank.skills[1]?.factIds).toEqual(['f_added-64-playwright-tests-that-run']);
+  });
+
+  it('adds a new role only with months the user gives', () => {
+    const role = (start: string, end: string) =>
+      acceptSuggestion(emptyBank(), acme, {
+        target: { kind: 'role', employer: 'Acme', title: 'Frontend engineer', start, end, roleKind: 'employee', stack: ['Next.js'] },
+        facts: [{ kind: 'keep' }, { kind: 'drop' }, { kind: 'drop' }],
+      });
+    const ok = role('2024-09', '2025-03');
+    expect(ok.kind === 'ok' && ok.bank.roles).toEqual([
+      { id: 'r_acme', employer: 'Acme', title: 'Frontend engineer', start: '2024-09', end: '2025-03', kind: 'employee', stack: ['Next.js'] },
+    ]);
+    expect(role('2024-09', 'present').kind).toBe('ok');
+    expect(role('Sep 2024', '2025-03')).toEqual({ kind: 'invalid', problems: ['bank.roles[0].start: must be a month, YYYY-MM'] });
+    expect(role('2024', '2025')).toEqual({
+      kind: 'invalid',
+      problems: ['bank.roles[0].start: must be a month, YYYY-MM', 'bank.roles[0].end: must be a month, YYYY-MM'],
+    });
+  });
+
+  it('refuses a wrong decision with a reason, and changes nothing', () => {
+    const bank = baseBank();
+    const before = writeBank(bank);
+    expect(acceptSuggestion(bank, tide, { target: project, facts: [{ kind: 'keep' }] })).toEqual({
+      kind: 'invalid',
+      problems: ['facts: 1 decisions for 4 suggested facts'],
+    });
+    expect(acceptSuggestion(bank, tide, { target: { kind: 'existing', id: 'p_nowhere' }, facts: tide.facts.map(() => ({ kind: 'drop' })) })).toEqual({
+      kind: 'invalid',
+      problems: ['target.id: "p_nowhere" is not a role or a project'],
+    });
+    expect(
+      acceptSuggestion(bank, tide, { target: project, facts: [{ kind: 'edit', text: '   ' }, { kind: 'keep', skills: ['Cobol'] }, { kind: 'drop' }, { kind: 'drop' }] }),
+    ).toEqual({ kind: 'invalid', problems: ['facts[0].text: is empty', 'facts[1].skills: "Cobol" is not a skill in the bank'] });
+    expect(acceptSuggestion(bank, tide, { target: { ...project, name: ' ' }, facts: tide.facts.map(() => ({ kind: 'drop' })) })).toEqual({
+      kind: 'invalid',
+      problems: ['target.name: is empty'],
+    });
+    expect(writeBank(bank)).toBe(before);
+  });
+
+  it('makes the same ids for the same input, and never reuses one the bank holds', () => {
+    const decisions: Acceptance = { target: project, facts: [{ kind: 'keep' }, { kind: 'drop' }, { kind: 'drop' }, { kind: 'drop' }] };
+    const first = acceptSuggestion(baseBank(), tide, decisions);
+    const again = acceptSuggestion(baseBank(), tide, decisions);
+    expect(first.kind === 'ok' && again.kind === 'ok' && first.factIds).toEqual(again.kind === 'ok' && again.factIds);
+    // Accepting the same entry twice: every new id gets a suffix.
+    const twice = first.kind === 'ok' ? acceptSuggestion(first.bank, tide, decisions) : first;
+    expect(twice.kind === 'ok' && [twice.parent, ...twice.factIds]).toEqual(['p_tide-chart-2', 'f_built-a-chart-library-of-42-2']);
+  });
+
+  it('makes id parts from any name', () => {
+    expect(slug('Checkout rebuild at Acme')).toBe('checkout-rebuild-at-acme');
+    expect(slug('Café — Zürich!')).toBe('cafe-zurich');
+    expect(slug('???')).toBe('entry');
+  });
+});
