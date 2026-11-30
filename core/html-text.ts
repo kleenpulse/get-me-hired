@@ -62,9 +62,41 @@ const LIST_ITEM_PLAIN = /<li\b[^<>]*>/gi;
 const ANY_TAG_PLAIN = /<\/?([a-z][a-z0-9]*)\b[^<>]*>/gi;
 const tagBreak = (_tag: string, name: string) => (BLOCK.test(name) || name.toLowerCase() === 'li' ? '\n' : '');
 
-/** HTML as plain text: paragraphs and headings on their own lines, list items as "- ", nothing that is markup. */
-export function htmlToText(html: string): string {
-  let text = html
+/** A "<" that could start a tag: before a letter, "/", "!" or "?". */
+export const TAG_START = /<[a-z/!?]/i;
+
+/**
+ * The last step before entities are decoded, which makes the rule hold whatever
+ * shape a page takes: no "<" that could start a tag is left. At each one, the
+ * text through the next ">" goes; with no ">" after it, only the "<" goes. One
+ * walk over the text, so it stays linear.
+ */
+function dropTagStarts(text: string): string {
+  // Searched in place from `at` (never by copying the rest), so the walk stays linear.
+  const next = new RegExp(TAG_START.source, 'gi');
+  let out = '';
+  let at = 0;
+  // Once no ">" is left, none is left for any later "<" either: never search for one again.
+  let closesLeft = true;
+  for (;;) {
+    next.lastIndex = at;
+    const found = next.exec(text);
+    if (!found) return out + text.slice(at);
+    out += text.slice(at, found.index);
+    const end = closesLeft ? text.indexOf('>', found.index + 1) : -1;
+    if (end < 0) closesLeft = false;
+    at = end < 0 ? found.index + 1 : end + 1;
+  }
+}
+
+/**
+ * HTML with its markup removed and its entities not yet decoded: the step that
+ * holds AC-12.2's rule. The result has no match for TAG_START, whatever the
+ * input; decoding afterwards may only bring back characters the page showed as
+ * text ("&lt;b&gt;" is the words "<b>").
+ */
+export function stripMarkup(html: string): string {
+  const text = html
     .replace(/<!--[\s\S]*?(-->|$)/g, '')
     // A closing tag may carry stray words, as browsers allow ("</script foo>").
     .replace(/<(script|style|noscript|template|iframe|object|svg)\b[\s\S]*?(<\/\1\b[^<>]*>|$)/gi, '')
@@ -78,8 +110,13 @@ export function htmlToText(html: string): string {
     .replace(ANY_TAG_PLAIN, tagBreak)
     // A "<" that never closed into a tag, up to the end, can't be markup any more.
     .replace(/<[a-z!/?][^<>]*$/i, '');
-  text = decodeEntities(text);
-  return text
+  // Whatever the passes above missed (a "<" inside a quoted value, say), this removes.
+  return dropTagStarts(text);
+}
+
+/** HTML as plain text: paragraphs and headings on their own lines, list items as "- ", nothing that is markup. */
+export function htmlToText(html: string): string {
+  return decodeEntities(stripMarkup(html))
     .split('\n')
     .map((line) => line.replace(/[ \t ]+/g, ' ').trim())
     .join('\n')

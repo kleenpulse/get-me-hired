@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeEntities, greenhouseContentToText, htmlToText, jobHtmlToText } from './html-text';
+import { decodeEntities, greenhouseContentToText, htmlToText, jobHtmlToText, stripMarkup, TAG_START } from './html-text';
 import { findAshbyJob, jobApiCall } from './job-links';
 import { MAX_POSTING_CHARS, newPosting, readPostingMd, writePostingMd, type Posting } from './posting';
 
@@ -167,6 +167,45 @@ describe('a tag whose quotes don\'t pair up', () => {
   it('stays linear on many of them', () => {
     const start = performance.now();
     htmlToText("<a title=don't ".repeat(50_000));
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+});
+
+describe('no "<" that could start a tag is left before decoding (AC-12.2)', () => {
+  const hostile = [
+    `<img src="x" onerror="alert('<')">T`,
+    '<img alt="a < b">',
+    "<a href=x title=don't>stay</a> ok",
+    '<p title="<b>">x</p>y',
+    "<img src=x onerror=alert(1) title=don't>",
+    "<ul><li title=it's>One</li></ul>",
+    '<a title="a > b" href="https://x.example">link</a> done',
+    '<p onclick="steal()">Hello <a href="javascript:alert(1)">apply</a></p><script>alert(1)</script>',
+    '<script>x()</script foo="1"><p>After</p>',
+    '<svg><script>x()</script></svg><iframe src="https://evil.example"></iframe>',
+    '<!-- note --><a<b<c>',
+    '<a '.repeat(1000),
+    '<li '.repeat(1000),
+    '<a title="'.repeat(1000),
+    '<<script>>alert(1)<</script>>',
+    '< /p><!DOCTYPE html><?xml?>',
+  ];
+
+  it('holds for every hostile input', () => {
+    for (const input of hostile) expect(stripMarkup(input)).not.toMatch(TAG_START);
+  });
+
+  it('drops a tag with a "<" in a quoted value, and keeps the words after it', () => {
+    expect(htmlToText(`<img src="x" onerror="alert('<')">T`)).toBe('T');
+  });
+
+  it('still shows a page\'s encoded visible text as the words it shows', () => {
+    expect(htmlToText('&lt;b&gt; is bold')).toBe('<b> is bold');
+  });
+
+  it('stays linear when every "<" starts a tag with no ">" after it', () => {
+    const start = performance.now();
+    stripMarkup('<a'.repeat(200_000));
     expect(performance.now() - start).toBeLessThan(200);
   });
 });
