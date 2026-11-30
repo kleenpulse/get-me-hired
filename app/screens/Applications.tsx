@@ -6,12 +6,35 @@
 // is shown as text, never as markup, and its link becomes a link only through
 // webAddress. Nothing here is sent anywhere.
 
-import { ArrowRight, ArrowLeft, Check, Circle, CircleDot, FileText, Info, Minus, Plus, X } from 'lucide-react';
+import { ArrowRight, ArrowLeft, Ban, Check, Circle, CircleAlert, CircleDashed, CircleDot, FileText, Info, Lightbulb, Minus, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Banner, Button, Card, cx, EmptyState, Eyebrow, IconButton, IconTile, Reason } from '@/components/ui';
-import { addKnockout, addRequirement, KNOCKOUT_KINDS, REQUIREMENT_KINDS, type Brief, type KnockoutKind, type RequirementKind } from '@/core/brief';
+import {
+  addKnockout,
+  addRequirement,
+  appReading,
+  coverage,
+  evidenceFromSkills,
+  KNOCKOUT_KINDS,
+  linkFact,
+  READINGS,
+  removeRequirement,
+  REQUIREMENT_KINDS,
+  resolveEvidence,
+  setStrength,
+  STRENGTHS,
+  suggestedStrength,
+  unlinkFact,
+  type Brief,
+  type Evidence,
+  type KnockoutKind,
+  type Reading,
+  type RequirementKind,
+  type Strength,
+} from '@/core/brief';
+import type { Bank as FactBank, Fact } from '@/core/bank';
 import {
   APPLICATION_MOVES,
   APPLICATION_STATUSES,
@@ -522,7 +545,11 @@ function OpenApplication({
         )}
       </Card>
       {record !== 'loading' && record !== null && (
-        <BriefCard record={record} postRef={postRef} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
+        <>
+          <FitCard record={record} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
+          <BriefCard record={record} postRef={postRef} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
+          <EvidenceCard record={record} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
+        </>
       )}
     </div>
   );
@@ -649,8 +676,13 @@ function BriefCard({
     }
   };
 
+  // A requirement goes with its evidence, so a requirement marked later can never inherit its links or strength.
   const remove = (which: 'requirements' | 'knockouts', index: number) =>
-    void save({ ...brief, [which]: brief[which].filter((_, at) => at !== index) });
+    void save(
+      which === 'requirements'
+        ? removeRequirement(brief, brief.requirements[index]?.id ?? '')
+        : { ...brief, knockouts: brief.knockouts.filter((_, at) => at !== index) },
+    );
 
   const item = (key: string, kindWord: string, text: string, quoteText: string, needsReview: boolean | undefined, onRemove: () => void, extra?: React.ReactNode) => (
     <li key={key} className={cx('flex flex-col gap-2 rounded-tile p-4', needsReview ? 'on-tint bg-tint-peach' : 'bg-background')}>
@@ -768,4 +800,339 @@ function BriefCard({
       </div>
     </Card>
   );
+}
+
+/**
+ * Saves the brief on its own, over the copy on screen (saveBrief), for the Fit
+ * and Evidence cards: a stale save reads the record again and says so.
+ */
+function useBriefSaver(record: ApplicationRecord, onRecord: (record: ApplicationRecord) => void, onReload: () => void) {
+  const { actions } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<{ text: string; attempt: number } | null>(null);
+  const working = useRef(false);
+  const refuse = (text: string) => setProblem((current) => ({ text, attempt: (current?.attempt ?? 0) + 1 }));
+  const save = async (next: Brief): Promise<boolean> => {
+    if (working.current) return false;
+    working.current = true;
+    setBusy(true);
+    const result = await actions.saveBrief(record.folder, record.writtenAt, next).finally(() => {
+      working.current = false;
+      setBusy(false);
+    });
+    if (result.outcome === 'saved') {
+      onRecord({ ...record, brief: next, writtenAt: result.writtenAt });
+      setProblem(null);
+      return true;
+    }
+    if (result.outcome === 'stale') {
+      onReload();
+      refuse(t.brief.stale);
+    } else if (result.outcome === 'failed') refuse(t.brief.failed);
+    return false;
+  };
+  const reason = problem ? (
+    <Reason key={problem.attempt} alert>
+      {problem.text}
+    </Reason>
+  ) : null;
+  return { save, busy, refuse, reason };
+}
+
+const READING_TONE: Record<Reading, 'lime' | 'peach' | 'rose'> = { fine: 'lime', check: 'peach', blocked: 'rose' };
+const READING_MARK: Record<Reading, typeof Check> = { fine: Check, check: CircleAlert, blocked: Ban };
+// Written out whole, so the stylesheet holds each class.
+const READING_TILE: Record<Reading, string> = { fine: 'bg-tint-lime-deep', check: 'bg-tint-peach-deep', blocked: 'bg-tint-rose-deep' };
+
+/** What the bank holds for a kind of knockout (FR-13.1), or null when it holds nothing for it. */
+function bankValue(kind: KnockoutKind, bank: FactBank | null): string | null {
+  const person = bank?.person;
+  if (!person) return null;
+  const value =
+    kind === 'place'
+      ? person.place
+      : kind === 'time-zone' || kind === 'hours'
+        ? [person.timeZone, person.overlap].filter(Boolean).join(', ')
+        : kind === 'work-permit'
+          ? person.workStatus
+          : kind === 'years'
+            ? person.yearsOfExperience > 0
+              ? t.fit.years(person.yearsOfExperience)
+              : ''
+            : '';
+  return value.trim() ? value : null;
+}
+
+/**
+ * The fit check (FR-13.1, §9.5): each knockout beside what the bank holds. The
+ * app reads only what code can: a years knockout asking for more than the
+ * bank's total years is "likely blocked"; everything else is "check this",
+ * never "fine". The user's own reading is theirs, shown as theirs.
+ */
+function FitCard({ record, onRecord, onReload }: { record: ApplicationRecord; onRecord: (record: ApplicationRecord) => void; onReload: () => void }) {
+  const { data } = useApp();
+  const f = t.fit;
+  const id = useId();
+  const brief = record.brief;
+  const { save, busy, reason } = useBriefSaver(record, onRecord, onReload);
+  if (!brief || brief.knockouts.length === 0) return null;
+  const setReading = (index: number, reading: Reading | 'none') =>
+    void save({
+      ...brief,
+      knockouts: brief.knockouts.map((knockout, at) => {
+        if (at !== index) return knockout;
+        const { reading: _old, ...rest } = knockout;
+        return reading === 'none' ? rest : { ...rest, reading };
+      }),
+    });
+
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 id={`${id}-title`} className="type-card-title">
+          {f.title}
+        </h2>
+        <p className="max-w-[68ch] text-ink-2 type-body">{f.intro}</p>
+      </div>
+      <ul className="flex flex-col gap-3">
+        {brief.knockouts.map((knockout, index) => {
+          const app = appReading(knockout, data.bank?.person ?? null);
+          const shown = knockout.reading ?? app;
+          const held = bankValue(knockout.kind, data.bank ?? null);
+          const Mark = shown ? READING_MARK[shown] : Info;
+          return (
+            <li key={index}>
+              <Card as="div" tone={shown ? READING_TONE[shown] : 'plain'} className="flex flex-col gap-3">
+                <div className="flex items-start gap-3">
+                  <IconTile icon={Mark} className={shown ? READING_TILE[shown] : undefined} />
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <span className="text-ink-2 type-eyebrow">{t.brief.knockoutKinds[knockout.kind]}</span>
+                    <q className="break-words type-body">{knockout.quote}</q>
+                    <span className="type-small">{held ? f.bank(held) : f.notInBank}</span>
+                  </div>
+                </div>
+                {knockout.needsReview ? (
+                  <p className="type-small">{t.brief.needsReview}</p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {app && <p className="type-body-strong">{f.appSays(f.readings[app])}</p>}
+                    {knockout.reading && <p className="type-body-strong">{f.youSay(f.readings[knockout.reading])}</p>}
+                    <div className="flex max-w-sm flex-col gap-1.5">
+                      <label htmlFor={`${id}-r${index}`} className="type-small">
+                        {f.yourReading}
+                      </label>
+                      <Select<Reading | 'none'>
+                        id={`${id}-r${index}`}
+                        label={f.yourReading}
+                        value={knockout.reading ?? 'none'}
+                        disabled={busy}
+                        options={[{ value: 'none', label: f.noReading }, ...READINGS.map((value) => ({ value, label: f.readings[value] }))]}
+                        onChange={(value) => setReading(index, value)}
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                )}
+              </Card>
+            </li>
+          );
+        })}
+      </ul>
+      {reason}
+    </Card>
+  );
+}
+
+const STRENGTH_TILE: Record<Strength | 'undecided', { mark: typeof Check; fill: string }> = {
+  backed: { mark: Check, fill: 'bg-tint-lime-deep' },
+  partly: { mark: CircleDot, fill: 'bg-tint-peach-deep' },
+  gap: { mark: Circle, fill: 'bg-card-nested' },
+  undecided: { mark: CircleDashed, fill: 'bg-card-nested' },
+};
+
+/** DESIGN.md, Strength mark: the tile, its mark, and its word, never colour alone. */
+function StrengthMark({ strength, compact }: { strength: Strength | null; compact?: boolean }) {
+  const key = strength ?? 'undecided';
+  const { mark: Mark, fill } = STRENGTH_TILE[key];
+  return (
+    <span className={cx('flex shrink-0 items-center justify-center rounded-tile', compact ? 'size-5' : 'size-9', fill)} title={t.evidence.strengths[key]}>
+      <Mark size={compact ? 12 : 18} strokeWidth={1.75} aria-hidden />
+      <span className="sr-only">{t.evidence.strengths[key]}</span>
+    </span>
+  );
+}
+
+/**
+ * The evidence map with no provider (FR-13.2, FR-13.3): each requirement with
+ * the bank's facts that back it, as the user links them, read against the bank
+ * as it is now. A strength is only ever the user's own; a skill match is shown
+ * as a suggestion beside an undecided one (FRD §9.6, the owner to decide).
+ * Coverage is counts only (FR-13.5).
+ */
+function EvidenceCard({ record, onRecord, onReload }: { record: ApplicationRecord; onRecord: (record: ApplicationRecord) => void; onReload: () => void }) {
+  const { data } = useApp();
+  const e = t.evidence;
+  const id = useId();
+  const bank = data.bank ?? null;
+  const brief = record.brief;
+  const { save, busy, refuse, reason } = useBriefSaver(record, onRecord, onReload);
+  const [pick, setPick] = useState<Record<string, string>>({});
+  if (!brief || brief.requirements.length === 0) return null;
+  const facts = bank?.facts ?? [];
+  const { evidence } = resolveEvidence(brief, { facts });
+  const entryFor = (requirementId: string) => evidence.find((entry) => entry.requirementId === requirementId);
+  const counts = coverage(brief, evidence);
+  const open = brief.requirements.filter((requirement) => !requirement.needsReview);
+  const marked = brief.requirements.filter((requirement) => requirement.needsReview);
+  const musts = open.filter((requirement) => requirement.kind === 'must');
+
+  // Every change is made to the evidence as read against the bank now, so a link to a fact that is gone is dropped.
+  const write = (next: Evidence[]) => void save({ ...brief, evidence: next });
+  const withEntry = (requirementId: string, change: (entry: Evidence) => Evidence) => {
+    const known = entryFor(requirementId) ?? { requirementId, factIds: [], strength: null };
+    return [...evidence.filter((entry) => entry.requirementId !== requirementId), change(known)];
+  };
+  const findBySkill = () => {
+    if (!bank) return;
+    const found = evidenceFromSkills({ ...brief, requirements: open }, bank);
+    let next = evidence;
+    for (const suggestion of found) {
+      if (suggestion.factIds.length === 0) continue;
+      next = withEntryIn(next, suggestion.requirementId, (entry) => ({
+        ...entry,
+        factIds: [...new Set([...entry.factIds, ...suggestion.factIds])],
+        // New links never set a strength: a gap that gains a fact becomes undecided, for the user to judge.
+        strength: entry.strength === 'gap' ? null : entry.strength,
+      }));
+    }
+    write(next);
+  };
+  const link = (requirementId: string) => {
+    const factId = pick[requirementId];
+    if (!factId || !bank) return refuse(e.pickFirst);
+    const result = linkFact(withEntry(requirementId, (entry) => entry), bank, requirementId, factId);
+    if (result.kind !== 'ok') return refuse(result.problem);
+    setPick((current) => ({ ...current, [requirementId]: '' }));
+    write(result.evidence);
+  };
+  const strength = (requirementId: string, value: Strength) => {
+    const result = setStrength(withEntry(requirementId, (entry) => entry), requirementId, value);
+    if (result.kind !== 'ok') return refuse(value === 'gap' ? e.gapHasLinks : e.linkFirst);
+    write(result.evidence);
+  };
+
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 id={`${id}-title`} className="type-card-title">
+          {e.title}
+        </h2>
+        <p className="max-w-[68ch] text-ink-2 type-body">{e.intro}</p>
+      </div>
+      <div className="flex flex-col gap-2">
+        <p className="type-readout tabular">{e.coverage(counts)}</p>
+        {musts.length > 0 && (
+          <ul aria-label={e.squaresLabel} className="flex flex-wrap gap-1">
+            {musts.map((requirement) => (
+              <li key={requirement.id}>
+                <StrengthMark strength={entryFor(requirement.id)?.strength ?? (entryFor(requirement.id) ? null : 'gap')} compact />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {!bank || facts.length === 0 ? (
+        <p className="text-ink-2 type-body">{e.noBank}</p>
+      ) : (
+        <div>
+          <Button disabled={busy} onClick={findBySkill}>
+            {e.findBySkill}
+          </Button>
+        </div>
+      )}
+      <ul className="flex flex-col gap-3">
+        {open.map((requirement) => {
+          const entry = entryFor(requirement.id);
+          const current = entry ? entry.strength : 'gap';
+          const linked = (entry?.factIds ?? []).map((factId) => facts.find((fact) => fact.id === factId)).filter((fact): fact is Fact => fact !== undefined);
+          const suggestion = current === null && bank ? suggestedStrength(requirement, entry, bank) : null;
+          const choices = facts.filter((fact) => !fact.flags.notForCv && !(entry?.factIds ?? []).includes(fact.id));
+          return (
+            <li key={requirement.id} className="flex flex-col gap-3 rounded-tile bg-background p-4">
+              <div className="flex items-start gap-3">
+                <StrengthMark strength={current} />
+                <div className="flex min-w-0 flex-col gap-1">
+                  <span className="text-ink-2 type-eyebrow">
+                    {t.brief.requirementKinds[requirement.kind]} · {e.strengths[current ?? 'undecided']}
+                  </span>
+                  <span className="break-words type-body-strong">{requirement.label}</span>
+                  <span className="text-ink-2 type-small">{e.factCount(linked.length)}</span>
+                </div>
+              </div>
+              {suggestion && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex h-7 items-center gap-1.5 rounded-pill bg-card-nested px-3 type-small">
+                    <Lightbulb size={14} strokeWidth={1.75} aria-hidden />
+                    {e.suggested(e.strengths[suggestion])}
+                  </span>
+                  <Button variant="quiet" disabled={busy} onClick={() => strength(requirement.id, suggestion)}>
+                    {e.accept}
+                  </Button>
+                </div>
+              )}
+              {linked.length > 0 && (
+                <ul className="flex flex-col gap-2">
+                  {linked.map((fact) => (
+                    <li key={fact.id} className="flex items-start justify-between gap-3 rounded-tile bg-card p-3">
+                      <span className="break-words type-small">{fact.text}</span>
+                      <IconButton
+                        icon={X}
+                        label={e.unlink(fact.text)}
+                        disabled={busy}
+                        onClick={() => write(unlinkFact(withEntry(requirement.id, (known) => known), requirement.id, fact.id))}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {choices.length > 0 && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1.5">
+                    <label htmlFor={`${id}-${requirement.id}-fact`} className="type-small">
+                      {e.linkLabel}
+                    </label>
+                    <Select
+                      id={`${id}-${requirement.id}-fact`}
+                      label={e.linkLabel}
+                      value={pick[requirement.id] ?? ''}
+                      options={[{ value: '', label: e.pickFact }, ...choices.map((fact) => ({ value: fact.id, label: fact.text }))]}
+                      onChange={(value) => setPick((known) => ({ ...known, [requirement.id]: value }))}
+                      className="w-full"
+                    />
+                  </div>
+                  <Button disabled={busy} onClick={() => link(requirement.id)}>
+                    {e.link}
+                  </Button>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2" role="group" aria-label={e.setStrength}>
+                {STRENGTHS.map((value) => (
+                  <Button key={value} disabled={busy || current === value} aria-pressed={current === value} onClick={() => strength(requirement.id, value)}>
+                    {e.strengths[value]}
+                  </Button>
+                ))}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {marked.length > 0 && <p className="max-w-[68ch] text-ink-2 type-small">{e.toCheck(marked.length)}</p>}
+      {reason}
+    </Card>
+  );
+}
+
+function withEntryIn(evidence: Evidence[], requirementId: string, change: (entry: Evidence) => Evidence): Evidence[] {
+  const known = evidence.find((entry) => entry.requirementId === requirementId) ?? { requirementId, factIds: [], strength: null };
+  return [...evidence.filter((entry) => entry.requirementId !== requirementId), change(known)];
 }

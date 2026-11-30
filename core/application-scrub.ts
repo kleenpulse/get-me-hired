@@ -22,7 +22,7 @@
 
 import { APPLICATIONS_CSV_HEADER, type ApplicationRow } from './applications';
 import type { Bank } from './bank';
-import { checkBrief, readBrief, writeBrief, type Brief } from './brief';
+import { checkBriefWithEvidence, readBrief, writeBrief, type Brief } from './brief';
 import { nameSpans, namesPerson } from './name-match';
 import type { Posting } from './posting';
 import { webAddress } from './web-address';
@@ -225,7 +225,7 @@ export function scrubPosting(posting: Posting, person: ScrubbedPerson, byName: b
  * post as it is now: a quote the post no longer holds is marked needsReview,
  * never kept as checked and never dropped (FRD D24).
  */
-export function scrubBrief(brief: Brief, person: ScrubbedPerson, byName: boolean, post: string, bank: Pick<Bank, 'skills'>): Brief {
+export function scrubBrief(brief: Brief, person: ScrubbedPerson, byName: boolean, post: string, bank: Pick<Bank, 'skills' | 'facts'>): Brief {
   const addresses = lowered(person.addresses);
   const clean = (text: string) => (byName ? withoutBoth(text, addresses, person.name) : withoutAddresses(text, addresses));
   // The brief's own structure is never touched: its field names, its ids and its kinds stay as they are, whatever
@@ -259,17 +259,21 @@ export function scrubBrief(brief: Brief, person: ScrubbedPerson, byName: boolean
       item(knockout, KNOCKOUT_FIELDS, (inner) => {
         Object.assign(inner, { kind: knockout.kind, quote: text(knockout.quote) });
         if (knockout.needsReview !== undefined) inner.needsReview = knockout.needsReview;
+        if (knockout.reading !== undefined) inner.reading = knockout.reading;
       }),
     );
+    // Evidence holds ids and the user's strengths, no words: kept as it is, then read against the bank below.
+    if (brief.evidence) out.evidence = brief.evidence;
   }) as unknown as Brief;
-  const checked = checkBrief(scrubbed, post, bank).brief;
+  const checked = checkBriefWithEvidence(scrubbed, post, bank).brief;
   if (readBrief(writeBrief(checked)).kind === 'ok') return checked;
   // Never expected, but an erasure must finish: the fields this app doesn't know are dropped from this brief,
   // so what is kept is only what the app can read and has cleaned (FRD D24).
-  return checkBrief(
+  return checkBriefWithEvidence(
     {
       requirements: scrubbed.requirements.map(({ id, kind, label, quote, skills, needsReview }) => ({ id, kind, label, quote, skills, ...(needsReview !== undefined ? { needsReview } : {}) })),
-      knockouts: scrubbed.knockouts.map(({ kind, quote, needsReview }) => ({ kind, quote, ...(needsReview !== undefined ? { needsReview } : {}) })),
+      knockouts: scrubbed.knockouts.map(({ kind, quote, needsReview, reading }) => ({ kind, quote, ...(needsReview !== undefined ? { needsReview } : {}), ...(reading !== undefined ? { reading } : {}) })),
+      ...(scrubbed.evidence ? { evidence: scrubbed.evidence } : {}),
     },
     post,
     bank,
@@ -277,9 +281,9 @@ export function scrubBrief(brief: Brief, person: ScrubbedPerson, byName: boolean
 }
 
 /** The field names a brief, a requirement and a knockout use. Never renamed, and never taken by a renamed one. */
-const BRIEF_FIELDS = new Set(['version', 'requirements', 'knockouts']);
+const BRIEF_FIELDS = new Set(['version', 'requirements', 'knockouts', 'evidence']);
 const REQUIREMENT_FIELDS = new Set(['id', 'kind', 'label', 'quote', 'skills', 'needsReview']);
-const KNOCKOUT_FIELDS = new Set(['kind', 'quote', 'needsReview']);
+const KNOCKOUT_FIELDS = new Set(['kind', 'quote', 'needsReview', 'reading']);
 
 /**
  * The fields of an object this app doesn't know, cleaned at any depth, in a

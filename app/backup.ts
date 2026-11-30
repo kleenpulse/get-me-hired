@@ -30,7 +30,7 @@ import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/
 import { readBank, writeBank, type Bank } from '@/core/bank';
 import { isApplicationFolder, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
-import { checkBrief, readBrief, writeBrief, type Brief } from '@/core/brief';
+import { checkBriefWithEvidence, readBrief, writeBrief, type Brief } from '@/core/brief';
 import { FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
@@ -518,6 +518,8 @@ export interface ApplicationsMerge {
   refused: number;
   /** Brief items brought in whose quote the post doesn't hold: marked for review, never shown as checked. */
   marked: number;
+  /** Strengths set back to undecided because a link they rested on didn't come in (a fact the bank lacks, or not for CVs). */
+  reset: number;
 }
 
 const rowBytes = (application: Pick<AppApplication, 'row' | 'extraFields'>) => writeApplicationsCsv([application]);
@@ -545,8 +547,8 @@ export function mergeApplications(
   held: readonly ApplicationRecord[],
   incoming: Pick<Incoming, 'applications' | 'postings' | 'briefs' | 'applicationsDamaged' | 'postingsRefused' | 'briefsRefused'>,
   replace: boolean,
-  /** The bank as merged: a brief's skills are found again from it. */
-  skills: Pick<Bank, 'skills'> = { skills: [] },
+  /** The bank as merged: a brief's skills are found again from it, and its evidence read against its facts. */
+  bank: Pick<Bank, 'skills' | 'facts'> = { skills: [], facts: [] },
 ): { applications: AppApplication[]; change: RecordChange; summary: ApplicationsMerge } {
   const applications = [...current];
   const summary: ApplicationsMerge = {
@@ -557,13 +559,20 @@ export function mergeApplications(
     orphans: 0,
     refused: incoming.postingsRefused + incoming.briefsRefused + (incoming.applicationsDamaged ? 1 : 0),
     marked: 0,
+    reset: 0,
   };
   const create: NonNullable<RecordChange['create']> = [];
   const replaceRecords: NonNullable<RecordChange['replace']> = [];
   const heldRecord = new Map(held.map((record) => [record.folder, record]));
   const theirPosting = new Map(incoming.postings.map(({ folder, posting }) => [folder, posting]));
   const theirBrief = new Map(incoming.briefs.map(({ folder, brief }) => [folder, brief]));
-  const check = (brief: Brief, post: string) => checkBrief(brief, post, skills).brief;
+  // Counted only for records actually taken (see take): a check here may be for one that is kept as it is.
+  const resets = new Map<Brief, number>();
+  const check = (brief: Brief, post: string) => {
+    const checked = checkBriefWithEvidence(brief, post, bank);
+    resets.set(checked.brief, checked.reset);
+    return checked.brief;
+  };
 
   /** What the backup's post and brief for a folder do to the record held here. */
   const recordFor = (folder: string): RecordState => {
@@ -589,6 +598,7 @@ export function mergeApplications(
   const take = (into: typeof create, record: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number }) => {
     into.push(record);
     summary.marked += reviewCount(record.brief);
+    summary.reset += record.brief ? (resets.get(record.brief) ?? 0) : 0;
   };
 
   const rowFolders = new Set<string>();
@@ -735,7 +745,10 @@ export function mergeBackup(
             : 'kept');
 
   const mergedBank = bank === 'added' || bank === 'replaced' ? incoming.bank : mine;
-  const apps = mergeApplications(current.applications ?? [], applicationsHeld.records, incoming, applicationsHeld.replace, { skills: mergedBank?.skills ?? [] });
+  const apps = mergeApplications(current.applications ?? [], applicationsHeld.records, incoming, applicationsHeld.replace, {
+    skills: mergedBank?.skills ?? [],
+    facts: mergedBank?.facts ?? [],
+  });
 
   return {
     records: apps.change,

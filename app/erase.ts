@@ -164,12 +164,12 @@ export function postingErasure(data: AppData, key: string, index: number, name: 
   const tied = new Set((data.applications ?? []).filter((application) => applicationLeadKey(application.row) === lead.key).map((application) => application.row.folder));
   const byName = !nameIsCompany(person.name, lead);
   const scrubbed = { name: person.name, addresses: addressesOf(person) };
-  const skills = data.bank?.skills ?? [];
+  const bank = { skills: data.bank?.skills ?? [], facts: data.bank?.facts ?? [] };
   return (record) => {
     const named = byName && tied.has(record.folder);
     const posting = scrubPosting(record.posting, scrubbed, named, today);
     // The brief loses the person the same way, and every quote is checked against the post as it is now.
-    const brief = record.brief ? scrubBrief(record.brief, scrubbed, named, posting.text, { skills }) : undefined;
+    const brief = record.brief ? scrubBrief(record.brief, scrubbed, named, posting.text, bank) : undefined;
     const briefChanged = record.brief !== undefined && brief !== undefined && writeBrief(brief) !== writeBrief(record.brief);
     if (posting === record.posting && !briefChanged) return null;
     return { ...(posting !== record.posting ? { posting } : {}), ...(briefChanged ? { brief } : {}) };

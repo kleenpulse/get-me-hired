@@ -53,16 +53,29 @@ export interface Requirement {
   needsReview?: boolean;
 }
 
+/** A reading of a knockout (FR-13.1, §9.5): "fine", "check this", or "likely blocked". */
+export const READINGS = ['fine', 'check', 'blocked'] as const;
+export type Reading = (typeof READINGS)[number];
+
 export interface Knockout {
   kind: KnockoutKind;
   quote: string;
   /** As on a requirement. */
   needsReview?: boolean;
+  /** The user's own reading, shown as theirs and never as the app's. Only the user sets it. */
+  reading?: Reading;
 }
 
 export interface Brief {
   requirements: Requirement[];
   knockouts: Knockout[];
+  /**
+   * The evidence map (FR-13.2), one entry per requirement the user worked on. A
+   * strength is only ever written by the user's own action; links are read
+   * against the bank as it is now (resolveEvidence) before anything shows or
+   * counts them.
+   */
+  evidence?: Evidence[];
 }
 
 export const STRENGTHS = ['backed', 'partly', 'gap'] as const;
@@ -138,11 +151,20 @@ export function addRequirement(brief: Brief, post: string, bank: Pick<Bank, 'ski
   if (input.quote.length > MAX_QUOTE_CHARS) return { kind: 'invalid', problem: TOO_LONG, code: 'too-long' };
   const quote = quoteInPost(post, input.quote);
   if (!quote) return { kind: 'invalid', problem: 'These words are not in the post.', code: 'not-in-post' };
-  const taken = new Set(brief.requirements.map((requirement) => requirement.id));
+  // Never an id the evidence still names (an entry left by an older copy, or read from a file): a new requirement
+  // must not inherit links and a strength the user set for another one.
+  const taken = new Set([...brief.requirements.map((requirement) => requirement.id), ...(brief.evidence ?? []).map((entry) => entry.requirementId)]);
   let n = brief.requirements.length + 1;
   while (taken.has(`q${n}`)) n++;
   const label = (input.label ?? '').trim() || quote.replace(/\s+/g, ' ');
   return { kind: 'ok', brief: { ...brief, requirements: [...brief.requirements, { id: `q${n}`, kind: input.kind, label, quote, skills: skillsIn(quote, bank) }] } };
+}
+
+/** The brief without one requirement, and without its evidence, in one change: its links and strength go with it. */
+export function removeRequirement(brief: Brief, id: string): Brief {
+  const requirements = brief.requirements.filter((requirement) => requirement.id !== id);
+  if (!brief.evidence) return { ...brief, requirements };
+  return { ...brief, requirements, evidence: brief.evidence.filter((entry) => entry.requirementId !== id) };
 }
 
 /** The brief with one more knockout, marked from the post (FR-12.7). Its quote must be in the post. */
@@ -224,6 +246,18 @@ export function checkBrief(brief: Brief, post: string, bank: Pick<Bank, 'skills'
 }
 
 /**
+ * checkBrief, then the evidence map read against the bank (resolveEvidence),
+ * so a brief and its evidence are repaired together wherever a brief is
+ * checked: on import, under a new post, after an erasure.
+ */
+export function checkBriefWithEvidence(brief: Brief, post: string, bank: Pick<Bank, 'skills' | 'facts'>): { brief: Brief; marked: number; reset: number } {
+  const checked = checkBrief(brief, post, bank);
+  if (!checked.brief.evidence) return { ...checked, reset: 0 };
+  const { evidence, reset } = resolveEvidence(checked.brief, bank);
+  return { brief: { ...checked.brief, evidence }, marked: checked.marked, reset };
+}
+
+/**
  * The evidence map from skill matches (FR-13.3, AC-13.1): each requirement
  * linked to every fact tagged with a skill it names. Linked: strength not yet
  * decided. Not linked: a gap.
@@ -281,13 +315,23 @@ export interface Coverage {
   gap: number;
   /** Musts with facts linked whose strength the user hasn't picked yet. */
   undecided: number;
+  /** Musts whose quote the post no longer holds (needsReview): they can't be covered, and are not among `musts`. */
+  toCheck: number;
 }
 
-/** Coverage of the musts, as counts only (FR-13.5). */
+/**
+ * Coverage of the musts, as counts only (FR-13.5). Give it evidence that
+ * resolveEvidence has read against the current bank. A must marked needsReview
+ * is counted apart: it can't be covered.
+ */
 export function coverage(brief: Brief, evidence: Evidence[]): Coverage {
-  const counts: Coverage = { musts: 0, backed: 0, partly: 0, gap: 0, undecided: 0 };
+  const counts: Coverage = { musts: 0, backed: 0, partly: 0, gap: 0, undecided: 0, toCheck: 0 };
   for (const requirement of brief.requirements) {
     if (requirement.kind !== 'must') continue;
+    if (requirement.needsReview) {
+      counts.toCheck += 1;
+      continue;
+    }
     counts.musts += 1;
     // No entry at all means nothing is linked: a gap. An entry whose strength is null is undecided, never a gap.
     const entry = evidence.find((item) => item.requirementId === requirement.id);
@@ -296,6 +340,85 @@ export function coverage(brief: Brief, evidence: Evidence[]): Coverage {
     else counts[strength] += 1;
   }
   return counts;
+}
+
+/**
+ * The evidence map read against the bank as it is now (FRD D24): a link to a
+ * fact the bank doesn't hold, or holds as "not for CVs", is left out; an entry
+ * for a requirement the brief doesn't hold, or holds marked needsReview, is left
+ * out; and a "backed" or "partly" whose links were not all kept becomes
+ * undecided (null), since the user judged it on facts that are gone. Nothing
+ * here ever sets a strength the user didn't. `reset` counts those changed.
+ */
+export function resolveEvidence(brief: Pick<Brief, 'requirements' | 'evidence'>, bank: Pick<Bank, 'facts'>): { evidence: Evidence[]; reset: number } {
+  const usable = new Set(bank.facts.filter((fact) => !fact.flags.notForCv).map((fact) => fact.id));
+  const open = new Set(brief.requirements.filter((requirement) => !requirement.needsReview).map((requirement) => requirement.id));
+  let reset = 0;
+  const evidence: Evidence[] = [];
+  for (const entry of brief.evidence ?? []) {
+    if (!open.has(entry.requirementId)) {
+      if (entry.strength === 'backed' || entry.strength === 'partly') reset += 1;
+      continue;
+    }
+    const factIds = [...new Set(entry.factIds)].filter((id) => usable.has(id));
+    const lost = factIds.length !== new Set(entry.factIds).size;
+    let strength = entry.strength;
+    if ((strength === 'backed' || strength === 'partly') && (lost || factIds.length === 0)) {
+      strength = null;
+      reset += 1;
+    }
+    // A gap can't hold links: links read in make it undecided, for the user to judge.
+    if (strength === 'gap' && factIds.length > 0) strength = null;
+    evidence.push({ requirementId: entry.requirementId, factIds, strength });
+  }
+  return { evidence, reset };
+}
+
+/**
+ * What a skill match suggests for a requirement (FRD §9.6), shown as a
+ * suggestion beside an undecided strength and never stored as a strength:
+ * "backed" when a linked fact is tagged with a skill the requirement names,
+ * "partly" when a skill it names is in the bank with no fact. The user accepts
+ * it with their own click (setStrength).
+ */
+export function suggestedStrength(requirement: Requirement, entry: Evidence | undefined, bank: Pick<Bank, 'facts' | 'skills'>): 'backed' | 'partly' | null {
+  const names = new Set(requirement.skills.map((name) => name.trim().toLowerCase()));
+  if (names.size === 0) return null;
+  const linked = new Set(entry?.factIds ?? []);
+  if (bank.facts.some((fact) => linked.has(fact.id) && !fact.flags.notForCv && fact.skills.some((skill) => names.has(skill.trim().toLowerCase())))) return 'backed';
+  if (bank.skills.some((skill) => names.has(skill.name.trim().toLowerCase()) && skill.factIds.length === 0)) return 'partly';
+  return null;
+}
+
+/**
+ * The years a knockout asks for: the one number right before "year(s)" or
+ * "yrs", as in "7+ years". A range ("3-5 years"), two such numbers, or none
+ * gives null: unclear.
+ */
+export function yearsAsked(quote: string): number | null {
+  // The whole number before "years" is taken, so one inside a longer number ("100 years", "7.5 years") is never
+  // read as part of it: anything but one or two plain digits is unclear.
+  const found = [...quote.matchAll(/(\d[\d.,]*)(\s*(?:[-–]|to)\s*\d[\d.,]*)?\s*\+?\s*(?:years?|yrs?)\b/gi)];
+  if (found.length !== 1) return null;
+  const [match] = found;
+  if (!match || match[2] || !/^\d{1,2}$/.test(match[1] ?? '')) return null;
+  return Number(match[1]);
+}
+
+/**
+ * The app's own reading of a knockout (FR-13.1, §9.5), by code only. Total
+ * years of experience is an upper bound on years of anything, so a years
+ * knockout asking for more than that is "likely blocked"; everything else, a
+ * years one asking for no more included, is "check this", never "fine": only the
+ * user reads a knockout as fine. A knockout marked needsReview has no reading,
+ * and a bank with no years (0) has not said.
+ */
+export function appReading(knockout: Knockout, held: { yearsOfExperience: number } | null): 'blocked' | 'check' | null {
+  if (knockout.needsReview) return null;
+  if (knockout.kind !== 'years') return 'check';
+  const asked = yearsAsked(knockout.quote);
+  const years = held && held.yearsOfExperience > 0 ? held.yearsOfExperience : null;
+  return asked !== null && years !== null && asked > years ? 'blocked' : 'check';
 }
 
 export const BRIEF_VERSION = 1;
@@ -309,7 +432,10 @@ export type BriefRead =
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const REQUIREMENT_FIELDS = ['id', 'kind', 'label', 'quote', 'skills', 'needsReview'] as const;
-const KNOCKOUT_FIELDS = ['kind', 'quote', 'needsReview'] as const;
+const KNOCKOUT_FIELDS = ['kind', 'quote', 'needsReview', 'reading'] as const;
+const EVIDENCE_FIELDS = ['requirementId', 'factIds', 'strength'] as const;
+/** The most facts one requirement may be linked to in a brief.json. */
+export const MAX_EVIDENCE_FACTS = 200;
 /** The most requirements, and the most knockouts, a brief.json may hold: far past any post, short of a pasted book. */
 export const MAX_BRIEF_ITEMS = 500;
 /** The longest text a brief.json field may hold: well past any label or quote (MAX_QUOTE_CHARS), short of a page. */
@@ -329,8 +455,8 @@ export function readBrief(text: string): BriefRead {
   if (version > BRIEF_VERSION) return { kind: 'newer', version };
   const problems: string[] = [];
   const unknown: string[] = [];
-  for (const key of Object.keys(value)) if (!['version', 'requirements', 'knockouts'].includes(key)) unknown.push(`brief.${key}`);
-  const list = (name: 'requirements' | 'knockouts', fields: readonly string[], check: (item: Json, path: string) => void) => {
+  for (const key of Object.keys(value)) if (!['version', 'requirements', 'knockouts', 'evidence'].includes(key)) unknown.push(`brief.${key}`);
+  const list = (name: 'requirements' | 'knockouts' | 'evidence', fields: readonly string[], check: (item: Json, path: string) => void) => {
     const items = value[name];
     if (!Array.isArray(items)) return problems.push(`brief.${name}: must be a list`);
     // Checked before anything in them is read or searched.
@@ -362,7 +488,22 @@ export function readBrief(text: string): BriefRead {
     text_(item, 'quote', path);
     if (!(KNOCKOUT_KINDS as readonly unknown[]).includes(item.kind)) problems.push(`${path}.kind: must be one of ${KNOCKOUT_KINDS.join(', ')}`);
     if (item.needsReview !== undefined && typeof item.needsReview !== 'boolean') problems.push(`${path}.needsReview: must be true or false`);
+    if (item.reading !== undefined && !(READINGS as readonly unknown[]).includes(item.reading)) problems.push(`${path}.reading: must be one of ${READINGS.join(', ')}`);
   });
+  const linked = new Set<string>();
+  if (value.evidence !== undefined) {
+    list('evidence', EVIDENCE_FIELDS, (item, path) => {
+      text_(item, 'requirementId', path);
+      if (typeof item.requirementId === 'string') {
+        if (linked.has(item.requirementId)) problems.push(`${path}.requirementId: "${item.requirementId}" is used twice`);
+        linked.add(item.requirementId);
+      }
+      if (!Array.isArray(item.factIds) || item.factIds.some((id) => typeof id !== 'string' || id.length > MAX_BRIEF_TEXT)) problems.push(`${path}.factIds: must be a list of text`);
+      else if (item.factIds.length > MAX_EVIDENCE_FACTS) problems.push(`${path}.factIds: holds more than ${MAX_EVIDENCE_FACTS}`);
+      else item.factIds = [...new Set(item.factIds as string[])];
+      if (item.strength !== null && !(STRENGTHS as readonly unknown[]).includes(item.strength)) problems.push(`${path}.strength: must be one of ${STRENGTHS.join(', ')}, or null`);
+    });
+  }
   if (problems.length > 0) return { kind: 'invalid', problems };
   const { version: _version, ...brief } = value;
   return { kind: 'ok', brief: brief as unknown as Brief, unknown };
@@ -379,8 +520,9 @@ function ordered(value: Json, fields: readonly string[]): Json {
 /** Writes brief.json: the current version, fields in a fixed order, unknown ones kept, two-space indent, one newline at the end. */
 export function writeBrief(brief: Brief): string {
   const value = brief as unknown as Json;
-  const out = ordered({ ...value, version: BRIEF_VERSION }, ['version', 'requirements', 'knockouts']);
+  const out = ordered({ ...value, version: BRIEF_VERSION }, ['version', 'requirements', 'knockouts', 'evidence']);
   out.requirements = brief.requirements.map((item) => ordered(item as unknown as Json, REQUIREMENT_FIELDS));
   out.knockouts = brief.knockouts.map((item) => ordered(item as unknown as Json, KNOCKOUT_FIELDS));
+  if (brief.evidence) out.evidence = brief.evidence.map((item) => ordered(item as unknown as Json, EVIDENCE_FIELDS));
   return `${JSON.stringify(out, null, 2)}\n`;
 }

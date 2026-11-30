@@ -3,14 +3,19 @@ import type { Bank } from './bank';
 import {
   addKnockout,
   addRequirement,
+  appReading,
   checkBrief,
   confirmBrief,
   MAX_BRIEF_ITEMS,
+  resolveEvidence,
+  suggestedStrength,
+  yearsAsked,
   coverage,
   evidenceFromSkills,
   linkFact,
   quoteInPost,
   readBrief,
+  removeRequirement,
   setStrength,
   skillsIn,
   unlinkFact,
@@ -130,11 +135,11 @@ describe('the evidence map and coverage (FR-13.2, FR-13.3, FR-13.5)', () => {
 
   it('counts the musts only, as counts, with undecided ones apart (AC-13.3)', () => {
     let evidence = evidenceFromSkills(brief, bank);
-    expect(coverage(brief, evidence)).toEqual({ musts: 3, backed: 0, partly: 0, gap: 2, undecided: 1 });
+    expect(coverage(brief, evidence)).toEqual({ musts: 3, backed: 0, partly: 0, gap: 2, undecided: 1, toCheck: 0 });
     const set = setStrength(evidence, 'q1', 'backed');
     if (set.kind !== 'ok') throw new Error(set.problem);
     evidence = set.evidence;
-    expect(coverage(brief, evidence)).toEqual({ musts: 3, backed: 1, partly: 0, gap: 2, undecided: 0 });
+    expect(coverage(brief, evidence)).toEqual({ musts: 3, backed: 1, partly: 0, gap: 2, undecided: 0, toCheck: 0 });
   });
 
   it('never links a fact the bank doesn\'t hold (AC-13.2), and turns a gap into an open link', () => {
@@ -288,5 +293,129 @@ describe('a brief.json read with care', () => {
     expect(readBrief(JSON.stringify(twice))).toEqual({ kind: 'invalid', problems: ['brief.requirements[1].id: "q1" is used twice'] });
     const long = { version: 1, requirements: [{ id: 'q1', kind: 'must', label: 'x'.repeat(10_001), quote: 'a', skills: [] }], knockouts: [] };
     expect(readBrief(JSON.stringify(long)).kind).toBe('invalid');
+  });
+});
+
+describe('the fit check, by code (FR-13.1, §9.5)', () => {
+  const years = (quote: string, needsReview?: boolean) => ({ kind: 'years' as const, quote, ...(needsReview ? { needsReview } : {}) });
+
+  it('reads the one number right before "years" or "yrs"', () => {
+    expect(yearsAsked('7+ years of Rust')).toBe(7);
+    expect(yearsAsked('20 people, 7+ years with Go')).toBe(7);
+    expect(yearsAsked('at least 5 yrs')).toBe(5);
+    expect(yearsAsked('3-5 years')).toBeNull();
+    expect(yearsAsked('3 to 5 years')).toBeNull();
+    expect(yearsAsked('7 years of Go and 3 years of Rust')).toBeNull();
+    expect(yearsAsked('lots of experience')).toBeNull();
+    expect(yearsAsked('100 years of history')).toBeNull();
+    expect(yearsAsked('7.5 years')).toBeNull();
+  });
+
+  it('never reads "fine": more than held is likely blocked, the rest is check this', () => {
+    expect(appReading(years('7+ years of Rust'), { yearsOfExperience: 8 })).toBe('check');
+    expect(appReading(years('7+ years of Rust'), { yearsOfExperience: 5 })).toBe('blocked');
+    // 0 is a bank that never said: never "blocked" for it.
+    expect(appReading(years('7+ years of Rust'), { yearsOfExperience: 0 })).toBe('check');
+    expect(appReading(years('7+ years of Rust'), null)).toBe('check');
+    expect(appReading(years('3-5 years'), { yearsOfExperience: 1 })).toBe('check');
+    expect(appReading({ kind: 'place', quote: 'US only' }, { yearsOfExperience: 9 })).toBe('check');
+    expect(appReading(years('7+ years', true), { yearsOfExperience: 1 })).toBeNull();
+  });
+});
+
+describe('the evidence map read against the bank as it is now (FR-13.2, FRD D24)', () => {
+  const withFacts = (ids: string[], notForCv: string[] = []) =>
+    ({ facts: ids.map((id) => ({ id, parent: 'r_acme', text: id, skills: ['React'], numbers: [], from: { kind: 'self', ref: '' }, flags: notForCv.includes(id) ? { notForCv: true } : {}, order: 0 })), skills: [] }) as unknown as Pick<Bank, 'facts' | 'skills'>;
+  const requirements: Brief['requirements'] = [
+    { id: 'q1', kind: 'must', label: 'React', quote: '3+ years of React', skills: ['React'] },
+    { id: 'q2', kind: 'must', label: 'TS', quote: 'strong TypeScript', skills: [] },
+    { id: 'q3', kind: 'must', label: 'Gone', quote: 'gone', skills: [], needsReview: true },
+  ];
+
+  it('keeps a strength whose links all resolve', () => {
+    const { evidence, reset } = resolveEvidence({ requirements, evidence: [{ requirementId: 'q1', factIds: ['f_1'], strength: 'backed' }] }, withFacts(['f_1']));
+    expect(evidence).toEqual([{ requirementId: 'q1', factIds: ['f_1'], strength: 'backed' }]);
+    expect(reset).toBe(0);
+  });
+
+  it('drops a link to a fact the bank lacks or holds as not for CVs, and makes its strength undecided', () => {
+    const { evidence, reset } = resolveEvidence(
+      { requirements, evidence: [{ requirementId: 'q1', factIds: ['f_1', 'f_gone'], strength: 'backed' }, { requirementId: 'q2', factIds: ['f_2'], strength: 'partly' }] },
+      withFacts(['f_1', 'f_2'], ['f_2']),
+    );
+    expect(evidence).toEqual([
+      { requirementId: 'q1', factIds: ['f_1'], strength: null },
+      { requirementId: 'q2', factIds: [], strength: null },
+    ]);
+    expect(reset).toBe(2);
+  });
+
+  it('drops entries for a requirement the brief lacks or marked needsReview, which coverage counts apart', () => {
+    const { evidence } = resolveEvidence({ requirements, evidence: [{ requirementId: 'q9', factIds: [], strength: 'gap' }, { requirementId: 'q3', factIds: ['f_1'], strength: 'backed' }] }, withFacts(['f_1']));
+    expect(evidence).toEqual([]);
+    expect(coverage({ requirements, knockouts: [] }, evidence)).toEqual({ musts: 2, backed: 0, partly: 0, gap: 2, undecided: 0, toCheck: 1 });
+  });
+
+  it('counts a must as undecided, never backed, once its fact is gone from the bank', () => {
+    const brief: Brief = { requirements, knockouts: [], evidence: [{ requirementId: 'q1', factIds: ['f_1'], strength: 'backed' }] };
+    const { evidence } = resolveEvidence(brief, withFacts([]));
+    expect(coverage(brief, evidence)).toEqual({ musts: 2, backed: 0, partly: 0, gap: 1, undecided: 1, toCheck: 1 });
+    expect(evidence[0]).toEqual({ requirementId: 'q1', factIds: [], strength: null });
+  });
+
+  it('suggests backed for a linked fact with the skill, partly for a skill with no fact, and stores nothing', () => {
+    const bank = { facts: withFacts(['f_1']).facts, skills: [{ name: 'React', aliases: [], group: 'framework', factIds: ['f_1'] }, { name: 'Go', aliases: [], group: 'language', factIds: [] }] } as unknown as Pick<Bank, 'facts' | 'skills'>;
+    expect(suggestedStrength(requirements[0]!, { requirementId: 'q1', factIds: ['f_1'], strength: null }, bank)).toBe('backed');
+    expect(suggestedStrength({ ...requirements[0]!, skills: ['Go'] }, undefined, bank)).toBe('partly');
+    expect(suggestedStrength(requirements[1]!, undefined, bank)).toBeNull();
+  });
+
+  it('round-trips evidence and readings, folds repeated fact ids, and refuses a repeated requirement id', () => {
+    const brief: Brief = { requirements, knockouts: [{ kind: 'place', quote: 'US only', reading: 'fine' }], evidence: [{ requirementId: 'q1', factIds: ['f_1'], strength: null }] };
+    const read = readBrief(writeBrief(brief));
+    expect(read.kind === 'ok' && read.brief).toEqual(brief);
+    const folded = readBrief(JSON.stringify({ version: 1, requirements, knockouts: [], evidence: [{ requirementId: 'q1', factIds: ['f_1', 'f_1'], strength: 'gap' }] }));
+    expect(folded.kind === 'ok' && folded.brief.evidence).toEqual([{ requirementId: 'q1', factIds: ['f_1'], strength: 'gap' }]);
+    const twice = readBrief(JSON.stringify({ version: 1, requirements, knockouts: [], evidence: [{ requirementId: 'q1', factIds: [], strength: null }, { requirementId: 'q1', factIds: [], strength: null }] }));
+    expect(twice.kind).toBe('invalid');
+    expect(readBrief(JSON.stringify({ version: 1, requirements: [], knockouts: [{ kind: 'place', quote: 'x', reading: 'great' }] })).kind).toBe('invalid');
+  });
+});
+
+describe('a requirement removed never leaves its evidence to the next one (FIX)', () => {
+  const bank = { skills: [] };
+  const base: Brief = {
+    requirements: [
+      { id: 'q1', kind: 'nice', label: 'curiosity', quote: 'strong TypeScript', skills: [] },
+      { id: 'q2', kind: 'must', label: '3+ years of React', quote: '3+ years of React', skills: [] },
+    ],
+    knockouts: [{ kind: 'hours', quote: 'Must overlap 4 hours with Pacific Time.' }],
+    evidence: [
+      { requirementId: 'q1', factIds: ['f_ts'], strength: 'partly' },
+      { requirementId: 'q2', factIds: ['f_react'], strength: 'backed' },
+    ],
+  };
+
+  it('removes the evidence with the requirement, so the next one marked starts as a gap', () => {
+    const removed = removeRequirement(base, 'q2');
+    expect(removed.evidence).toEqual([{ requirementId: 'q1', factIds: ['f_ts'], strength: 'partly' }]);
+    const added = addRequirement(removed, POST, bank, { kind: 'must', quote: 'Nice to have: Go or Rust' });
+    if (added.kind !== 'ok') throw new Error(added.problem);
+    const fresh = added.brief.requirements.at(-1)!;
+    expect(added.brief.evidence?.some((entry) => entry.requirementId === fresh.id)).toBe(false);
+    expect(coverage(added.brief, added.brief.evidence ?? []).gap).toBe(1);
+  });
+
+  it('never gives a new requirement an id the evidence still names, from a file or an older copy', () => {
+    const stale: Brief = { ...base, requirements: [base.requirements[0]!] };
+    const added = addRequirement(stale, POST, bank, { kind: 'must', quote: 'Nice to have: Go or Rust' });
+    if (added.kind !== 'ok') throw new Error(added.problem);
+    expect(added.brief.requirements.at(-1)?.id).toBe('q3');
+  });
+
+  it('leaves the other entries as they were when a knockout or a requirement goes', () => {
+    expect(removeRequirement(base, 'q1').evidence).toEqual([{ requirementId: 'q2', factIds: ['f_react'], strength: 'backed' }]);
+    const noKnockout: Brief = { ...base, knockouts: [] };
+    expect(noKnockout.evidence).toEqual(base.evidence);
   });
 });
