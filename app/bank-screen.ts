@@ -6,7 +6,8 @@
 // changed in the meantime is built on, never written over (FRD D24). The screen
 // keeps only the suggestions and the user's choices.
 
-import { emptyBank, type Bank, type RoleKind } from '@/core/bank';
+import { emptyBank, type Bank, type Fact, type RoleKind } from '@/core/bank';
+import type { SummaryProblem } from '@/core/bank-edit';
 import { bankClaims, findConflicts, resolveConflict, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
 import { acceptSuggestion, type Acceptance, type AcceptResult } from '@/core/bank-import';
 import { writeUpClaims } from '@/core/claims';
@@ -273,4 +274,42 @@ export function shownUnder(bank: Pick<Bank, 'roles' | 'projects'>, targetId: str
  */
 export function mergeChoice<T extends { id: string }>(offered: readonly T[], picked: string): T | null {
   return offered.find((item) => item.id === picked) ?? offered[0] ?? null;
+}
+
+/** The lines of a summary's check-first mark (part 2b): one per problem, and one per number no fact holds. */
+export function summaryMarks(problems: readonly SummaryProblem[]): string[] {
+  const words = strings.bank.parts;
+  return problems.flatMap((problem) =>
+    problem.kind === 'no-facts' ? [words.noFacts] : problem.kind === 'not-for-cv' ? [words.notForCv(problem.count)] : problem.numbers.map((number) => words.unbacked(number)),
+  );
+}
+
+/** The facts a summary may link, under their entries in the list's order, each entry's in print order. Not-for-CV facts are left out. */
+export function linkableFacts(bank: Bank): { id: string; label: string; facts: Fact[] }[] {
+  const labels = entryLabels(bank);
+  return [...bank.roles, ...bank.projects]
+    .map((entry) => ({
+      id: entry.id,
+      label: labels.get(entry.id) ?? entry.id,
+      facts: bank.facts.filter((fact) => fact.parent === entry.id && !fact.flags.notForCv).sort((a, b) => a.order - b.order),
+    }))
+    .filter((group) => group.facts.length > 0);
+}
+
+/** A summary's links as its form starts them: the facts a CV may show, and how many others saving will unlink. */
+export function startingLinks(bank: Bank, factIds: readonly string[]): { kept: string[]; unlinked: number } {
+  const usable = new Set(bank.facts.filter((fact) => !fact.flags.notForCv).map((fact) => fact.id));
+  const kept = factIds.filter((id) => usable.has(id));
+  return { kept, unlinked: factIds.length - kept.length };
+}
+
+/**
+ * Before a delete or a move changes the places in one of the CV parts lists: an edit form open on that list names a
+ * place, so it is closed first, after asking when it holds typed words. `stay`: the user kept their words, so the
+ * change doesn't run. A form on another list, a summary's (named by id) or a new row's is left open.
+ */
+export function beforeRowChange(open: { section: string; kind: string; index?: number } | null, section: string, dirty: boolean, ask: () => boolean): 'go' | 'close-and-go' | 'stay' {
+  if (!open || open.section !== section || open.kind !== 'edit' || open.index === undefined) return 'go';
+  if (dirty && !ask()) return 'stay';
+  return 'close-and-go';
 }

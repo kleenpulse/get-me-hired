@@ -30,6 +30,10 @@ export interface Person {
   links: PersonLink[];
 }
 
+/**
+ * A stock summary, as the user wrote it. It may hold a number no linked fact backs (saved as typed, FRD D24), so
+ * anything that puts a summary on a CV takes it from usableSummaries in bank-edit.ts, never from this list.
+ */
 export interface Summary {
   id: string;
   text: string;

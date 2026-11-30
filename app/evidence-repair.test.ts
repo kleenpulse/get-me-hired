@@ -4,7 +4,32 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeIndexedDb } from '@/fixtures/idb';
 import { emptyBank, type Bank } from '@/core/bank';
-import { addAlias, addFact, addRole, addSkill, editFact, mergeEntries, removeAlias, removeFact, renameSkill, splitEntry, type EditResult } from '@/core/bank-edit';
+import {
+  addAlias,
+  addAward,
+  addEducation,
+  addFact,
+  addHeadline,
+  addRole,
+  addSkill,
+  addSummary,
+  editAward,
+  editEducation,
+  editFact,
+  editHeadline,
+  editSummary,
+  mergeEntries,
+  moveHeadline,
+  removeAlias,
+  removeAward,
+  removeEducation,
+  removeFact,
+  removeHeadline,
+  removeSummary,
+  renameSkill,
+  splitEntry,
+  type EditResult,
+} from '@/core/bank-edit';
 import type { Brief } from '@/core/brief';
 import { emptyData } from './data';
 import { bankRepair, evidenceFactIds, repairedRecord } from './evidence-repair';
@@ -177,5 +202,51 @@ describe('a merge or a split writes no application record (part 2c)', () => {
     vi.stubGlobal('IDBKeyRange', idb.keyRange);
     await saveData({ ...emptyData(), bank: merged }, 1, bankRepair(before, merged));
     expect(idb.records.get(recordKey('a'))).toEqual(held);
+  });
+});
+
+describe('headlines, summaries, education and awards write no application record (part 2b)', () => {
+  it('leaves every stored brief alone, in IndexedDB too', async () => {
+    let before = ok(addSkill(bank, { name: 'React', group: 'framework' }));
+    before = ok(addHeadline(before, 'Frontend engineer'));
+    before = ok(addSummary(before, { text: 'Cut failed payments by 18%.', factIds: [fact.id] }));
+    before = ok(addEducation(before, { school: 'Lakeside University', field: '', degree: 'BSc', start: '2015', end: '2019' }));
+    before = ok(addAward(before, { text: 'Hack week first prize', year: '2021' }));
+    const summary = before.summaries[0]!.id;
+    const education = before.education[0]!;
+    const award = before.awards[0]!;
+    const held: ApplicationRecord = {
+      folder: 'a',
+      posting: post,
+      brief: { requirements: [{ id: 'q1', kind: 'must', label: 'React', quote: 'React', skills: ['React'] }], knockouts: [], evidence: [{ requirementId: 'q1', factIds: [fact.id], strength: 'backed' }] },
+      writtenAt: 1,
+    };
+    const edits = [
+      addHeadline(before, 'Design engineer'),
+      editHeadline(before, 0, 'Frontend engineer', 'Lead engineer'),
+      moveHeadline(ok(addHeadline(before, 'Design engineer')), 1, 'Design engineer', 'up'),
+      removeHeadline(before, 0, 'Frontend engineer'),
+      addSummary(before, { text: 'Ships checkout flows.', factIds: [] }),
+      editSummary(before, summary, before.summaries[0]!, { text: 'Cut failed payments by 18% in React.', factIds: [fact.id] }),
+      removeSummary(before, summary),
+      addEducation(before, { school: 'Hill College', field: '', degree: '', start: '', end: '' }),
+      editEducation(before, 0, education, { ...education, degree: 'MSc' }),
+      removeEducation(before, 0, education),
+      addAward(before, { text: 'Best talk', year: '' }),
+      editAward(before, 0, award, { ...award, year: '2022' }),
+      removeAward(before, 0, award),
+    ].map(ok);
+    for (const after of edits) expect(bankRepair(before, after)!.each!(held)).toBeNull();
+    const idb = fakeIndexedDb({ data: { ...emptyData(), bank: before, formatVersion: 2, revision: 1 }, [recordKey('a')]: held });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    let revision = 1;
+    let previous = before;
+    for (const after of edits) {
+      // A save over the wrong revision would throw: each of these is written.
+      revision = await saveData({ ...emptyData(), bank: after }, revision, bankRepair(previous, after));
+      previous = after;
+      expect(idb.records.get(recordKey('a'))).toEqual(held);
+    }
   });
 });

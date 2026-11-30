@@ -17,7 +17,7 @@
 //   summaries' factIds are cleaned too. A summary left with no facts behind it
 //   is never used on a CV (FRD D24, principle 8).
 
-import { holdsNumber, readBank, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type Project, type Role, type RoleKind, type SkillGroup } from './bank';
+import { holdsNumber, readBank, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type Project, type Role, type RoleKind, type SkillGroup, type Summary } from './bank';
 import { freshId, slug } from './bank-import';
 import { webAddress } from './web-address';
 import { findNumbers } from './write-ups';
@@ -35,6 +35,10 @@ export type EditProblem =
   | 'group'
   | 'unknown-skill'
   | 'skill-taken'
+  | 'headline-taken'
+  | 'fact-twice'
+  | 'not-for-cv'
+  | 'not-a-year'
   | 'both-flags'
   | 'not-found'
   | 'unreadable';
@@ -598,4 +602,237 @@ export function splitEntry(bank: Bank, sourceId: string, factIds: readonly strin
     id,
     moving.length,
   );
+}
+
+// CV parts by hand (FR-11.1, FR-11.8, part 2b): headlines, summaries, education and awards. No stored application
+// record names any of them, so bankRepair has nothing to write. An edit spreads the stored record and changes only
+// the fields the form holds, so a field a file added survives (bank.ts keeps unknown fields).
+
+/** A headline, an education row or an award has no id: an edit names its place and the record the screen showed. */
+const staleList = (what: string) => fail('not-found', `This ${what} changed in another tab. Nothing was changed.`);
+
+export function addHeadline(bank: Bank, text: string): EditResult {
+  const problem = checkText(text, true);
+  if (problem) return problem;
+  const next = oneLine(text);
+  if (bank.headlines.some((known) => nameKey(known) === nameKey(next))) return fail('headline-taken', `"${next}" is already one of your headlines.`);
+  return done({ ...bank, headlines: [...bank.headlines, next] });
+}
+
+export function editHeadline(bank: Bank, index: number, expected: string, text: string): EditResult {
+  if (bank.headlines[index] !== expected) return staleList('headline');
+  const problem = checkText(text, true);
+  if (problem) return problem;
+  const next = oneLine(text);
+  // Only new text is checked against the others: a file may already hold a pair, and editing one of it, or keeping
+  // its words with a new case or spacing, makes no new pair.
+  const taken = nameKey(next) !== nameKey(expected) && bank.headlines.some((known, at) => at !== index && nameKey(known) === nameKey(next));
+  if (taken) return fail('headline-taken', `"${next}" is already one of your headlines.`);
+  return done({ ...bank, headlines: bank.headlines.map((known, at) => (at === index ? next : known)) });
+}
+
+export function removeHeadline(bank: Bank, index: number, expected: string): EditResult {
+  if (bank.headlines[index] !== expected) return staleList('headline');
+  return done({ ...bank, headlines: bank.headlines.filter((_, at) => at !== index) });
+}
+
+export function moveHeadline(bank: Bank, index: number, expected: string, way: 'up' | 'down'): EditResult {
+  if (bank.headlines[index] !== expected) return staleList('headline');
+  const to = way === 'up' ? index - 1 : index + 1;
+  if (to < 0 || to >= bank.headlines.length) return done(bank);
+  const headlines = [...bank.headlines];
+  [headlines[index], headlines[to]] = [headlines[to] as string, headlines[index] as string];
+  return done({ ...bank, headlines });
+}
+
+export interface SummaryInput {
+  text: string;
+  factIds: string[];
+}
+
+/** The facts a summary may rest on: ones the bank holds and may show on a CV, each once. */
+function checkSummary(bank: Bank, input: SummaryInput): EditResult | null {
+  const problem = checkText(input.text, true);
+  if (problem) return problem;
+  if (new Set(input.factIds).size !== input.factIds.length) return fail('fact-twice', 'A fact is linked twice.');
+  for (const id of input.factIds) {
+    const fact = bank.facts.find((known) => known.id === id);
+    if (!fact) return fail('not-found', 'A fact you linked is no longer in your bank.');
+    if (fact.flags.notForCv) return fail('not-for-cv', 'A fact marked "not for CVs" can’t back a summary on a CV.');
+  }
+  return null;
+}
+
+/**
+ * A summary, saved as typed even when a number in it has no fact behind it (the owner's choice, 2026-11-30): such
+ * a summary is marked by summaryProblems and never used on a CV until it is put right.
+ */
+export function addSummary(bank: Bank, input: SummaryInput): EditResult {
+  const problem = checkSummary(bank, input);
+  if (problem) return problem;
+  const text = oneLine(input.text);
+  const id = freshId(`s_${slug(text.split(' ').slice(0, 6).join(' '))}`, takenIds(bank));
+  return done({ ...bank, summaries: [...bank.summaries, { id, text, factIds: [...input.factIds] }] }, id);
+}
+
+const summaryFields = (summary: SummaryInput) => `${summary.text}\n${summary.factIds.join('\n')}`;
+
+/** `expected` is the summary as the screen showed it: one another tab changed since is refused, never written over. */
+export function editSummary(bank: Bank, id: string, expected: SummaryInput, input: SummaryInput): EditResult {
+  const summary = bank.summaries.find((known) => known.id === id);
+  if (!summary) return fail('not-found', 'This summary is no longer in your bank.');
+  if (summaryFields(summary) !== summaryFields(expected)) return staleList('summary');
+  const problem = checkSummary(bank, input);
+  if (problem) return problem;
+  return done({ ...bank, summaries: bank.summaries.map((known) => (known === summary ? { ...known, text: oneLine(input.text), factIds: [...input.factIds] } : known)) }, id);
+}
+
+export function removeSummary(bank: Bank, id: string): EditResult {
+  if (!bank.summaries.some((known) => known.id === id)) return fail('not-found', 'This summary is no longer in your bank.');
+  return done({ ...bank, summaries: bank.summaries.filter((known) => known.id !== id) });
+}
+
+export type SummaryProblem =
+  /** No fact behind it: never used on a CV (FRD D24). */
+  | { kind: 'no-facts' }
+  /** Linked facts marked "not for CVs" since: they can't be shown, so they back nothing. */
+  | { kind: 'not-for-cv'; count: number }
+  /** Numbers no usable linked fact holds, as the summary writes them. */
+  | { kind: 'unbacked'; numbers: string[] };
+
+/** A year standing alone ("since 2019", "2019-2023"): findNumbers leaves years out of a fact's counts, a summary may not. */
+const YEAR = /(?<![\w.,])(?:19|20)\d{2}(?![\w]|[.,]\d)/g;
+
+/**
+ * The numbers a summary must have a fact behind, as it writes them: a fact's counts (numbersOf, so "24/7" gives 24
+ * and 7, "3D" gives 3, "2.5k" gives 2.5) and every year, since a year is a date the CV would claim (FR-15.4).
+ * Digits inside a word ("Web3", "ES2022", "a11y", "p95", "B2B") are names, not numbers, and a number written in
+ * words ("five") is not caught: stated limits (FRD D24).
+ */
+export function summaryNumbers(text: string): string[] {
+  return [...new Set([...numbersOf(text), ...[...text.matchAll(YEAR)].map((match) => match[0])])];
+}
+
+const escapeNumber = (number: string) => number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * True when every place the text writes `number` is a count of years ("8 years", "8+ years") and it equals the
+ * years of experience the user gave. Judged at each place: "8 years for 8 shops" still needs a fact holding 8.
+ */
+function onlyAsYears(text: string, number: string, years: number): boolean {
+  if (years <= 0 || number !== String(years)) return false;
+  const all = text.match(new RegExp(`(?<![\\d.,])${escapeNumber(number)}(?!\\d|[.,]\\d)`, 'g'))?.length ?? 0;
+  const asYears = text.match(new RegExp(`(?<![\\d.,])${escapeNumber(number)}\\+?\\s*years?\\b`, 'gi'))?.length ?? 0;
+  return all > 0 && asYears === all;
+}
+
+/**
+ * What stops a summary being used on a CV (principle 8: a CV line needs a fact behind it), worked out from the bank
+ * as it is now, so a fact edited or marked "not for CVs" since shows here. Empty: the summary can be used.
+ * Anything that puts a summary on a CV takes it from usableSummaries, never from bank.summaries.
+ * A number (summaryNumbers) counts as backed when a linked fact that may be shown holds the same number (FR-15.2).
+ * It is matched without its unit or what it counts: "Grew 18 shops" is backed by a fact that says "18%". A stated
+ * limit (FRD D24), so "usable" means every number is in a linked fact, not that it means the same there. One
+ * exception: a number written only as years ("8 years") equal to the years of experience on the Person tab.
+ */
+export function summaryProblems(bank: Bank, summary: Pick<Summary, 'text' | 'factIds'>): SummaryProblem[] {
+  const linked = summary.factIds.map((id) => bank.facts.find((fact) => fact.id === id)).filter((fact): fact is Fact => fact !== undefined);
+  const usable = linked.filter((fact) => !fact.flags.notForCv);
+  const problems: SummaryProblem[] = [];
+  if (linked.length === 0) problems.push({ kind: 'no-facts' });
+  if (usable.length < linked.length) problems.push({ kind: 'not-for-cv', count: linked.length - usable.length });
+  const years = bank.person.yearsOfExperience;
+  const unbacked = summaryNumbers(summary.text).filter((number) => !onlyAsYears(summary.text, number, years) && !usable.some((fact) => holdsNumber(fact.text, number)));
+  if (unbacked.length > 0) problems.push({ kind: 'unbacked', numbers: unbacked });
+  return problems;
+}
+
+/** The summaries a CV may use: those with no problem (summaryProblems). The only way a summary reaches a CV. */
+export function usableSummaries(bank: Bank): Summary[] {
+  return bank.summaries.filter((summary) => summaryProblems(bank, summary).length === 0);
+}
+
+export interface EducationInput {
+  school: string;
+  field: string;
+  degree: string;
+  start: string;
+  end: string;
+}
+
+const YEAR_OR_MONTH = /^\d{4}(-(0[1-9]|1[0-2]))?$/;
+const educationFields = (row: Pick<EducationInput, keyof EducationInput>) => [row.school, row.field, row.degree, row.start, row.end].join('\n');
+
+function checkEducation(input: EducationInput): EditResult | null {
+  for (const [value, required] of [[input.school, true], [input.field, false], [input.degree, false]] as const) {
+    const problem = checkText(value, required);
+    if (problem) return problem;
+  }
+  const start = input.start.trim();
+  const end = input.end.trim();
+  if (start && !YEAR_OR_MONTH.test(start)) return fail('not-a-month', 'The start is a year or a month, written like 2019 or 2019-09.');
+  if (end && end !== 'present' && !YEAR_OR_MONTH.test(end)) return fail('not-a-month', 'The end is a year or a month, written like 2023 or 2023-06, or "present".');
+  // Compared at the coarser of the two: 2019 and 2019-09 are the same year.
+  if (start && end && end !== 'present') {
+    const size = Math.min(start.length, end.length);
+    if (end.slice(0, size) < start.slice(0, size)) return fail('end-before-start', 'The end comes before the start.');
+  }
+  return null;
+}
+
+const educationFrom = (input: EducationInput) => ({ school: oneLine(input.school), field: oneLine(input.field), degree: oneLine(input.degree), start: input.start.trim(), end: input.end.trim() });
+
+export function addEducation(bank: Bank, input: EducationInput): EditResult {
+  const problem = checkEducation(input);
+  if (problem) return problem;
+  return done({ ...bank, education: [...bank.education, educationFrom(input)] });
+}
+
+/** `expected` is the row as the screen showed it, compared on the fields the screen shows. */
+export function editEducation(bank: Bank, index: number, expected: EducationInput, input: EducationInput): EditResult {
+  const row = bank.education[index];
+  if (!row || educationFields(row) !== educationFields(expected)) return staleList('education entry');
+  const problem = checkEducation(input);
+  if (problem) return problem;
+  return done({ ...bank, education: bank.education.map((known, at) => (at === index ? { ...known, ...educationFrom(input) } : known)) });
+}
+
+export function removeEducation(bank: Bank, index: number, expected: EducationInput): EditResult {
+  const row = bank.education[index];
+  if (!row || educationFields(row) !== educationFields(expected)) return staleList('education entry');
+  return done({ ...bank, education: bank.education.filter((_, at) => at !== index) });
+}
+
+export interface AwardInput {
+  text: string;
+  year: string;
+}
+
+function checkAward(input: AwardInput): EditResult | null {
+  const problem = checkText(input.text, true);
+  if (problem) return problem;
+  if (input.year.trim() && !/^\d{4}$/.test(input.year.trim())) return fail('not-a-year', 'The year is four digits, like 2024, or empty.');
+  return null;
+}
+
+const awardFields = (row: AwardInput) => `${row.text}\n${row.year}`;
+
+export function addAward(bank: Bank, input: AwardInput): EditResult {
+  const problem = checkAward(input);
+  if (problem) return problem;
+  return done({ ...bank, awards: [...bank.awards, { text: oneLine(input.text), year: input.year.trim() }] });
+}
+
+export function editAward(bank: Bank, index: number, expected: AwardInput, input: AwardInput): EditResult {
+  const row = bank.awards[index];
+  if (!row || awardFields(row) !== awardFields(expected)) return staleList('award');
+  const problem = checkAward(input);
+  if (problem) return problem;
+  return done({ ...bank, awards: bank.awards.map((known, at) => (at === index ? { ...known, text: oneLine(input.text), year: input.year.trim() } : known)) });
+}
+
+export function removeAward(bank: Bank, index: number, expected: AwardInput): EditResult {
+  const row = bank.awards[index];
+  if (!row || awardFields(row) !== awardFields(expected)) return staleList('award');
+  return done({ ...bank, awards: bank.awards.filter((_, at) => at !== index) });
 }
