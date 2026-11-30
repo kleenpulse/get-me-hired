@@ -20,8 +20,10 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  * nothing new stays readable by an app that reads only version 1.
  *   1: the hunt's data.
  *   2: also the CV half's data: the fact bank (FR-9.8, FRD D24).
+ *   3: a fact bank that holds retired ids (FRD D24). An app that reads only 2 would hand them out again.
+ * A backup's format_version stays at most 2: its bank.json carries its own version (FRD §11.4).
  */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 export const DEFAULT_DAILY_TARGET = 20;
 /**
  * The monthly spending cap a new user starts with, in US dollars at the list
@@ -166,6 +168,8 @@ export interface AppApplication extends StoredApplication {
  * read, so 1 is right again.
  */
 export function formatVersionFor(data: Pick<AppData, 'bank' | 'applications'>, hasRecords = false): number {
+  // An app that reads only 2 reads the bank straight from storage, without readBank, so it would mint ids blind.
+  if ((data.bank?.retiredIdHashes?.length ?? 0) > 0) return 3;
   return data.bank || (data.applications?.length ?? 0) > 0 || hasRecords ? 2 : 1;
 }
 

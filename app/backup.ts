@@ -27,7 +27,7 @@ import { isValidCadence, isValidDailyTarget, isValidMonthlyCap, isValidRetention
 import { looksLikeProfileMd, readProfileMd, writeProfileMd, type Profile } from '@/core/profile';
 import { isProviderId } from '@/core/providers';
 import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/zip';
-import { readBank, writeBank, type Bank } from '@/core/bank';
+import { mergedRetired, readBank, writeBank, type Bank } from '@/core/bank';
 import { isApplicationFolder, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief, type Brief } from '@/core/brief';
@@ -120,6 +120,7 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
   const leads = data.leads.filter((lead) => !lead.sample);
   const runs = data.runs.filter((run) => !run.sample);
   const extras: Extras = {
+    // Never 3: bank.json carries its own version, so an app that reads 2 refuses only the bank (FRD §11.4).
     format_version: holdsCvData ? 2 : 1,
     app_version: APP_VERSION,
     settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: data.settings.sources, retention_days: data.settings.retentionDays },
@@ -704,6 +705,12 @@ export interface MergeSummary {
  * profile is replaced only when the user says so, and so is the fact bank: two
  * banks that differ are never merged or picked between by the app (FRD D24).
  */
+/** Two banks are the same bank when they differ only in their retired lists, which merge on their own. */
+const withoutRetired = (bank: Bank): Bank => {
+  const { retiredIdHashes: _list, ...rest } = bank;
+  return rest;
+};
+
 export function mergeBackup(
   current: AppData,
   incoming: Incoming,
@@ -759,7 +766,7 @@ export function mergeBackup(
       ? 'none'
       : mine === null
         ? 'added'
-        : writeBank(mine) === writeBank(incoming.bank)
+        : writeBank(withoutRetired(mine)) === writeBank(withoutRetired(incoming.bank))
           ? 'same'
           : replaceBank
             ? 'replaced'
@@ -789,7 +796,8 @@ export function mergeBackup(
       ...current,
       applications: apps.applications,
       profile: profile === 'added' || profile === 'replaced' ? incoming.profile : current.profile,
-      bank: bank === 'added' || bank === 'replaced' ? incoming.bank : mine,
+      // Whichever bank stays, it never hands out an id either bank retired or this one held (FRD D24).
+      bank: mergedBank && incoming.bank ? mergedRetired(mine, incoming.bank, mergedBank) : mine,
       leads,
       doNotContact,
       runs: [...current.runs, ...newRuns].sort((a, b) => a.at.localeCompare(b.at)),

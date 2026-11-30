@@ -470,8 +470,17 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     })),
   ];
   const [selected, setSelected] = useState(items[0]?.id ?? '');
+  // A form about one entry keeps the entry it was opened on: if another tab takes that entry away, the list falls
+  // back to another entry, and the form must never follow it there (FRD D24).
+  type OnEntry = { entry: string; entryKind: EntryKind; entryName: string };
   const [form, setForm] = useState<
-    { kind: 'add-role' | 'add-project' } | { kind: 'edit-entry' } | { kind: 'add-fact' } | { kind: 'edit-fact'; id: string } | { kind: 'merge' } | { kind: 'split' } | null
+    | { kind: 'add-role' | 'add-project' }
+    | ({ kind: 'edit-entry' } & OnEntry)
+    | ({ kind: 'add-fact' } & OnEntry)
+    | { kind: 'edit-fact'; id: string }
+    | ({ kind: 'merge' } & OnEntry)
+    | ({ kind: 'split' } & OnEntry)
+    | null
   >(null);
   // What the last merge or split moved, in the newest data: a stale screen's count may differ (part 2c).
   const [said, setSaid] = useState<string | null>(null);
@@ -499,6 +508,10 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     requestAnimationFrame(() => document.getElementById(headingId)?.focus());
   };
   const current = items.find((item) => item.id === selected) ?? items[0];
+  // The entry the open form was opened on, and whether it is still in the bank.
+  const onEntry = form && 'entry' in form ? form : null;
+  const formEntryGone = onEntry !== null && !items.some((item) => item.id === onEntry.entry);
+  const on = (kind: 'edit-entry' | 'add-fact' | 'merge' | 'split') => (current ? { kind, entry: current.id, entryKind: current.kind, entryName: current.name } : null);
   const facts = current ? bank.facts.filter((fact) => fact.parent === current.id).sort((a, b) => a.order - b.order) : [];
   const role = current ? bank.roles.find((known) => known.id === current.id) : undefined;
   const project = current ? bank.projects.find((known) => known.id === current.id) : undefined;
@@ -509,11 +522,13 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   // Worked out from what is offered now: a target another tab took away is never kept.
   const target = mergeChoice(sameKind, mergeTarget);
   const mergeNow = async () => {
-    if (!current || !target) return;
-    const reach = mergeReach(bank, current.id);
+    // With its entry gone, the confirm could only name the entry the list fell back to: no confirm, no merge.
+    if (!current || !target || form?.kind !== 'merge' || formEntryGone) return;
+    const source = form.entry;
+    const reach = mergeReach(bank, source);
     const apps = reach.facts > 0 ? await actions.applicationsLinking(facts.map((fact) => fact.id)) : 0;
-    if (!window.confirm(mg.confirm(current.name, target.name, shownUnder(bank, target.id), reach.facts, lostOnMerge(bank, current.id), apps))) return;
-    const result = await run((latest) => mergeEntries(latest, current.id, target.id));
+    if (!window.confirm(mg.confirm(current.name, target.name, shownUnder(bank, target.id), reach.facts, lostOnMerge(bank, source), apps))) return;
+    const result = await run((latest) => mergeEntries(latest, source, target.id));
     if (result?.kind !== 'ok') return;
     // The count is what moved in the newest data, not what this screen showed.
     setSaid(mg.merged(result.count ?? 0, target.name));
@@ -600,13 +615,18 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
             </ul>
           </section>
           <div className="flex min-w-0 flex-col gap-3">
+            {formEntryGone && (
+              <p role="status" className="max-w-[68ch] type-small">
+                {w.entryGone}
+              </p>
+            )}
             {form?.kind === 'edit-entry' ? (
-              <EntryForm kind={current.kind} bank={bank} editing={current.id} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
+              <EntryForm kind={form.entryKind} bank={bank} editing={form.entry} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
             ) : form?.kind === 'split' ? (
               <EntryForm
-                kind={current.kind}
+                kind={form.entryKind}
                 bank={bank}
-                split={{ from: current.id, name: current.name, facts }}
+                split={{ from: form.entry, name: form.entryName, facts: formEntryGone ? [] : facts }}
                 onDone={(id, count) => {
                   setSaid(mg.splitDone(count ?? 0));
                   closeForm(id);
@@ -629,21 +649,21 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                   ))}
                 </dl>
                 <div className="flex flex-wrap gap-2">
-                  <Button icon={Pencil} onClick={() => switchTo({ kind: 'edit-entry' })}>
+                  <Button icon={Pencil} onClick={() => switchTo(on('edit-entry'))}>
                     {w.edit}
                   </Button>
                   {sameKind.length > 0 && (
                     <Button
                       icon={Merge}
                       onClick={() => {
-                        if (switchTo({ kind: 'merge' })) setMergeTarget(sameKind[0]?.id ?? '');
+                        if (switchTo(on('merge'))) setMergeTarget(sameKind[0]?.id ?? '');
                       }}
                     >
                       {mg.mergeInto}
                     </Button>
                   )}
                   {facts.length > 0 && (
-                    <Button icon={Split} onClick={() => switchTo({ kind: 'split' })}>
+                    <Button icon={Split} onClick={() => switchTo(on('split'))}>
                       {mg.split}
                     </Button>
                   )}
@@ -678,7 +698,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  <Button icon={Merge} variant="primary" disabled={busy || !target} onClick={() => void mergeNow()}>
+                  <Button icon={Merge} variant="primary" disabled={busy || !target || formEntryGone} onClick={() => void mergeNow()}>
                     {mg.merge}
                   </Button>
                   <Button onClick={() => closeForm()}>{w.cancel}</Button>
@@ -708,10 +728,10 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
               ))}
             </ol>
             {form?.kind === 'add-fact' ? (
-              <FactForm bank={bank} parent={current.id} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
+              <FactForm bank={bank} parent={form.entry} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
             ) : (
               <div>
-                <Button icon={Plus} onClick={() => switchTo({ kind: 'add-fact' })}>
+                <Button icon={Plus} onClick={() => switchTo(on('add-fact'))}>
                   {w.addFact}
                 </Button>
               </div>

@@ -25,7 +25,7 @@
 // The new bank must pass the same checks as a `bank.json` that is read in, or
 // nothing changes.
 
-import { holdsNumber, readBank, writeBank, type Bank, type Fact, type Project, type Role, type RoleKind } from './bank';
+import { holdsNumber, readBank, writeBank, type Bank, type Fact, type Project, type Role, type RoleKind, retireGone, takenIds, type TakenIds } from './bank';
 import { webAddress } from './web-address';
 import { findNumbers, type SuggestedEntry } from './write-ups';
 
@@ -66,11 +66,8 @@ export function slug(name: string): string {
   return part || 'entry';
 }
 
-function takenIds(bank: Bank): Set<string> {
-  return new Set([...bank.roles, ...bank.projects, ...bank.facts, ...bank.summaries].map((item) => item.id));
-}
-
-export function freshId(base: string, taken: Set<string>): string {
+/** An id from `base`, then `base-2`, `base-3`…: the first one `taken` doesn't hold (live, retired or reserved). */
+export function freshId(base: string, taken: TakenIds): string {
   let id = base;
   for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
   taken.add(id);
@@ -91,7 +88,7 @@ export function acceptSuggestion(bank: Bank, entry: SuggestedEntry, acceptance: 
     return { kind: 'invalid', problems: [`facts: ${acceptance.facts.length} decisions for ${entry.facts.length} suggested facts`] };
   }
 
-  const taken = new Set([...takenIds(bank), ...reserved]);
+  const taken = takenIds(bank, reserved);
   const roles: Role[] = [...bank.roles];
   const projects: Project[] = [...bank.projects];
   let parent: string;
@@ -178,7 +175,7 @@ export function acceptSuggestion(bank: Bank, entry: SuggestedEntry, acceptance: 
   });
   if (problems.length > 0) return { kind: 'invalid', problems };
 
-  const next: Bank = { ...bank, roles, projects, facts, skills };
+  const next: Bank = retireGone(bank, { ...bank, roles, projects, facts, skills });
   // The same checks as a bank.json that is read in: shapes, dates, ids and links.
   const check = readBank(writeBank(next));
   if (check.kind === 'invalid') return { kind: 'invalid', problems: check.problems };

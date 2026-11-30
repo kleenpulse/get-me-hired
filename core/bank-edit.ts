@@ -17,7 +17,7 @@
 //   summaries' factIds are cleaned too. A summary left with no facts behind it
 //   is never used on a CV (FRD D24, principle 8).
 
-import { holdsNumber, readBank, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type Project, type Role, type RoleKind, type SkillGroup, type Summary } from './bank';
+import { holdsNumber, readBank, retireGone, takenIds, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type Project, type Role, type RoleKind, type SkillGroup, type Summary } from './bank';
 import { freshId, slug } from './bank-import';
 import { webAddress } from './web-address';
 import { findNumbers } from './write-ups';
@@ -48,8 +48,12 @@ export const MAX_FIELD_CHARS = 600;
 
 const fail = (code: EditProblem, problem: string): EditResult => ({ kind: 'invalid', problem, code });
 
-/** The bank, if it reads back as bank.json; otherwise a refusal. The last step of every edit. */
-function done(bank: Bank, id?: string, count?: number): EditResult {
+/**
+ * The last step of every edit: ids that left the bank are retired (retireGone, FRD D24), and the bank is returned
+ * only if it reads back as bank.json; otherwise a refusal.
+ */
+function done(before: Bank, after: Bank, id?: string, count?: number): EditResult {
+  const bank = retireGone(before, after);
   const read = readBank(writeBank(bank));
   if (read.kind !== 'ok') return fail('unreadable', read.kind === 'invalid' ? read.problems.join('; ') : 'The bank would not read back.');
   return { kind: 'ok', bank, ...(id ? { id } : {}), ...(count !== undefined ? { count } : {}) };
@@ -68,7 +72,6 @@ export function numbersOf(text: string): string[] {
 // Numbers compared as a set: "2 of 2" edited to "2" holds the same numbers, so it keeps its source.
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
 
-const takenIds = (bank: Bank) => new Set([...bank.roles, ...bank.projects, ...bank.facts, ...bank.summaries].map((item) => item.id));
 
 function checkLink(link: string | undefined): EditResult | null {
   if (link && webAddress(link) === null) return fail('not-a-link', 'Use a full web address that starts with https://.');
@@ -111,7 +114,7 @@ export function updatePerson(bank: Bank, person: Person): EditResult {
     yearsOfExperience: person.yearsOfExperience,
     links,
   };
-  return done({ ...bank, person: clean });
+  return done(bank, { ...bank, person: clean });
 }
 
 // ---- Roles and projects ----
@@ -159,14 +162,14 @@ export function addRole(bank: Bank, input: RoleInput): EditResult {
   const problem = checkRole(input);
   if (problem) return problem;
   const id = freshId(`r_${slug(input.employer)}`, takenIds(bank));
-  return done({ ...bank, roles: [...bank.roles, roleFrom(id, input)] }, id);
+  return done(bank, { ...bank, roles: [...bank.roles, roleFrom(id, input)] }, id);
 }
 
 export function editRole(bank: Bank, id: string, input: RoleInput): EditResult {
   if (!bank.roles.some((role) => role.id === id)) return fail('not-found', 'This role is no longer in your bank.');
   const problem = checkRole(input);
   if (problem) return problem;
-  return done({ ...bank, roles: bank.roles.map((role) => (role.id === id ? roleFrom(id, input) : role)) }, id);
+  return done(bank, { ...bank, roles: bank.roles.map((role) => (role.id === id ? roleFrom(id, input) : role)) }, id);
 }
 
 export interface ProjectInput {
@@ -199,7 +202,7 @@ export function addProject(bank: Bank, input: ProjectInput): EditResult {
   const problem = checkProject(input);
   if (problem) return problem;
   const id = freshId(`p_${slug(input.name)}`, takenIds(bank));
-  return done({ ...bank, projects: [...bank.projects, projectFrom(id, input)] }, id);
+  return done(bank, { ...bank, projects: [...bank.projects, projectFrom(id, input)] }, id);
 }
 
 export function editProject(bank: Bank, id: string, input: ProjectInput): EditResult {
@@ -207,7 +210,7 @@ export function editProject(bank: Bank, id: string, input: ProjectInput): EditRe
   if (!known) return fail('not-found', 'This project is no longer in your bank.');
   const problem = checkProject(input);
   if (problem) return problem;
-  return done({ ...bank, projects: bank.projects.map((project) => (project.id === id ? projectFrom(id, input, known) : project)) }, id);
+  return done(bank, { ...bank, projects: bank.projects.map((project) => (project.id === id ? projectFrom(id, input, known) : project)) }, id);
 }
 
 /** What removing a role or project takes with it, for the screen to say before it asks. */
@@ -238,7 +241,7 @@ export function removeEntry(bank: Bank, id: string): EditResult {
   }
   const gone = new Set(bank.facts.filter((fact) => fact.parent === id).map((fact) => fact.id));
   const next = withoutFacts(bank, gone);
-  return done({ ...next, roles: next.roles.filter((role) => role.id !== id), projects: next.projects.filter((project) => project.id !== id) });
+  return done(bank, { ...next, roles: next.roles.filter((role) => role.id !== id), projects: next.projects.filter((project) => project.id !== id) });
 }
 
 // ---- Skills ----
@@ -253,7 +256,7 @@ export function addSkill(bank: Bank, input: { name: string; group: SkillGroup })
   if (bank.skills.some((skill) => [skill.name, ...skill.aliases].some((known) => oneLine(known).toLowerCase() === key))) {
     return fail('skill-taken', `"${name}" is already a skill in your bank.`);
   }
-  return done({ ...bank, skills: [...bank.skills, { name, aliases: [], group: input.group, factIds: [] }] });
+  return done(bank, { ...bank, skills: [...bank.skills, { name, aliases: [], group: input.group, factIds: [] }] });
 }
 
 // Skills by hand (FR-11.8, FR-11.3). A skill is found by its exact canonical name only, never by an alias, so a
@@ -296,12 +299,12 @@ export function renameSkill(bank: Bank, name: string, newName: string): EditResu
   const problem = checkText(newName, true);
   if (problem) return problem;
   const next = oneLine(newName);
-  if (next === skill.name) return done(bank);
+  if (next === skill.name) return done(bank, bank);
   const other = heldBy(bank, next, skill.name);
   if (other) return fail('skill-taken', `"${next}" is already a name of ${other}.`);
   const caseOnly = nameKey(next) === nameKey(skill.name);
   const aliases = [...skill.aliases.filter((alias) => nameKey(alias) !== nameKey(next)), ...(caseOnly ? [] : [skill.name])];
-  return done(
+  return done(bank, 
     syncSkills({
       ...bank,
       skills: bank.skills.map((known) => (known === skill ? { ...known, name: next, aliases } : known)),
@@ -321,7 +324,7 @@ export function addAlias(bank: Bank, name: string, alias: string): EditResult {
   const owner = heldBy(bank, next);
   if (owner === skill.name) return fail('skill-taken', `"${next}" is already a name of this skill.`);
   if (owner) return fail('skill-taken', `"${next}" is already a name of ${owner}.`);
-  return done(syncSkills({ ...bank, skills: bank.skills.map((known) => (known === skill ? { ...known, aliases: [...known.aliases, next] } : known)) }));
+  return done(bank, syncSkills({ ...bank, skills: bank.skills.map((known) => (known === skill ? { ...known, aliases: [...known.aliases, next] } : known)) }));
 }
 
 /** Takes one other name off a skill, matched exactly as stored. A fact tagged with it keeps the skill, by its name. */
@@ -331,14 +334,14 @@ export function removeAlias(bank: Bank, name: string, alias: string): EditResult
   if (!skill.aliases.includes(alias)) return fail('not-found', `"${alias}" is no longer another name of ${skill.name}.`);
   // A tag spelled as this other name meant the skill: it is spelled as the skill's name first, so it isn't orphaned.
   const facts = retag(bank.facts, { name: skill.name, aliases: [alias] }, skill.name);
-  return done(syncSkills({ ...bank, facts, skills: bank.skills.map((known) => (known === skill ? { ...known, aliases: known.aliases.filter((other) => other !== alias) } : known)) }));
+  return done(bank, syncSkills({ ...bank, facts, skills: bank.skills.map((known) => (known === skill ? { ...known, aliases: known.aliases.filter((other) => other !== alias) } : known)) }));
 }
 
 export function setSkillGroup(bank: Bank, name: string, group: SkillGroup): EditResult {
   const skill = findSkill(bank, name);
   if (!skill) return skillGone();
   if (!(SKILL_GROUPS as readonly string[]).includes(group)) return fail('group', 'Pick a group.');
-  return done({ ...bank, skills: bank.skills.map((known) => (known === skill ? { ...known, group } : known)) });
+  return done(bank, { ...bank, skills: bank.skills.map((known) => (known === skill ? { ...known, group } : known)) });
 }
 
 /** How many facts name the skill: they stay, without the tag, when it is deleted. */
@@ -352,7 +355,7 @@ export function removeSkill(bank: Bank, name: string): EditResult {
   const skill = findSkill(bank, name);
   if (!skill) return skillGone();
   // Every tag that names it goes, however it is spelled, so no fact keeps a tag a later skill could take up.
-  return done(syncSkills({ ...bank, skills: bank.skills.filter((known) => known !== skill), facts: retag(bank.facts, skill, null) }));
+  return done(bank, syncSkills({ ...bank, skills: bank.skills.filter((known) => known !== skill), facts: retag(bank.facts, skill, null) }));
 }
 
 // ---- Facts ----
@@ -417,7 +420,7 @@ export function addFact(bank: Bank, parent: string, input: FactInput, reserved: 
   }
   const checked = checkFact(bank, input);
   if ('kind' in checked) return checked;
-  const id = freshId(`f_${slug(checked.text.split(' ').slice(0, 6).join(' '))}`, new Set([...takenIds(bank), ...reserved]));
+  const id = freshId(`f_${slug(checked.text.split(' ').slice(0, 6).join(' '))}`, takenIds(bank, reserved));
   const order = Math.max(-1, ...bank.facts.filter((fact) => fact.parent === parent).map((fact) => fact.order)) + 1;
   const fact: Fact = {
     id,
@@ -430,7 +433,7 @@ export function addFact(bank: Bank, parent: string, input: FactInput, reserved: 
     flags: { ...(input.notForCv ? { notForCv: true } : {}), ...(input.alwaysShow ? { alwaysShow: true } : {}) },
     order,
   };
-  return done(syncSkills({ ...bank, facts: [...bank.facts, fact] }), id);
+  return done(bank, syncSkills({ ...bank, facts: [...bank.facts, fact] }), id);
 }
 
 /**
@@ -455,7 +458,7 @@ export function editFact(bank: Bank, id: string, input: FactInput): EditResult {
     ...(input.proof?.trim() ? { proof: input.proof.trim() } : {}),
     flags: { ...(input.notForCv ? { notForCv: true } : {}), ...(input.alwaysShow ? { alwaysShow: true } : {}) },
   };
-  return done(syncSkills({ ...bank, facts: bank.facts.map((item) => (item.id === id ? fact : item)) }), id);
+  return done(bank, syncSkills({ ...bank, facts: bank.facts.map((item) => (item.id === id ? fact : item)) }), id);
 }
 
 /** What removing a fact takes with it: summaries left with no facts behind them. */
@@ -465,7 +468,7 @@ export function factReach(bank: Bank, id: string): { emptiedSummaries: number } 
 
 export function removeFact(bank: Bank, id: string): EditResult {
   if (!bank.facts.some((fact) => fact.id === id)) return fail('not-found', 'This fact is no longer in your bank.');
-  return done(withoutFacts(bank, new Set([id])));
+  return done(bank, withoutFacts(bank, new Set([id])));
 }
 
 /** Moves a fact one place up or down among its parent's facts, numbering their order again. */
@@ -475,11 +478,11 @@ export function moveFact(bank: Bank, id: string, way: 'up' | 'down'): EditResult
   const siblings = bank.facts.filter((item) => item.parent === fact.parent).sort((a, b) => a.order - b.order);
   const at = siblings.findIndex((item) => item.id === id);
   const to = way === 'up' ? at - 1 : at + 1;
-  if (to < 0 || to >= siblings.length) return done(bank, id);
+  if (to < 0 || to >= siblings.length) return done(bank, bank, id);
   const ordered = [...siblings];
   [ordered[at], ordered[to]] = [ordered[to] as Fact, ordered[at] as Fact];
   const order = new Map(ordered.map((item, index) => [item.id, index]));
-  return done({ ...bank, facts: bank.facts.map((item) => (order.has(item.id) ? { ...item, order: order.get(item.id) ?? item.order } : item)) }, id);
+  return done(bank, { ...bank, facts: bank.facts.map((item) => (order.has(item.id) ? { ...item, order: order.get(item.id) ?? item.order } : item)) }, id);
 }
 
 // Merging and splitting entries (FR-11.8, part 2c). Only a fact's parent and order change: ids, words, numbers,
@@ -521,8 +524,8 @@ export function moveFactTo(bank: Bank, factId: string, parent: string): EditResu
   const fact = bank.facts.find((known) => known.id === factId);
   if (!fact) return fail('not-found', 'This fact is no longer in your bank.');
   if (!entryOf(bank, parent)) return entryGone();
-  if (fact.parent === parent) return done(bank, factId);
-  return done(
+  if (fact.parent === parent) return done(bank, bank, factId);
+  return done(bank, 
     placeFacts(
       bank,
       new Map([
@@ -553,7 +556,7 @@ export function mergeEntries(bank: Bank, sourceId: string, targetId: string): Ed
   if (source.kind !== target.kind) return fail('kind', 'A role can only be merged into a role, and a project into a project.');
   const moving = factsUnder(bank, sourceId);
   const placed = placeFacts(bank, new Map([[targetId, [...factsUnder(bank, targetId), ...moving]]]));
-  return done(
+  return done(bank, 
     { ...placed, roles: placed.roles.filter((role) => role.id !== sourceId), projects: placed.projects.filter((project) => project.id !== sourceId) },
     targetId,
     moving.length,
@@ -591,7 +594,7 @@ export function splitEntry(bank: Bank, sourceId: string, factIds: readonly strin
     next = { ...bank, projects: [...bank.projects, projectFrom(id, project)] };
   }
   const moving = current.filter((fact) => picked.has(fact.id));
-  return done(
+  return done(bank, 
     placeFacts(
       next,
       new Map([
@@ -616,7 +619,7 @@ export function addHeadline(bank: Bank, text: string): EditResult {
   if (problem) return problem;
   const next = oneLine(text);
   if (bank.headlines.some((known) => nameKey(known) === nameKey(next))) return fail('headline-taken', `"${next}" is already one of your headlines.`);
-  return done({ ...bank, headlines: [...bank.headlines, next] });
+  return done(bank, { ...bank, headlines: [...bank.headlines, next] });
 }
 
 export function editHeadline(bank: Bank, index: number, expected: string, text: string): EditResult {
@@ -628,21 +631,21 @@ export function editHeadline(bank: Bank, index: number, expected: string, text: 
   // its words with a new case or spacing, makes no new pair.
   const taken = nameKey(next) !== nameKey(expected) && bank.headlines.some((known, at) => at !== index && nameKey(known) === nameKey(next));
   if (taken) return fail('headline-taken', `"${next}" is already one of your headlines.`);
-  return done({ ...bank, headlines: bank.headlines.map((known, at) => (at === index ? next : known)) });
+  return done(bank, { ...bank, headlines: bank.headlines.map((known, at) => (at === index ? next : known)) });
 }
 
 export function removeHeadline(bank: Bank, index: number, expected: string): EditResult {
   if (bank.headlines[index] !== expected) return staleList('headline');
-  return done({ ...bank, headlines: bank.headlines.filter((_, at) => at !== index) });
+  return done(bank, { ...bank, headlines: bank.headlines.filter((_, at) => at !== index) });
 }
 
 export function moveHeadline(bank: Bank, index: number, expected: string, way: 'up' | 'down'): EditResult {
   if (bank.headlines[index] !== expected) return staleList('headline');
   const to = way === 'up' ? index - 1 : index + 1;
-  if (to < 0 || to >= bank.headlines.length) return done(bank);
+  if (to < 0 || to >= bank.headlines.length) return done(bank, bank);
   const headlines = [...bank.headlines];
   [headlines[index], headlines[to]] = [headlines[to] as string, headlines[index] as string];
-  return done({ ...bank, headlines });
+  return done(bank, { ...bank, headlines });
 }
 
 export interface SummaryInput {
@@ -672,7 +675,7 @@ export function addSummary(bank: Bank, input: SummaryInput): EditResult {
   if (problem) return problem;
   const text = oneLine(input.text);
   const id = freshId(`s_${slug(text.split(' ').slice(0, 6).join(' '))}`, takenIds(bank));
-  return done({ ...bank, summaries: [...bank.summaries, { id, text, factIds: [...input.factIds] }] }, id);
+  return done(bank, { ...bank, summaries: [...bank.summaries, { id, text, factIds: [...input.factIds] }] }, id);
 }
 
 const summaryFields = (summary: SummaryInput) => `${summary.text}\n${summary.factIds.join('\n')}`;
@@ -684,12 +687,12 @@ export function editSummary(bank: Bank, id: string, expected: SummaryInput, inpu
   if (summaryFields(summary) !== summaryFields(expected)) return staleList('summary');
   const problem = checkSummary(bank, input);
   if (problem) return problem;
-  return done({ ...bank, summaries: bank.summaries.map((known) => (known === summary ? { ...known, text: oneLine(input.text), factIds: [...input.factIds] } : known)) }, id);
+  return done(bank, { ...bank, summaries: bank.summaries.map((known) => (known === summary ? { ...known, text: oneLine(input.text), factIds: [...input.factIds] } : known)) }, id);
 }
 
 export function removeSummary(bank: Bank, id: string): EditResult {
   if (!bank.summaries.some((known) => known.id === id)) return fail('not-found', 'This summary is no longer in your bank.');
-  return done({ ...bank, summaries: bank.summaries.filter((known) => known.id !== id) });
+  return done(bank, { ...bank, summaries: bank.summaries.filter((known) => known.id !== id) });
 }
 
 export type SummaryProblem =
@@ -785,7 +788,7 @@ const educationFrom = (input: EducationInput) => ({ school: oneLine(input.school
 export function addEducation(bank: Bank, input: EducationInput): EditResult {
   const problem = checkEducation(input);
   if (problem) return problem;
-  return done({ ...bank, education: [...bank.education, educationFrom(input)] });
+  return done(bank, { ...bank, education: [...bank.education, educationFrom(input)] });
 }
 
 /** `expected` is the row as the screen showed it, compared on the fields the screen shows. */
@@ -794,13 +797,13 @@ export function editEducation(bank: Bank, index: number, expected: EducationInpu
   if (!row || educationFields(row) !== educationFields(expected)) return staleList('education entry');
   const problem = checkEducation(input);
   if (problem) return problem;
-  return done({ ...bank, education: bank.education.map((known, at) => (at === index ? { ...known, ...educationFrom(input) } : known)) });
+  return done(bank, { ...bank, education: bank.education.map((known, at) => (at === index ? { ...known, ...educationFrom(input) } : known)) });
 }
 
 export function removeEducation(bank: Bank, index: number, expected: EducationInput): EditResult {
   const row = bank.education[index];
   if (!row || educationFields(row) !== educationFields(expected)) return staleList('education entry');
-  return done({ ...bank, education: bank.education.filter((_, at) => at !== index) });
+  return done(bank, { ...bank, education: bank.education.filter((_, at) => at !== index) });
 }
 
 export interface AwardInput {
@@ -820,7 +823,7 @@ const awardFields = (row: AwardInput) => `${row.text}\n${row.year}`;
 export function addAward(bank: Bank, input: AwardInput): EditResult {
   const problem = checkAward(input);
   if (problem) return problem;
-  return done({ ...bank, awards: [...bank.awards, { text: oneLine(input.text), year: input.year.trim() }] });
+  return done(bank, { ...bank, awards: [...bank.awards, { text: oneLine(input.text), year: input.year.trim() }] });
 }
 
 export function editAward(bank: Bank, index: number, expected: AwardInput, input: AwardInput): EditResult {
@@ -828,11 +831,11 @@ export function editAward(bank: Bank, index: number, expected: AwardInput, input
   if (!row || awardFields(row) !== awardFields(expected)) return staleList('award');
   const problem = checkAward(input);
   if (problem) return problem;
-  return done({ ...bank, awards: bank.awards.map((known, at) => (at === index ? { ...known, text: oneLine(input.text), year: input.year.trim() } : known)) });
+  return done(bank, { ...bank, awards: bank.awards.map((known, at) => (at === index ? { ...known, text: oneLine(input.text), year: input.year.trim() } : known)) });
 }
 
 export function removeAward(bank: Bank, index: number, expected: AwardInput): EditResult {
   const row = bank.awards[index];
   if (!row || awardFields(row) !== awardFields(expected)) return staleList('award');
-  return done({ ...bank, awards: bank.awards.filter((_, at) => at !== index) });
+  return done(bank, { ...bank, awards: bank.awards.filter((_, at) => at !== index) });
 }
