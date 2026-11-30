@@ -2,13 +2,18 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sampleBank } from '@/fixtures/bank';
 import { emptyBank, readBank, writeBank, type Bank } from '@/core/bank';
+import { addSummary, editFact, summaryProblems } from '@/core/bank-edit';
 import type { FactDecision } from '@/core/bank-import';
 import type { WriteUpFile } from '@/core/write-ups';
 import { strings } from './strings';
 import {
   acceptInto,
+  beforeRowChange,
   bankCounts,
   entryLabels,
+  linkableFacts,
+  startingLinks,
+  summaryMarks,
   lostOnMerge,
   mergeChoice,
   shownUnder,
@@ -270,5 +275,55 @@ describe('the entry a merge goes into, from what is offered now (review FIX)', (
     expect(mergeChoice(offered, 'r_gone')).toEqual({ id: 'r1' });
     expect(mergeChoice(offered, '')).toEqual({ id: 'r1' });
     expect(mergeChoice([], 'r2')).toBeNull();
+  });
+});
+
+describe('the CV parts tab (part 2b)', () => {
+  it('names each number no linked fact holds in the check-first mark, with its own line (R1)', () => {
+    const start = sampleBank();
+    const added = addSummary({ ...start, person: { ...start.person, yearsOfExperience: 8 } }, { text: 'Built 3D maps and a 24/7 on-call rota since 2019.', factIds: ['f_tide-components'] });
+    if (added.kind !== 'ok') throw new Error(added.problem);
+    expect(summaryMarks(summaryProblems(added.bank, added.bank.summaries.at(-1)!))).toEqual([
+      'Link a fact that holds 3, or take it out.',
+      'Link a fact that holds 24, or take it out.',
+      'Link a fact that holds 7, or take it out.',
+      'Link a fact that holds 2019, or take it out.',
+    ]);
+    expect(summaryMarks([{ kind: 'no-facts' }, { kind: 'not-for-cv', count: 2 }])).toEqual([strings.bank.parts.noFacts, strings.bank.parts.notForCv(2)]);
+  });
+
+  it('offers only facts a CV may show, under their entries, and starts an edit without a fact marked not for CVs since', () => {
+    const hidden = editFact(sampleBank(), 'f_acme-checkout', { text: 'Rebuilt the checkout in Next.js, and failed payments fell by 18%.', skills: ['Next.js'], notForCv: true });
+    if (hidden.kind !== 'ok') throw new Error(hidden.problem);
+    expect(linkableFacts(sampleBank()).map((group) => [group.label, group.facts.map((fact) => fact.id)])).toEqual([
+      ['Frontend engineer, Acme', ['f_acme-checkout']],
+      ['Tide Chart', ['f_tide-components']],
+    ]);
+    expect(linkableFacts(hidden.bank).map((group) => group.id)).toEqual(['p_tide-chart']);
+    expect(startingLinks(hidden.bank, ['f_acme-checkout', 'f_tide-components'])).toEqual({ kept: ['f_tide-components'], unlinked: 1 });
+  });
+});
+
+describe('a delete or a move with an edit form open on the CV parts tab (review FIX 1)', () => {
+  const asked: string[] = [];
+  const ask = (answer: boolean) => () => (asked.push('asked'), answer);
+  const headlineForm = { section: 'headlines', kind: 'edit', index: 2 };
+
+  it('closes an edit form on the same list first, asking only when it holds typed words', () => {
+    asked.length = 0;
+    expect(beforeRowChange(headlineForm, 'headlines', true, ask(false))).toBe('stay');
+    expect(beforeRowChange(headlineForm, 'headlines', true, ask(true))).toBe('close-and-go');
+    expect(asked).toHaveLength(2);
+    expect(beforeRowChange(headlineForm, 'headlines', false, ask(false))).toBe('close-and-go');
+    expect(asked).toHaveLength(2);
+  });
+
+  it('leaves alone a form on another list, a new row\'s form, a summary\'s form and no form', () => {
+    asked.length = 0;
+    expect(beforeRowChange(headlineForm, 'awards', true, ask(false))).toBe('go');
+    expect(beforeRowChange({ section: 'headlines', kind: 'new' }, 'headlines', true, ask(false))).toBe('go');
+    expect(beforeRowChange({ section: 'summaries', kind: 'edit' }, 'summaries', true, ask(false))).toBe('go');
+    expect(beforeRowChange(null, 'headlines', true, ask(false))).toBe('go');
+    expect(asked).toHaveLength(0);
   });
 });

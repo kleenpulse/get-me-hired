@@ -3,12 +3,20 @@ import { sampleBank } from '@/fixtures/bank';
 import { emptyBank, readBank, writeBank, type Bank } from './bank';
 import {
   addAlias,
+  addAward,
+  addEducation,
   addFact,
+  addHeadline,
   addProject,
   addRole,
   addSkill,
+  addSummary,
+  editAward,
+  editEducation,
   editFact,
+  editHeadline,
   editRole,
+  editSummary,
   entryReach,
   factReach,
   mergeEntries,
@@ -16,16 +24,24 @@ import {
   moveFactTo,
   splitEntry,
   moveFact,
+  moveHeadline,
   numbersOf,
   removeAlias,
+  removeAward,
+  removeEducation,
   removeEntry,
   removeFact,
+  removeHeadline,
   removeSkill,
+  removeSummary,
   renameSkill,
   roleTwice,
   setSkillGroup,
   skillReach,
+  summaryNumbers,
+  summaryProblems,
   updatePerson,
+  usableSummaries,
   type EditResult,
 } from './bank-edit';
 import { acceptSuggestion } from './bank-import';
@@ -178,7 +194,10 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
         const skills = bank.skills.filter(() => next() < 0.3).map((skill) => skill.name);
         const skillNames = bank.skills.map((skill) => skill.name);
         const aliased = bank.skills.filter((skill) => skill.aliases.length > 0);
-        const choice = Math.floor(next() * 16);
+        const headlines = bank.headlines;
+        const summaryIds = bank.summaries.map((summary) => summary.id);
+        const linkedFacts = facts.filter(() => next() < 0.3);
+        const choice = Math.floor(next() * 23);
         const touched = new Set<string>();
         const result =
           choice === 0 ? addRole(bank, { ...role, employer: pick(['Acme', 'Tidewater', 'Kettle']) })
@@ -196,6 +215,13 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
           : choice === 12 && facts.length > 0 && parents.length > 0 ? (() => { const id = pick(facts); const to = pick(parents); touched.add(to).add(bank.facts.find((fact) => fact.id === id)!.parent); return moveFactTo(bank, id, to); })()
           : choice === 13 && parents.length > 1 ? (() => { const from = pick(parents); const to = pick(parents); touched.add(to); return mergeEntries(bank, from, to); })()
           : choice === 14 && facts.length > 0 ? (() => { const id = pick(facts); const from = bank.facts.find((fact) => fact.id === id)!.parent; touched.add(from); const input = bank.roles.some((known) => known.id === from) ? { ...role, employer: 'Split Co' } : { name: 'Split', tagline: '', stack: [] }; const result = splitEntry(bank, from, [id], input); if (result.kind === 'ok' && result.id) touched.add(result.id); return result; })()
+          : choice === 15 ? addHeadline(bank, pick(['Frontend engineer', 'FRONTEND  engineer', 'Design engineer', 'Tide maker']))
+          : choice === 16 && headlines.length > 0 ? (() => { const at = Math.floor(next() * headlines.length); return editHeadline(bank, at, headlines[at]!, pick(['Frontend engineer', 'design engineer', 'Tide maker', 'Map maker'])); })()
+          : choice === 17 && headlines.length > 0 ? (() => { const at = Math.floor(next() * headlines.length); return removeHeadline(bank, at, headlines[at]!); })()
+          : choice === 18 && headlines.length > 0 ? (() => { const at = Math.floor(next() * headlines.length); return moveHeadline(bank, at, headlines[at]!, next() < 0.5 ? 'up' : 'down'); })()
+          : choice === 19 ? addSummary(bank, { text, factIds: linkedFacts })
+          : choice === 20 && summaryIds.length > 0 ? (() => { const summary = pick(bank.summaries); return editSummary(bank, summary.id, summary, { text, factIds: linkedFacts }); })()
+          : choice === 21 && summaryIds.length > 0 ? removeSummary(bank, pick(summaryIds))
           : addProject(bank, { name: pick(['Map Lint', 'Tide']), tagline: '', stack: [] });
         if (result.kind === 'ok') bank = result.bank;
         else touched.clear();
@@ -218,6 +244,12 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
         // No name or other name is held twice across skills, case and spacing aside.
         const held = bank.skills.flatMap((skill) => [skill.name, ...skill.aliases]).map((name) => name.trim().toLowerCase());
         expect(new Set(held).size, `run ${run} step ${step}: ${held.join(', ')}`).toBe(held.length);
+        // The bank started app-made, so no headline is held twice, case and spacing aside (part 2b, R4).
+        const lines = bank.headlines.map((line) => line.replace(/\s+/g, ' ').trim().toLowerCase());
+        expect(new Set(lines).size, `run ${run} step ${step}: ${lines.join(', ')}`).toBe(lines.length);
+        // Ids stay unique across roles, projects, facts and summaries.
+        const ids = [...bank.roles, ...bank.projects, ...bank.facts, ...bank.summaries].map((item) => item.id);
+        expect(new Set(ids).size, `run ${run} step ${step}`).toBe(ids.length);
       }
     }
   }, 30_000);
@@ -545,5 +577,166 @@ describe('merging and splitting entries (FR-11.8, part 2c)', () => {
     // A suggestion waiting on the Import tab whose target was merged away is refused, with the parent reason.
     const entry = { file: 'write-ups/x.md', title: 'X', link: '', date: '', stack: [], dates: [], facts: [{ text: 'Shipped it.', heading: '', numbers: [], dates: [] }] };
     expect(acceptSuggestion(a, entry, { target: { kind: 'existing', id: x }, facts: [{ kind: 'keep' }] }).kind).toBe('invalid');
+  });
+});
+
+describe('CV parts by hand: headlines, summaries, education and awards (FR-11.1, FR-11.8, part 2b)', () => {
+  const linked = (text: string, factIds: string[], years = 6) => {
+    const bank = sampleBank();
+    return ok(addSummary({ ...bank, person: { ...bank.person, yearsOfExperience: years } }, { text, factIds }));
+  };
+  const last = (bank: Bank) => bank.summaries.at(-1)!;
+  /** A summary as the screen showed it. */
+  const shown = (bank: Bank, id: string) => {
+    const summary = bank.summaries.find((known) => known.id === id)!;
+    return { text: summary.text, factIds: summary.factIds };
+  };
+  const unbacked = (bank: Bank) => summaryProblems(bank, last(bank)).find((problem) => problem.kind === 'unbacked');
+
+  it('lets a CV use only summaries with no problem, and saves one with a problem as typed', () => {
+    const bank = linked('Cut failed payments by 18% for 1,200 shops.', []);
+    expect(last(bank).text).toBe('Cut failed payments by 18% for 1,200 shops.');
+    expect(summaryProblems(bank, last(bank))).toEqual([{ kind: 'no-facts' }, { kind: 'unbacked', numbers: ['18', '1,200'] }]);
+    expect(usableSummaries(bank).map((summary) => summary.id)).toEqual(['s_main']);
+    const backed = ok(editSummary(bank, last(bank).id, shown(bank, last(bank).id), { text: 'Cut failed payments by 18%.', factIds: ['f_acme-checkout'] }));
+    expect(usableSummaries(backed).map((summary) => summary.id)).toEqual(['s_main', last(bank).id]);
+  });
+
+  it('refuses a summary\'s shape problems and changes nothing: an unknown, repeated or not-for-CV fact, empty or too long', () => {
+    const bank = sampleBank();
+    const before = writeBank(bank);
+    expect(addSummary(bank, { text: 'Ships things.', factIds: ['f_gone'] })).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(editSummary(bank, 's_main', shown(bank, 's_main'), { text: 'Ships things.', factIds: ['f_acme-checkout', 'f_gone'] })).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(addSummary(bank, { text: 'Ships things.', factIds: ['f_acme-checkout', 'f_acme-checkout'] })).toMatchObject({ kind: 'invalid', code: 'fact-twice' });
+    expect(addSummary(bank, { text: '  \n ', factIds: [] })).toMatchObject({ kind: 'invalid', code: 'empty' });
+    expect(addSummary(bank, { text: 'x'.repeat(601), factIds: [] })).toMatchObject({ kind: 'invalid', code: 'too-long' });
+    const hidden = ok(editFact(bank, 'f_acme-checkout', { text: 'Rebuilt the checkout.', skills: [], notForCv: true }));
+    expect(addSummary(hidden, { text: 'Ships things.', factIds: ['f_acme-checkout'] })).toMatchObject({ kind: 'invalid', code: 'not-for-cv' });
+    expect(editSummary(bank, 's_gone', { text: '', factIds: [] }, { text: 'Ships things.', factIds: [] })).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(removeSummary(bank, 's_gone')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(writeBank(bank)).toBe(before);
+  });
+
+  it('passes a number written only as the years of experience, judged at each place it is written', () => {
+    expect(unbacked(linked('8 years of React.', ['f_tide-components'], 8))).toBeUndefined();
+    expect(unbacked(linked('8+ years of React.', ['f_tide-components'], 8))).toBeUndefined();
+    expect(unbacked(linked('9 years of React.', ['f_tide-components'], 8))?.numbers).toEqual(['9']);
+    expect(unbacked(linked('0 years of React.', ['f_tide-components'], 0))?.numbers).toEqual(['0']);
+    expect(unbacked(linked('Helped 8 shops.', ['f_tide-components'], 8))?.numbers).toEqual(['8']);
+    expect(unbacked(linked('8 years, and 8 shops.', ['f_tide-components'], 8))?.numbers).toEqual(['8']);
+  });
+
+  it('names each number the reviewer\'s five sentences hold that no linked fact backs (R1)', () => {
+    const marks = (text: string, factIds = ['f_tide-components']) => unbacked(linked(text, factIds, 8))?.numbers ?? [];
+    expect(marks('Frontend engineer with 8 years of experience building B2B SaaS.')).toEqual([]);
+    // A year is a date the CV would claim; "24/7" and "3D" read as numbers.
+    expect(marks('Built 3D maps and a 24/7 on-call rota since 2019.')).toEqual(['3', '24', '7', '2019']);
+    // Digits inside a word are names: Web3, ES2022, a11y, p95.
+    expect(marks('Web3 and ES2022, Node 20, top 5% on a11y; p95 under 200ms')).toEqual(['20', '5', '200']);
+    // A number in words isn't caught: a stated limit (FRD D24).
+    expect(marks('Senior engineer. Led a team of five.')).toEqual([]);
+    expect(marks('Cut failed payments by 18% for 1,200 shops (from 2.5k).')).toEqual(['18', '1,200', '2.5']);
+    expect(marks('Cut failed payments by 18% for 1,200 shops (from 2.5k).', ['f_acme-checkout'])).toEqual(['1,200', '2.5']);
+    expect(summaryNumbers('Since 2019, and 2015-2019 at Acme.')).toEqual(['2019', '2015']);
+  });
+
+  it('marks a linked fact later set "not for CVs", and its numbers no longer back the summary (R2)', () => {
+    const bank = linked('Cut failed payments by 18%.', ['f_acme-checkout']);
+    expect(summaryProblems(bank, last(bank))).toEqual([]);
+    const hidden = ok(editFact(bank, 'f_acme-checkout', { text: 'Rebuilt the checkout in Next.js, and failed payments fell by 18%.', skills: ['Next.js'], notForCv: true }));
+    expect(summaryProblems(hidden, last(hidden))).toEqual([{ kind: 'not-for-cv', count: 1 }, { kind: 'unbacked', numbers: ['18'] }]);
+    expect(usableSummaries(hidden).map((summary) => summary.id)).not.toContain(last(bank).id);
+    // The fact edited to 28%: the summary's 18% is marked again.
+    const changed = ok(editFact(bank, 'f_acme-checkout', { text: 'Failed payments fell by 28%.', skills: [] }));
+    expect(unbacked(changed)?.numbers).toEqual(['18']);
+  });
+
+  /** sampleBank as a file edited outside the app might hold it: a field this app doesn't know on each list's records. */
+  const fileBank = (change: (json: Record<string, unknown>) => void = () => {}) => {
+    const json = JSON.parse(writeBank(sampleBank())) as Record<string, unknown> & { summaries: Record<string, unknown>[]; education: Record<string, unknown>[]; awards: Record<string, unknown>[] };
+    json.summaries[0]!.tone = 'warm';
+    json.education[0]!.honours = 'First';
+    json.awards[0]!.link = 'https://prize.example';
+    change(json);
+    const read = readBank(JSON.stringify(json));
+    if (read.kind !== 'ok') throw new Error('unreadable');
+    return read.bank;
+  };
+  const education = { school: 'Lakeside University', field: 'Computer science', degree: 'BSc', start: '2015', end: '2019' };
+  const award = { text: 'Hack week first prize', year: '2021' };
+
+  it('keeps a field a file added to a summary, an education row and an award through an edit (R3)', () => {
+    const bank = fileBank();
+    let next = ok(editSummary(bank, 's_main', shown(bank, 's_main'), { text: 'Ships checkout flows.', factIds: ['f_acme-checkout'] }));
+    next = ok(editEducation(next, 0, education, { ...education, degree: 'MSc' }));
+    next = ok(editAward(next, 0, award, { text: 'Hack week prize', year: '2022' }));
+    const written = JSON.parse(writeBank(next)) as { summaries: unknown[]; education: unknown[]; awards: unknown[] };
+    expect(written.summaries[0]).toMatchObject({ text: 'Ships checkout flows.', tone: 'warm' });
+    expect(written.education[0]).toMatchObject({ degree: 'MSc', honours: 'First' });
+    expect(written.awards[0]).toMatchObject({ text: 'Hack week prize', year: '2022', link: 'https://prize.example' });
+  });
+
+  it('edits or deletes one of a pair a file holds and leaves the other; only new text is checked for a repeat (R4)', () => {
+    const bank = fileBank((json) => {
+      json.headlines = ['Frontend engineer', 'Frontend engineer'];
+      json.education = [education, education];
+    });
+    expect(ok(editHeadline(bank, 1, 'Frontend engineer', 'Design engineer')).headlines).toEqual(['Frontend engineer', 'Design engineer']);
+    expect(ok(removeHeadline(bank, 0, 'Frontend engineer')).headlines).toEqual(['Frontend engineer']);
+    // Keeping its words, with a new case or spacing, makes no new pair.
+    expect(ok(editHeadline(bank, 0, 'Frontend engineer', 'frontend  engineer')).headlines).toEqual(['frontend engineer', 'Frontend engineer']);
+    expect(addHeadline(bank, ' FRONTEND engineer ')).toMatchObject({ kind: 'invalid', code: 'headline-taken' });
+    const two = ok(addHeadline(ok(removeHeadline(bank, 1, 'Frontend engineer')), 'Design engineer'));
+    expect(editHeadline(two, 1, 'Design engineer', 'frontend engineer')).toMatchObject({ kind: 'invalid', code: 'headline-taken' });
+    expect(ok(editEducation(bank, 1, education, { ...education, degree: 'MSc' })).education.map((row) => row.degree)).toEqual(['BSc', 'MSc']);
+    expect(ok(removeEducation(bank, 0, education)).education).toHaveLength(1);
+  });
+
+  it('matches a number without its unit or what it counts: a stated limit (FIX 2, FRD D24)', () => {
+    const start = sampleBank();
+    const bank = ok(addFact(start, 'r_acme', { text: 'Cut failed payments by 18% across 42 shops.', skills: [] }));
+    const swapped = ok(addSummary(bank, { text: 'Grew 18 shops to 42% share.', factIds: [bank.facts.at(-1)!.id] }));
+    expect(summaryProblems(swapped, last(swapped))).toEqual([]);
+    expect(usableSummaries(swapped).map((summary) => summary.id)).toContain(last(swapped).id);
+  });
+
+  it('refuses an edit made against a row another tab changed, and moves headlines by place', () => {
+    const bank = ok(addHeadline(sampleBank(), 'Design engineer'));
+    const summary = shown(bank, 's_main');
+    expect(editSummary(bank, 's_main', { ...summary, text: 'Older words.' }, { text: 'New words.', factIds: [] })).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(editSummary(bank, 's_main', { ...summary, factIds: [] }, { text: 'New words.', factIds: [] })).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(editHeadline(bank, 0, 'Old words', 'New')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(removeHeadline(bank, 5, 'Design engineer')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(ok(moveHeadline(bank, 1, 'Design engineer', 'up')).headlines).toEqual(['Design engineer', 'Frontend engineer']);
+    expect(ok(moveHeadline(bank, 1, 'Design engineer', 'down')).headlines).toEqual(bank.headlines);
+    expect(editEducation(bank, 0, { ...education, school: 'Elsewhere' }, education)).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(removeAward(bank, 0, { ...award, year: '1999' })).toMatchObject({ kind: 'invalid', code: 'not-found' });
+  });
+
+  it('checks education dates as a year or a month, and an end not before its start at the coarser of the two', () => {
+    const bank = sampleBank();
+    const add = (start: string, end: string) => addEducation(bank, { ...education, start, end });
+    expect(add('2019', '2019-09').kind).toBe('ok');
+    expect(add('2019-09', '2019').kind).toBe('ok');
+    expect(add('2019-09', 'present').kind).toBe('ok');
+    expect(add('', '').kind).toBe('ok');
+    expect(add('2020-01', '2019')).toMatchObject({ code: 'end-before-start' });
+    expect(add('2019-13', '')).toMatchObject({ code: 'not-a-month' });
+    expect(add('present', '')).toMatchObject({ code: 'not-a-month' });
+    expect(addEducation(bank, { ...education, school: ' ' })).toMatchObject({ code: 'empty' });
+    // A file's odd dates must be put right before an edit saves; deleting the row still works.
+    const odd = fileBank((json) => {
+      json.education = [{ ...education, start: 'Fall 2015' }];
+    });
+    const shown = { ...education, start: 'Fall 2015' };
+    expect(editEducation(odd, 0, shown, { ...shown, degree: 'MSc' })).toMatchObject({ code: 'not-a-month' });
+    expect(ok(removeEducation(odd, 0, shown)).education).toEqual([]);
+  });
+
+  it('checks an award\'s year as four digits or empty', () => {
+    const bank = sampleBank();
+    expect(ok(addAward(bank, { text: ' Best  talk ', year: '' })).awards.at(-1)).toEqual({ text: 'Best talk', year: '' });
+    expect(addAward(bank, { text: 'Best talk', year: '24' })).toMatchObject({ code: 'not-a-year' });
+    expect(addAward(bank, { text: '', year: '2024' })).toMatchObject({ code: 'empty' });
   });
 });
