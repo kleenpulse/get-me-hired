@@ -13,7 +13,7 @@ import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFo
 import type { WritableFolder } from '../folder-write';
 import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, saveFolderBase, saveFolderHandle } from '../storage';
 import { baseAfterRead } from '../folder-sync';
-import { folderSaveMessage } from '../folder-message';
+import { folderSaveWithMerge, importMessage, judgedChanged } from '../folder-message';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -152,7 +152,8 @@ const sameBank = (a: Bank, b: Bank) => writeBank(a) === writeBank(b);
 /** A backup is a few megabytes at most. A bigger file is refused before it is read. */
 const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
-type Message = { tone: 'info' | 'failure'; text: string };
+// 'warning' (peach, check first) when bringing files in changed what the user had judged (FRD D24).
+type Message = { tone: 'info' | 'warning' | 'failure'; text: string };
 
 /**
  * "Bring in this backup?": the same check and merge for a backup ZIP and a linked
@@ -186,12 +187,7 @@ function ImportConfirm({
     ref.current?.close();
     if (!summary.saved) return onDone({ tone: 'failure', text: b.notSaved });
     await afterSaved?.(pending).catch(() => {});
-    onDone({
-      tone: 'info',
-      text: [b.done(summary.added, summary.alreadyHere, summary.runsAdded), b.profileDone[summary.profile], b.bankDone[summary.bank], b.applicationsDone(summary.applications), summary.needsReview > 0 ? b.reviewDone(summary.needsReview) : '']
-        .filter(Boolean)
-        .join(' '),
-    });
+    onDone({ tone: judgedChanged(summary) ? 'warning' : 'info', text: importMessage(summary) });
   };
 
   return (
@@ -357,7 +353,7 @@ function FolderCard() {
       const merged = result.incoming ? await actions.importBackup(result.incoming, false, false) : null;
       // The folder was written, but what it held didn't come into this browser: say so, not "saved".
       if (merged && !merged.saved) return setMessage({ tone: 'failure', text: f.mergeNotSaved });
-      setMessage({ tone: 'info', text: folderSaveMessage({ ...result, added: result.summary?.added ?? 0 }, today) });
+      setMessage({ tone: merged && judgedChanged(merged) ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) });
     } catch {
       setMessage({ tone: 'failure', text: f.writeProblems['write-failed'] });
     } finally {

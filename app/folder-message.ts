@@ -1,10 +1,13 @@
-// The words after a Save to the linked folder (FR-9.3, FRD D24), apart from the
-// screen so the three cases can be tested: nothing to do, nothing written but
-// copies left, and files written.
+// The words after a Save to the linked folder (FR-9.3, FRD D24), and after a
+// backup or the folder is brought in, apart from the screen so their cases can
+// be tested: nothing to do, nothing written but copies left, files written, and
+// what the app changed in the user's own judgement while bringing files in.
 
+import type { ApplicationsMerge, MergeSummary } from './backup';
 import { strings } from './strings';
 
 const f = strings.data.folder;
+const b = strings.data.backup;
 
 export interface SaveOutcome {
   wrote: number;
@@ -27,4 +30,33 @@ export function folderSaveMessage(outcome: SaveOutcome, today: string): string {
   const left = outcome.cvLeft > 0 ? f.cvLeft(outcome.cvLeft) : '';
   if (outcome.wrote === 0) return outcome.cvLeft === 0 ? f.nothingToSave : [f.nothingWritten, left].join(' ');
   return [f.saved(outcome.wrote, outcome.backedUp ? today : null, outcome.keptAsWritten, outcome.blockedRows, outcome.added, outcome.heldPeople), left].filter(Boolean).join(' ');
+}
+
+/** Whether bringing files in changed what the user had judged: the message is then a "check first" one. */
+export function judgedChanged(summary: Pick<MergeSummary, 'applications'>): boolean {
+  return summary.applications.reset + summary.applications.marked > 0;
+}
+
+/** The sentence on strengths set back and quotes marked, whenever either count is above 0: the user is always told. */
+export function judgedChangedMessage(applications: Pick<ApplicationsMerge, 'reset' | 'marked'>): string {
+  return b.judgedChanged(applications.reset, applications.marked);
+}
+
+/** The words after a backup, or a folder Read, is brought in. */
+export function importMessage(summary: MergeSummary): string {
+  return [
+    b.done(summary.added, summary.alreadyHere, summary.runsAdded),
+    b.profileDone[summary.profile],
+    b.bankDone[summary.bank],
+    b.applicationsDone(summary.applications),
+    judgedChangedMessage(summary.applications),
+    summary.needsReview > 0 ? b.reviewDone(summary.needsReview) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** The words after a Save to the folder, with what bringing the folder in changed here, when it did. */
+export function folderSaveWithMerge(outcome: SaveOutcome, today: string, merged: Pick<MergeSummary, 'applications'> | null): string {
+  return [folderSaveMessage(outcome, today), merged ? judgedChangedMessage(merged.applications) : ''].filter(Boolean).join(' ');
 }

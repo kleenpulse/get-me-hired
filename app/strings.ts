@@ -1125,6 +1125,16 @@ export const strings = {
         damaged: 'The backup’s fact bank is damaged, so it wasn’t brought in. Everything else was.',
       },
       reviewDone: (count: number) => `${plural(count, 'row needs', 'rows need')} a look: see the notes on those leads.`,
+      // What the app changed in the user's own judgement while bringing files in (FRD D24): always said.
+      judgedChanged: (reset: number, marked: number) =>
+        [
+          reset > 0
+            ? `How well a fact backs a requirement went back to “not decided” in ${plural(reset, 'place', 'places')}: the fact is gone, or its words changed. Check ${reset === 1 ? 'it' : 'them'} in Applications.`
+            : '',
+          marked > 0 ? `${plural(marked, 'quote no longer matches its job post and is', 'quotes no longer match their job posts and are')} marked for you to check.` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       problems: {
         'not-zip': "This file isn't a Get Me Hired backup: it isn't a ZIP file.",
         'not-backup': "This file isn't a Get Me Hired backup: it has none of the backup's files.",

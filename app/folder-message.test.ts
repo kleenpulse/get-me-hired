@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { folderSaveMessage, type SaveOutcome } from './folder-message';
+import { folderSaveMessage, folderSaveWithMerge, importMessage, judgedChanged, judgedChangedMessage, type SaveOutcome } from './folder-message';
+import type { MergeSummary } from './backup';
 
 const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, added: 0, ...change });
 
@@ -20,5 +21,41 @@ describe('the words after a Save to the folder (FIX 1)', () => {
     expect(text).toMatch(/^Saved 2 files to your folder\./);
     expect(text).toContain('.get-me-hired/backups/2026-11-30');
     expect(text).toContain('1 CV file or row in your folder was changed outside this browser');
+  });
+});
+
+describe('what bringing files in changed in your own judgement (FRD D24)', () => {
+  const apps = (reset: number, marked: number) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset, marked });
+  const summary = (reset: number, marked: number): MergeSummary => ({ added: 0, alreadyHere: 0, profile: 'none', runsAdded: 0, needsReview: 0, blocked: 0, bank: 'same', applications: apps(reset, marked) });
+  const ONE_RESET = 'How well a fact backs a requirement went back to “not decided” in 1 place: the fact is gone, or its words changed. Check it in Applications.';
+  const TWO_RESET = 'How well a fact backs a requirement went back to “not decided” in 2 places: the fact is gone, or its words changed. Check them in Applications.';
+  const ONE_MARKED = '1 quote no longer matches its job post and is marked for you to check.';
+  const THREE_MARKED = '3 quotes no longer match their job posts and are marked for you to check.';
+
+  it('says nothing when nothing was changed, and asks for a check when anything was', () => {
+    expect(judgedChanged(summary(0, 0))).toBe(false);
+    expect(judgedChanged(summary(1, 0))).toBe(true);
+    expect(judgedChanged(summary(0, 1))).toBe(true);
+    expect(judgedChangedMessage(apps(0, 0))).toBe('');
+    expect(importMessage(summary(0, 0))).toBe('Added 0 leads and 0 reports.');
+  });
+
+  it('pins each wording, alone and together', () => {
+    expect(judgedChangedMessage(apps(1, 0))).toBe(ONE_RESET);
+    expect(judgedChangedMessage(apps(2, 0))).toBe(TWO_RESET);
+    expect(judgedChangedMessage(apps(0, 1))).toBe(ONE_MARKED);
+    expect(judgedChangedMessage(apps(0, 3))).toBe(THREE_MARKED);
+    expect(judgedChangedMessage(apps(2, 3))).toBe(`${TWO_RESET} ${THREE_MARKED}`);
+  });
+
+  it('a backup or folder Read says it, even when nothing else came in', () => {
+    expect(importMessage(summary(1, 0))).toBe(`Added 0 leads and 0 reports. ${ONE_RESET}`);
+    expect(importMessage(summary(0, 1))).toBe(`Added 0 leads and 0 reports. ${ONE_MARKED}`);
+  });
+
+  it('a folder Save says it after its own words, even when the folder had nothing to change', () => {
+    expect(folderSaveWithMerge(outcome({}), '2026-11-30', { applications: apps(2, 0) })).toBe(`Your folder already has everything here. Nothing was changed. ${TWO_RESET}`);
+    expect(folderSaveWithMerge(outcome({ wrote: 1 }), '2026-11-30', { applications: apps(0, 1) })).toMatch(new RegExp(`^Saved 1 file to your folder\..* ${ONE_MARKED}$`));
+    expect(folderSaveWithMerge(outcome({}), '2026-11-30', null)).toBe('Your folder already has everything here. Nothing was changed.');
   });
 });
