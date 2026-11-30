@@ -7,6 +7,9 @@
 // pasted, or for a post read from an ATS, the text code made from its fields
 // (html-text.ts, for HTML). The HTML itself is not kept: no screen ever needs
 // it, and a post is data, never instructions (NFR-4). Nothing is summarised.
+// The link is kept in its checked form (https:// added when none was written,
+// characters a link can't hold encoded): the address the user gave, made safe
+// to show as a link. Reading a file checks its link by the same rule.
 
 import { webAddress } from './profile-draft';
 import { readFrontmatter } from './write-ups';
@@ -45,8 +48,13 @@ export function readPostingMd(file: string): PostingRead {
   if (!(POSTING_SOURCES as readonly string[]).includes(source)) return { kind: 'invalid', problem: `"${source}" is not a source this app knows.` };
   const receivedAt = value('received_at');
   if (Number.isNaN(Date.parse(receivedAt))) return { kind: 'invalid', problem: `"${receivedAt}" is not a time.` };
+  // A file may come from a folder or a backup that isn't the app's own: its link is checked by newPosting's rule.
+  const link = value('link');
+  if (link ? webAddress(link) === null : source !== 'paste') {
+    return { kind: 'invalid', problem: link ? `"${link}" is not an http or https address.` : 'A post read from an ATS needs its link.' };
+  }
   const text = body.startsWith('\r\n') ? body.slice(2) : body.startsWith('\n') ? body.slice(1) : body;
-  return { kind: 'ok', posting: { link: value('link'), source: source as PostingSource, receivedAt, text } };
+  return { kind: 'ok', posting: { link, source: source as PostingSource, receivedAt, text } };
 }
 
 /** The longest post kept: far past any real job post, short of a pasted book. */

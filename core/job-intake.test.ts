@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeEntities, greenhouseContentToText, htmlToText } from './html-text';
+import { decodeEntities, greenhouseContentToText, htmlToText, jobHtmlToText } from './html-text';
 import { findAshbyJob, jobApiCall } from './job-links';
 import { MAX_POSTING_CHARS, newPosting, readPostingMd, writePostingMd, type Posting } from './posting';
 
@@ -106,5 +106,51 @@ describe('posting.md, kept as received (FR-12.3)', () => {
   it('refuses a file with no header or an unknown source', () => {
     expect(readPostingMd('just text')).toEqual({ kind: 'invalid', problem: 'posting.md has no header.' });
     expect(readPostingMd('---\nsource: fax\nreceived_at: 2026-11-30T01:00:00Z\n---\n\nx').kind).toBe('invalid');
+  });
+});
+
+describe('a page shaped to be slow, a closing tag with words, and a ">" in a quoted value', () => {
+  const timed = (run: () => unknown) => {
+    const start = performance.now();
+    run();
+    return performance.now() - start;
+  };
+
+  it('reads a run of unclosed tags in linear time', () => {
+    expect(timed(() => htmlToText('<a '.repeat(100_000)))).toBeLessThan(200);
+    expect(timed(() => htmlToText('<li '.repeat(50_000)))).toBeLessThan(200);
+    expect(timed(() => greenhouseContentToText('&lt;a '.repeat(100_000)))).toBeLessThan(200);
+    expect(timed(() => htmlToText('<a title="'.repeat(30_000)))).toBeLessThan(200);
+  });
+
+  it('refuses job HTML past its own limit, with a plain reason', () => {
+    expect(jobHtmlToText('<p>x</p>'.repeat(200_000))).toEqual({
+      kind: 'too-big',
+      problem: "This job's page is longer than 1,000,000 characters. Paste its text instead.",
+    });
+    expect(jobHtmlToText('&lt;p&gt;Hi&lt;/p&gt;', true)).toEqual({ kind: 'ok', text: 'Hi' });
+  });
+
+  it('ends a script at a closing tag with stray words, and keeps what follows', () => {
+    expect(htmlToText('<script>x()</script foo="1"><p>After</p>')).toBe('After');
+  });
+
+  it('reads a tag whose quoted value holds ">"', () => {
+    expect(htmlToText('<a title="a > b" href="https://x.example">link</a> done')).toBe('link done');
+  });
+});
+
+describe('a posting.md that is not the app\'s own', () => {
+  const file = (link: string, source: string) => `---\nlink: "${link}"\nsource: ${source}\nreceived_at: 2026-11-30T01:00:00Z\n---\n\nSome job text.`;
+
+  it('refuses a link that is not http or https, and an ATS post with none', () => {
+    expect(readPostingMd(file('javascript:alert(1)', 'paste'))).toEqual({ kind: 'invalid', problem: '"javascript:alert(1)" is not an http or https address.' });
+    expect(readPostingMd(file('not a link', 'greenhouse'))).toEqual({ kind: 'invalid', problem: '"not a link" is not an http or https address.' });
+    expect(readPostingMd(file('', 'lever'))).toEqual({ kind: 'invalid', problem: 'A post read from an ATS needs its link.' });
+  });
+
+  it('still reads a paste with no link, and a normal file', () => {
+    expect(readPostingMd(file('', 'paste')).kind).toBe('ok');
+    expect(readPostingMd(file('https://jobs.lever.co/acme/1', 'lever')).kind).toBe('ok');
   });
 });
