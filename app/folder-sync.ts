@@ -17,6 +17,7 @@
 import { writeApplicationsCsv } from '@/core/applications';
 import { writeBank } from '@/core/bank';
 import { writePostingMd } from '@/core/posting';
+import { writeBrief } from '@/core/brief';
 import type { Incoming } from './backup';
 import type { FolderBase } from './storage';
 
@@ -50,10 +51,14 @@ export async function baseAfterRead(incoming: Incoming, before: FolderBase): Pro
   const bankText = incoming.bank ? writeBank(incoming.bank) : null;
   const rows = usable.map((entry) => [entry.row.folder, rowText(entry)] as const);
   const posts = incoming.postings.map(({ folder, posting }) => [folder, writePostingMd(posting)] as const);
-  const hashes = await hashAll([...(bankText ? [bankText] : []), ...rows.map(([, text]) => text), ...posts.map(([, text]) => text)]);
+  // A brief as it was read, before checkBrief: one the app marked on import then differs, and is written back with its marks.
+  // A brief the merge refused (no post anywhere) is settled too; no record holds it, so nothing ever writes it.
+  const briefs = incoming.briefs.map(({ folder, brief }) => [folder, writeBrief(brief)] as const);
+  const hashes = await hashAll([...(bankText ? [bankText] : []), ...rows.map(([, text]) => text), ...posts.map(([, text]) => text), ...briefs.map(([, text]) => text)]);
   return {
     bank: incoming.bankProblem ? before.bank : bankText ? (hashes.get(bankText) ?? null) : before.bank,
     rows: { ...before.rows, ...Object.fromEntries(rows.map(([folder, text]) => [folder, hashes.get(text) ?? ''])) },
     posts: { ...before.posts, ...Object.fromEntries(posts.map(([folder, text]) => [folder, hashes.get(text) ?? ''])) },
+    briefs: { ...(before.briefs ?? {}), ...Object.fromEntries(briefs.map(([folder, text]) => [folder, hashes.get(text) ?? ''])) },
   };
 }
