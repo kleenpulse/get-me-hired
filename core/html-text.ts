@@ -82,7 +82,10 @@ function dropTagStarts(text: string): string {
     next.lastIndex = at;
     const found = next.exec(text);
     if (!found) return out + text.slice(at);
-    out += text.slice(at, found.index);
+    // A space stands where the removed text was. Deleting to nothing would join a "<" before it to the text after
+    // it ("<" + "img …") and make a new tag; a kept "<" is now followed by the same character as before or a space,
+    // neither of which can start a tag.
+    out += `${text.slice(at, found.index)} `;
     const end = closesLeft ? text.indexOf('>', found.index + 1) : -1;
     if (end < 0) closesLeft = false;
     at = end < 0 ? found.index + 1 : end + 1;
