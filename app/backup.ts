@@ -4,6 +4,8 @@
 //   leads.csv           the 17 columns (FRD §11.2)
 //   runs/<date>.md      each hunt's report (FR-8.1)
 //   bank.json           the fact bank (FR-9.8, §11.6), only when there is one
+//   applications.csv    the applications list (§11.7), only when there are any
+//   applications/<folder>/posting.md   each application's job post (FR-12.3)
 //   get-me-hired.json   everything the CSV can't hold (§11.3)
 //
 // Never in a backup: keys (they are stored apart, and this file never sees
@@ -26,7 +28,10 @@ import { looksLikeProfileMd, readProfileMd, writeProfileMd, type Profile } from 
 import { isProviderId } from '@/core/providers';
 import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/zip';
 import { readBank, writeBank, type Bank } from '@/core/bank';
-import { FORMAT_VERSION, formatVersionFor, type AppData, type RunRecord } from './data';
+import { isApplicationFolder, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
+import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
+import { FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
+import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
 
 export const APP_VERSION = '0.1.0';
@@ -35,11 +40,21 @@ const PROFILE_PATH = 'profile.md';
 const LEADS_PATH = 'leads.csv';
 const EXTRAS_PATH = 'get-me-hired.json';
 const BANK_PATH = 'bank.json';
+const APPLICATIONS_PATH = 'applications.csv';
+const POSTING_PATH = /^applications\/([^/]+)\/posting\.md$/;
 const RUN_PATH = /^runs\/(\d{4}-\d{2}-\d{2}(?:-\d+)?\.md)$/;
 
 /** The only paths a backup is read from. Everything else in the ZIP is skipped unread. */
 function isBackupPath(name: string): boolean {
-  return name === PROFILE_PATH || name === LEADS_PATH || name === EXTRAS_PATH || name === BANK_PATH || RUN_PATH.test(name);
+  return (
+    name === PROFILE_PATH ||
+    name === LEADS_PATH ||
+    name === EXTRAS_PATH ||
+    name === BANK_PATH ||
+    name === APPLICATIONS_PATH ||
+    RUN_PATH.test(name) ||
+    POSTING_PATH.test(name)
+  );
 }
 
 /** The extras for one lead in `get-me-hired.json` (§11.3), with the app's other fields. */
@@ -87,15 +102,21 @@ const decoder = new TextDecoder();
 
 /**
  * The files of a backup. Sample leads and runs are left out (FR-1.4), and there
- * is nothing about keys. `bank.json` is there only when there is a bank, and the
- * format version is the one the contents need (FRD D24), so a backup with no
- * CV data is byte for byte what it was before the CV half.
+ * is nothing about keys. The CV files are there only when there is CV data:
+ * `bank.json` for a bank, `applications.csv` for rows, and a `posting.md` for
+ * every application record, one with no row included, since a backup that
+ * leaves stored data out is not a backup. The format version is worked out
+ * from what the backup holds (FRD D24), so a backup with no CV data is byte for
+ * byte what it was before the CV half.
  */
-export function backupFiles(data: AppData): ZipFile[] {
+export function backupFiles(data: AppData, records: readonly ApplicationRecord[] = []): ZipFile[] {
+  const applications = data.applications ?? [];
+  const postings = records.filter((record) => isApplicationFolder(record.folder)).sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
+  const holdsCvData = data.bank != null || applications.length > 0 || postings.length > 0;
   const leads = data.leads.filter((lead) => !lead.sample);
   const runs = data.runs.filter((run) => !run.sample);
   const extras: Extras = {
-    format_version: formatVersionFor(data),
+    format_version: holdsCvData ? 2 : 1,
     app_version: APP_VERSION,
     settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: data.settings.sources, retention_days: data.settings.retentionDays },
     leads: Object.fromEntries(
@@ -139,12 +160,14 @@ export function backupFiles(data: AppData): ZipFile[] {
     if (run.report && run.reportName) files.push({ name: `runs/${run.reportName}`, data: encoder.encode(run.report) });
   }
   if (data.bank) files.push({ name: BANK_PATH, data: encoder.encode(writeBank(data.bank)) });
+  if (applications.length > 0) files.push({ name: APPLICATIONS_PATH, data: encoder.encode(writeApplicationsCsv(applications)) });
+  for (const record of postings) files.push({ name: `applications/${record.folder}/posting.md`, data: encoder.encode(writePostingMd(record.posting)) });
   files.push({ name: EXTRAS_PATH, data: encoder.encode(`${JSON.stringify(extras, null, 2)}\n`) });
   return files;
 }
 
-export function backupZip(data: AppData, now: Date): Uint8Array {
-  return writeZip(backupFiles(data), now);
+export function backupZip(data: AppData, now: Date, records: readonly ApplicationRecord[] = []): Uint8Array {
+  return writeZip(backupFiles(data, records), now);
 }
 
 export function backupFileName(today: string): string {
@@ -170,6 +193,14 @@ export interface Incoming {
    * the bank is refused, and the rest of the backup still comes in.
    */
   bankProblem: 'newer' | 'damaged' | null;
+  /** The backup's applications, each row checked; a folder name the app doesn't make is marked for review. */
+  applications: AppApplication[];
+  /** The backup's posting.md files, by folder, each read through readPostingMd. */
+  postings: { folder: string; posting: Posting }[];
+  /** True when applications.csv was there but couldn't be read: its rows are left out, alone. */
+  applicationsDamaged: boolean;
+  /** posting.md files left out because they couldn't be read, or sit under a folder name the app doesn't make. */
+  postingsRefused: number;
 }
 
 export type ReadResult = { ok: true; incoming: Incoming } | { ok: false; problem: ImportProblem };
@@ -339,7 +370,11 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
   const profileText = text(PROFILE_PATH);
   const extrasText = text(EXTRAS_PATH);
   const bankText = text(BANK_PATH);
-  if (leadsText === null && profileText === null && extrasText === null && bankText === null) return { ok: false, problem: 'not-backup' };
+  const applicationsText = text(APPLICATIONS_PATH);
+  const postingFiles = files.filter((file) => POSTING_PATH.test(file.name));
+  if (leadsText === null && profileText === null && extrasText === null && bankText === null && applicationsText === null && postingFiles.length === 0) {
+    return { ok: false, problem: 'not-backup' };
+  }
 
   let extras: Record<string, unknown> = {};
   if (extrasText !== null) {
@@ -402,8 +437,137 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
       doNotContact: Array.isArray(extras.do_not_contact) ? extras.do_not_contact.flatMap((line) => readBlockLine(line, '') ?? []) : [],
       bank,
       bankProblem,
+      ...readApplications(applicationsText, postingFiles),
     },
   };
+}
+
+/** The applications and their posts from a backup: each read and checked on its own, so one bad file is left out alone. */
+function readApplications(
+  csv: string | null,
+  postingFiles: readonly ZipFile[],
+): Pick<Incoming, 'applications' | 'postings' | 'applicationsDamaged' | 'postingsRefused'> {
+  const applications: AppApplication[] = [];
+  let applicationsDamaged = false;
+  if (csv !== null) {
+    const parsed = parseApplicationsCsv(csv);
+    if (!parsed.ok) applicationsDamaged = true;
+    else {
+      const seen = new Set<string>();
+      for (const { row, extraFields, needsReview } of parsed.applications) {
+        const review = [...needsReview];
+        // A folder name becomes a storage key and a ZIP entry name, so only one the app makes is used.
+        if (!isApplicationFolder(row.folder)) review.push('bad-folder');
+        else if (seen.has(row.folder)) review.push('shared-folder');
+        seen.add(row.folder);
+        applications.push({ row, extraFields, needsReview: review });
+      }
+    }
+  }
+  const postings: Incoming['postings'] = [];
+  let postingsRefused = 0;
+  const posted = new Set<string>();
+  for (const file of postingFiles) {
+    const folder = file.name.match(POSTING_PATH)?.[1] ?? '';
+    // A ZIP may name one file twice: only the first post for a folder is read, as only the first row is used.
+    const read = isApplicationFolder(folder) && !posted.has(folder) ? readPostingMd(decoder.decode(file.data)) : null;
+    if (read?.kind === 'ok') {
+      postings.push({ folder, posting: read.posting });
+      posted.add(folder);
+    } else postingsRefused += 1;
+  }
+  return { applications, postings, applicationsDamaged, postingsRefused };
+}
+
+export interface ApplicationsMerge {
+  /** Applications from the backup that this browser didn't have. */
+  added: number;
+  /** Applications that were the same here, byte for byte. */
+  same: number;
+  /** Applications that differ from this browser's, kept as this browser has them. */
+  kept: number;
+  /** Applications that differed and were replaced by the backup's, as the user chose. */
+  replaced: number;
+  /** Job posts with no row in the backup that were brought in all the same. */
+  orphans: number;
+  /** Rows and files left out because they couldn't be read. */
+  refused: number;
+}
+
+const rowBytes = (application: Pick<AppApplication, 'row' | 'extraFields'>) => writeApplicationsCsv([application]);
+const postingBytes = (posting: Posting | undefined) => (posting ? writePostingMd(posting) : null);
+
+/**
+ * The backup's applications brought in by folder (FRD D24). A folder this
+ * browser doesn't hold comes in with its post. A folder it holds is "same" when
+ * the row and the post are the same bytes; otherwise this browser's is kept
+ * unless the user chose the backup's. Rows whose folder can't be used, or that
+ * share one, come in as they are, marked for review, with no post. Nothing this
+ * browser holds is dropped.
+ */
+export function mergeApplications(
+  current: readonly AppApplication[],
+  held: readonly ApplicationRecord[],
+  incoming: Pick<Incoming, 'applications' | 'postings' | 'applicationsDamaged' | 'postingsRefused'>,
+  replace: boolean,
+): { applications: AppApplication[]; change: RecordChange; summary: ApplicationsMerge } {
+  const applications = [...current];
+  const summary: ApplicationsMerge = { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: incoming.postingsRefused + (incoming.applicationsDamaged ? 1 : 0) };
+  const create: { folder: string; posting: Posting }[] = [];
+  const replaceRecords: { folder: string; posting: Posting }[] = [];
+  const heldPosting = new Map(held.map((record) => [record.folder, record.posting]));
+  const theirPosting = new Map(incoming.postings.map(({ folder, posting }) => [folder, posting]));
+  const rowFolders = new Set<string>();
+
+  for (const theirs of incoming.applications) {
+    const folder = theirs.row.folder;
+    const usable = !theirs.needsReview.includes('bad-folder') && !theirs.needsReview.includes('shared-folder');
+    if (usable) rowFolders.add(folder);
+    const mineIndex = usable ? applications.findIndex((mine) => mine.row.folder === folder) : -1;
+    if (!usable) {
+      // Kept as it came, with no post, unless the same row is already here.
+      if (applications.some((mine) => rowBytes(mine) === rowBytes(theirs))) summary.same += 1;
+      else {
+        applications.push(theirs);
+        summary.added += 1;
+      }
+      continue;
+    }
+    const posting = theirPosting.get(folder);
+    if (mineIndex === -1 && !heldPosting.has(folder)) {
+      applications.push(theirs);
+      if (posting) create.push({ folder, posting });
+      summary.added += 1;
+      continue;
+    }
+    const mine = applications[mineIndex];
+    const sameRow = mine !== undefined && rowBytes(mine) === rowBytes(theirs);
+    const samePost = posting === undefined || postingBytes(posting) === postingBytes(heldPosting.get(folder));
+    if (sameRow && samePost) summary.same += 1;
+    else if (!replace) summary.kept += 1;
+    else {
+      if (mineIndex === -1) applications.push(theirs);
+      else applications[mineIndex] = theirs;
+      if (posting) (heldPosting.has(folder) ? replaceRecords : create).push({ folder, posting });
+      summary.replaced += 1;
+    }
+  }
+
+  // Posts with no row in the backup: kept too, since stored data is never left out (FRD D24).
+  for (const { folder, posting } of incoming.postings) {
+    if (rowFolders.has(folder)) continue;
+    const mine = heldPosting.get(folder);
+    if (!mine) {
+      create.push({ folder, posting });
+      summary.orphans += 1;
+    } else if (postingBytes(mine) === postingBytes(posting)) summary.same += 1;
+    else if (!replace) summary.kept += 1;
+    else {
+      replaceRecords.push({ folder, posting });
+      summary.replaced += 1;
+    }
+  }
+  return { applications, change: { create, replace: replaceRecords }, summary };
 }
 
 export interface MergeSummary {
@@ -421,6 +585,7 @@ export interface MergeSummary {
    * the backup's bank.json was refused.
    */
   bank: 'added' | 'replaced' | 'kept' | 'same' | 'none' | 'newer' | 'damaged';
+  applications: ApplicationsMerge;
 }
 
 /**
@@ -430,7 +595,14 @@ export interface MergeSummary {
  * profile is replaced only when the user says so, and so is the fact bank: two
  * banks that differ are never merged or picked between by the app (FRD D24).
  */
-export function mergeBackup(current: AppData, incoming: Incoming, replaceProfile: boolean, replaceBank = false): { data: AppData; summary: MergeSummary } {
+export function mergeBackup(
+  current: AppData,
+  incoming: Incoming,
+  replaceProfile: boolean,
+  replaceBank = false,
+  /** The application records this browser holds, and whether the user chose the backup's where they differ. */
+  applicationsHeld: { records: readonly ApplicationRecord[]; replace: boolean } = { records: [], replace: false },
+): { data: AppData; summary: MergeSummary; records: RecordChange } {
   const byKey = new Map(current.leads.map((lead) => [lead.key, lead]));
   let added = 0;
   let alreadyHere = 0;
@@ -484,9 +656,13 @@ export function mergeBackup(current: AppData, incoming: Incoming, replaceProfile
             ? 'replaced'
             : 'kept');
 
+  const apps = mergeApplications(current.applications ?? [], applicationsHeld.records, incoming, applicationsHeld.replace);
+
   return {
+    records: apps.change,
     data: {
       ...current,
+      applications: apps.applications,
       profile: profile === 'added' || profile === 'replaced' ? incoming.profile : current.profile,
       bank: bank === 'added' || bank === 'replaced' ? incoming.bank : mine,
       leads,
@@ -495,7 +671,7 @@ export function mergeBackup(current: AppData, incoming: Incoming, replaceProfile
       // Settings come in only to a fresh browser, so a backup never quietly changes them.
       settings: fresh && incoming.settings ? { ...current.settings, ...incoming.settings } : current.settings,
     },
-    summary: { added, alreadyHere, profile, runsAdded: newRuns.length, needsReview: incoming.needsReview, blocked, bank },
+    summary: { added, alreadyHere, profile, runsAdded: newRuns.length, needsReview: incoming.needsReview, blocked, bank, applications: apps.summary },
   };
 }
 

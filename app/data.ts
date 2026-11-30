@@ -1,6 +1,8 @@
 // What the app keeps in the browser. Keys are never part of this (FRD §11.1).
 
 import type { Bank } from '@/core/bank';
+import type { ApplicationReview } from '@/core/applications';
+import type { StoredApplication } from '@/core/application-scrub';
 import type { BlockEntry } from '@/core/block';
 import type { SpendRecord } from '@/core/budget';
 import { DEFAULT_DISPLAY, isDisplay, type Display } from './display';
@@ -136,6 +138,12 @@ export interface AppData {
    */
   bank?: Bank | null;
   /**
+   * The applications list (FR-19.1, §11.7): one row per job the user started.
+   * Each one's files are in a record of their own (storage.ts, FRD D24). Always
+   * the user's own: there are no sample applications.
+   */
+  applications?: AppApplication[];
+  /**
    * In this tab's memory only, never saved: which read of the data this copy was
    * built on (tab-sync.ts), so a copy built before another tab's data was read in
    * can't be written over it.
@@ -143,15 +151,22 @@ export interface AppData {
   tabGeneration?: number;
 }
 
+/** An application row as kept, with what the import found odd about it. */
+export interface AppApplication extends StoredApplication {
+  /** Empty for a row the app made. */
+  needsReview: ApplicationReview[];
+}
+
 /**
- * The format version data must be stamped with: 2 once it holds a bank, else 1
- * (FRD D24). An app that reads only version 1 then refuses data it would be blind
- * to, and data with nothing new, its backups included, stays as it was. When the
- * bank goes back to null the data holds nothing a version 1 app can't read, so 1
- * is right again.
+ * The format version data must be stamped with: 2 once it holds CV data (a
+ * bank, an application row, or an application record: `hasRecords`, counted
+ * inside the save), else 1 (FRD D24). An app that reads only version 1 then
+ * refuses data it would be blind to, and data with nothing new stays as it
+ * was. When the last CV data goes, nothing is left that a version 1 app can't
+ * read, so 1 is right again.
  */
-export function formatVersionFor(data: Pick<AppData, 'bank'>): number {
-  return data.bank ? 2 : 1;
+export function formatVersionFor(data: Pick<AppData, 'bank' | 'applications'>, hasRecords = false): number {
+  return data.bank || (data.applications?.length ?? 0) > 0 || hasRecords ? 2 : 1;
 }
 
 export function emptyData(): AppData {
@@ -205,6 +220,7 @@ export function withDefaults(saved: AppData): AppData {
     huntInProgress: isHuntCheckpoint(saved.huntInProgress) ? saved.huntInProgress : null,
     extraSpend: Array.isArray(saved.extraSpend) ? saved.extraSpend.filter(isSpendRecord) : undefined,
     bank: typeof saved.bank === 'object' && saved.bank !== null ? saved.bank : null,
+    applications: Array.isArray(saved.applications) ? saved.applications : [],
     settings: {
       ...fresh.settings,
       ...saved.settings,

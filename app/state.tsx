@@ -64,7 +64,23 @@ import { applyRetention } from './retention';
 import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntSources } from './sources';
-import { needsRekey, TabSync } from './tab-sync';
+import { needsRekey, TabSync, type WriteOutcome } from './tab-sync';
+import { applyInMemory } from './memory-records';
+import { postingErasure } from './erase';
+import { loadApplicationRecord, loadApplicationRecords, loadSavedState, type ApplicationRecord, type RecordChange } from './storage';
+import {
+  APPLICATIONS_CSV_HEADER,
+  applicationFolder,
+  moveApplication as moveApplicationRow,
+  type ApplicationRow,
+  type ApplicationStatus,
+  type MoveResult,
+} from '@/core/applications';
+import { newPosting } from '@/core/posting';
+
+/** What a commit did: written, kept in memory (saving is off), or not saved. */
+type CommitOutcome = WriteOutcome | 'memory';
+type FoundVia = ApplicationRow['found_via'];
 import type { SettleResult } from './bank-screen';
 import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
 import type { Acceptance, AcceptResult } from '@/core/bank-import';
@@ -131,14 +147,30 @@ interface Actions {
    * keeps the company lead (FR-9.5). With `block`, they also go on the
    * do-not-contact list. False when that person isn't at that place any more.
    */
-  deletePerson: (key: string, personIndex: number, name: string, block: BlockEntry | null) => boolean;
+  /**
+   * Resolves `deleted`, `gone` when that person isn't at that place any more, or `not-saved` when
+   * another tab saved first and nothing was deleted.
+   */
+  deletePerson: (key: string, personIndex: number, name: string, block: BlockEntry | null) => Promise<'deleted' | 'gone' | 'not-saved'>;
   /** Downloads a backup ZIP of the real data, and notes the date (FR-9.2). */
   exportBackup: () => Promise<void>;
   /**
    * Brings a read backup in, merged by lead key (FR-6.8). The profile and the fact bank are
    * replaced only when the user says so. Resolves with what happened.
    */
-  importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean) => Promise<MergeSummary>;
+  /** `saved` is false when nothing was brought in, because another tab saved first or storage failed. */
+  importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean, replaceApplications?: boolean) => Promise<MergeSummary & { saved: boolean }>;
+  /**
+   * Starts an application from a pasted job post (FR-12.1, FR-12.3): its row and its post are saved in one
+   * transaction (FRD D24). `not-saved` when another tab saved first: nothing was made.
+   */
+  createApplication: (input: { text: string; link: string; company: string; role: string; foundVia: FoundVia }) => Promise<
+    { kind: 'ok'; folder: string } | { kind: 'invalid'; problem: string } | { kind: 'not-saved' }
+  >;
+  /** Moves an application by §8.4's rules, on the user's word only (§8.5). */
+  moveApplication: (folder: string, to: ApplicationStatus) => Promise<MoveResult>;
+  /** An application's record (its post), read with the data it belongs to. Null when it has none. */
+  readApplication: (folder: string) => Promise<ApplicationRecord | null>;
   /**
    * Adds a suggested entry to the fact bank as the user decided (FR-11.6). It is applied to the
    * newest data, so a bank another tab changed is built on, never written over (FRD D24). On a
@@ -425,15 +457,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   /** Writes the data, and tells the other tabs. A copy another tab made stale is never written. */
   const write = useCallback(
-    async (next: AppData): Promise<void> => {
-      const outcome = await tabSync.write(next);
+    async (next: AppData, records?: RecordChange): Promise<WriteOutcome> => {
+      const outcome = await tabSync.write(next, records);
       if (outcome === 'saved') {
         setSaveFailed(false);
         channel.current?.postMessage('saved');
       } else if (outcome === 'failed') setSaveFailed(true);
+      return outcome;
     },
     [tabSync],
   );
+
+  // Application records for a session that can't store anything (memory-records.ts).
+  const memoryRecords = useRef(new Map<string, ApplicationRecord>());
 
   // Read the saved data once.
   useEffect(() => {
@@ -546,19 +582,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * hunt holds the cross-tab lock until its run is saved, so another tab that takes the
    * lock next reads it (hunt-lock.ts).
    */
-  const commit = useCallback((change: (current: AppData) => AppData): Promise<void> => {
-    const next: { data: AppData | null } = { data: null };
-    flushSync(() =>
-      setData((current) => {
-        next.data = change(current);
-        return next.data;
-      }),
-    );
-    if (!canSave.current || !next.data) return Promise.resolve();
-    // Written here, so the lock is held until it lands. The save effect then has nothing to do.
-    loaded.current = next.data;
-    return write(next.data);
-  }, [write]);
+  const commit = useCallback(
+    (
+      change: (current: AppData) => AppData,
+      /**
+       * Application records to write in the same transaction (FRD D24). A function is called after the
+       * change, so it can use what the change worked out from the newest data.
+       */
+      records?: RecordChange | (() => RecordChange | undefined),
+    ): Promise<CommitOutcome> => {
+      const next: { data: AppData | null } = { data: null };
+      flushSync(() =>
+        setData((current) => {
+          next.data = change(current);
+          return next.data;
+        }),
+      );
+      const recordChange = typeof records === 'function' ? records() : records;
+      if (savingOffRef.current) {
+        // Nothing can be stored: the records stay in memory beside the data, as the rows do.
+        if (!recordChange) return Promise.resolve('memory');
+        return Promise.resolve(applyInMemory(memoryRecords.current, recordChange) ? 'memory' : 'dropped');
+      }
+      if (!canSave.current || !next.data) return Promise.resolve('failed');
+      // Written here, so the lock is held until it lands. The save effect then has nothing to do.
+      loaded.current = next.data;
+      return write(next.data, recordChange);
+    },
+    [write],
+  );
 
   /** One hunt, from loading the runner to saving what it found. Resolves once its run is written. */
   const huntWith = useCallback(
@@ -655,7 +707,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const finishedAt = new Date();
           const known = new Set(latest.current.leads.map((lead) => lead.key));
           const added = result.leads.filter((lead) => !known.has(lead.key)).length;
-          const saved = commit((current) => addFound(current, result, finishedAt, sample, provider));
+          const saved = commit((current) => addFound(current, result, finishedAt, sample, provider)).then(() => undefined);
           setHunt((current) => ({
             ...current,
             running: false,
@@ -679,7 +731,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   ? { ...step, state: 'skipped', skipReason: 'switched-off' }
                   : { ...step, state: 'failed' },
           );
-          const saved = commit((current) => addFound(current, { status: 'failed', problem, leads: [], dropped: [], steps }, new Date(), sample, provider));
+          const saved = commit((current) => addFound(current, { status: 'failed', problem, leads: [], dropped: [], steps }, new Date(), sample, provider)).then(
+            () => undefined,
+          );
           setHunt((current) => ({
             ...current,
             running: false,
@@ -922,14 +976,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return applyBlocks(latest.current, entries).removed;
       },
 
-      deletePerson: (key, personIndex, name, block) => {
-        const erase = (current: AppData): AppData | null => {
-          const erased = deletePerson(current, key, personIndex, name);
-          return erased && block ? applyBlocks(erased, [block]).data : erased;
-        };
-        const done = erase(latest.current) !== null;
-        setData((current) => erase(current) ?? current);
-        return done;
+      deletePerson: async (key, personIndex, name, block) => {
+        // Worked out on the newest data, with the job posts changed in the same transaction (FRD D24).
+        let found = false;
+        let posts: ReturnType<typeof postingErasure> = null;
+        const today = localDate(new Date());
+        const outcome = await commit(
+          (current) => {
+            posts = postingErasure(current, key, personIndex, name, today);
+            const erased = deletePerson(current, key, personIndex, name);
+            found = erased !== null;
+            if (!erased) return current;
+            return block ? applyBlocks(erased, [block]).data : erased;
+          },
+          () => (posts ? { each: posts } : undefined),
+        );
+        if (!found) return 'gone';
+        return outcome === 'saved' || outcome === 'memory' ? 'deleted' : 'not-saved';
       },
 
       unblock: (entry) =>
@@ -939,7 +1002,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       exportBackup: async () => {
         const { backupFileName, backupZip } = await import('./backup');
         const now = new Date();
-        const bytes = backupZip(latest.current, now);
+        // The rows and the posts come from one read of what is saved, so a backup holds one save and never
+        // mixes two. With saving off, both are in memory.
+        const saved = savingOffRef.current ? null : await loadSavedState();
+        const records = saved ? saved.records : [...memoryRecords.current.values()];
+        const bytes = backupZip(saved?.data ?? latest.current, now, records);
         downloadBlob(backupFileName(localDate(now)), new Blob([new Uint8Array(bytes)], { type: 'application/zip' }));
         setData((current) => ({ ...current, settings: { ...current.settings, lastBackupOn: localDate(now) } }));
       },
@@ -969,12 +1036,81 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return result ?? { kind: 'invalid', problem: strings.bank.import.notApplied };
       },
 
-      importBackup: async (incoming, replaceProfile, replaceBank) => {
+      importBackup: async (incoming, replaceProfile, replaceBank, replaceApplications = false) => {
         const { mergeBackup } = await import('./backup');
-        const { data: merged, summary } = mergeBackup(latest.current, incoming, replaceProfile, replaceBank);
-        latest.current = merged;
-        setData(merged);
-        return summary;
+        const held = savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords();
+        let result: ReturnType<typeof mergeBackup> | null = null;
+        const outcome = await commit(
+          (current) => {
+            result = mergeBackup(current, incoming, replaceProfile, replaceBank, { records: held, replace: replaceApplications });
+            return result.data;
+          },
+          () => result?.records,
+        );
+        // The merge always runs inside commit; this only satisfies the type.
+        if (!result) throw new Error('The backup could not be merged');
+        return { ...(result as ReturnType<typeof mergeBackup>).summary, saved: outcome === 'saved' || outcome === 'memory' };
+      },
+
+      createApplication: async (input) => {
+        const now = new Date();
+        const made = newPosting({ text: input.text, link: input.link, source: 'paste', receivedAt: now.toISOString() });
+        if (made.kind !== 'ok') return { kind: 'invalid', problem: made.problem };
+        const today = localDate(now);
+        // A folder must be free of rows and of records, a record with no row included.
+        const records = savingOffRef.current ? [...memoryRecords.current.keys()] : (await loadApplicationRecords()).map((record) => record.folder);
+        let folder = '';
+        const outcome = await commit(
+          (current) => {
+            const rows = current.applications ?? [];
+            folder = applicationFolder(today, input.company, input.role, [...rows.map((application) => application.row.folder), ...records]);
+            const row: ApplicationRow = {
+              ...(Object.fromEntries(APPLICATIONS_CSV_HEADER.map((column) => [column, ''])) as ApplicationRow),
+              created_on: today,
+              company: input.company.trim(),
+              role: input.role.trim(),
+              posting_url: made.posting.link,
+              found_via: input.foundVia,
+              ats: 'unknown',
+              status: 'draft',
+              folder,
+            };
+            return { ...current, applications: [...rows, { row, extraFields: [], needsReview: [] }] };
+          },
+          () => ({ create: [{ folder, posting: made.posting }] }),
+        );
+        if (outcome === 'saved' || outcome === 'memory') return { kind: 'ok', folder };
+        // Storage failed (not another tab): the row is taken back out, so it is never saved later without its post.
+        if (outcome === 'failed') setData((current) => ({ ...current, applications: (current.applications ?? []).filter((application) => application.row.folder !== folder) }));
+        return { kind: 'not-saved' };
+      },
+
+      moveApplication: async (folder, to) => {
+        const holder: { result: MoveResult } = { result: { kind: 'refused', reason: strings.applications.gone } };
+        const outcome = await commit((current) => {
+          const index = (current.applications ?? []).findIndex((application) => application.row.folder === folder);
+          const application = current.applications?.[index];
+          if (!application) return current;
+          const result = moveApplicationRow(application.row, to, localDate(new Date()));
+          holder.result = result;
+          if (result.kind !== 'ok') return current;
+          const moved = result.row;
+          return { ...current, applications: (current.applications ?? []).map((known, at) => (at === index ? { ...known, row: moved } : known)) };
+        });
+        if (holder.result.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory') return { kind: 'refused', reason: strings.applications.notSaved };
+        return holder.result;
+      },
+
+      readApplication: async (folder) => {
+        if (savingOffRef.current) return memoryRecords.current.get(folder) ?? null;
+        // The record and the data are read together. When another tab saved since this tab last read, read
+        // again after taking that save in, so the row on screen and its post come from the same save.
+        for (let tries = 0; tries < 3; tries++) {
+          const { revision, record } = await loadApplicationRecord(folder);
+          if (revision === tabSync.currentRevision()) return record;
+          await tabSync.reload();
+        }
+        return (await loadApplicationRecord(folder)).record;
       },
 
       // Skips the welcome screens: their last step says data is saved, which isn't true now.

@@ -7,7 +7,7 @@
 // dropped in silence. Writing gives the same bytes for the same bank (AC-16.4),
 // with the fields in the order of §11.6.
 
-import { webAddress } from './profile-draft';
+import { webAddress } from './web-address';
 
 export const BANK_VERSION = 1;
 

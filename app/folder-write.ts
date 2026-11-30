@@ -156,9 +156,9 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData): Fo
     return { ...run, reportName: name };
   });
 
-  // The CV half's files aren't read from or written to a folder yet (FRD D24): with no bank, the files
-  // and their format version are what they were before it.
-  const exported = backupFiles({ ...data, runs, bank: null });
+  // The CV half's files aren't read from or written to a folder yet (FRD D24): with no bank, no applications
+  // and no records, the files and their format version are what they were before it.
+  const exported = backupFiles({ ...data, runs, bank: null, applications: [] });
   const file = (name: string) => exported.find((entry) => entry.name === name);
   let keptAsWritten = 0;
   let blockedRows = 0;

@@ -42,7 +42,7 @@
 //     conflicts the order their subjects first appear.
 
 import { readBank, writeBank, type Bank, type FactSource } from './bank';
-import { webAddress } from './profile-draft';
+import { webAddress } from './web-address';
 
 /** A role by employer and title. A claim may leave the title out: see the top of this file. */
 export type ClaimSubject = { kind: 'role'; employer: string; title?: string } | { kind: 'project'; name: string };

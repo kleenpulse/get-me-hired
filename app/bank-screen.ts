@@ -10,7 +10,7 @@ import { emptyBank, type Bank, type RoleKind } from '@/core/bank';
 import { bankClaims, findConflicts, resolveConflict, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
 import { acceptSuggestion, type Acceptance, type AcceptResult } from '@/core/bank-import';
 import { writeUpClaims } from '@/core/claims';
-import { webAddress } from '@/core/profile-draft';
+import { webAddress } from '@/core/web-address';
 import { importWriteUps, type SuggestedEntry, type WriteUpFile } from '@/core/write-ups';
 import type { AppData } from './data';
 import { strings } from './strings';

@@ -26,7 +26,7 @@
 // nothing changes.
 
 import { holdsNumber, readBank, writeBank, type Bank, type Fact, type Project, type Role, type RoleKind } from './bank';
-import { webAddress } from './profile-draft';
+import { webAddress } from './web-address';
 import { findNumbers, type SuggestedEntry } from './write-ups';
 
 export type FactDecision =
