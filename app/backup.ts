@@ -550,15 +550,22 @@ export function mergeApplications(
   current: readonly AppApplication[],
   held: readonly ApplicationRecord[],
   incoming: Pick<Incoming, 'applications' | 'postings' | 'briefs' | 'applicationsDamaged' | 'postingsRefused' | 'briefsRefused'>,
-  replace: boolean,
-  /** The bank as merged: a brief's skills are found again from it, and its evidence read against its facts. */
-  bank: Pick<Bank, 'skills' | 'facts'> = { skills: [], facts: [] },
-  /**
-   * The banks each brief's evidence was made against (FRD D24): the backup's for a brief it brings (null when
-   * it carries no usable bank: then nothing vouches for its ids), and this browser's for one held here. A link
-   * is kept only to a fact with the same words in that bank and in `bank`. Left out, both are `bank`.
-   */
-  madeAgainst: { theirs: Pick<Bank, 'facts'> | null; held: Pick<Bank, 'facts'> | null } | null = null,
+  {
+    replace,
+    bank = { skills: [], facts: [] },
+    madeAgainst = null,
+  }: {
+    /** Whether the user chose the backup's copy where an application differs. */
+    replace: boolean;
+    /** The bank as merged: a brief's skills are found again from it, and its evidence read against its facts. */
+    bank?: Pick<Bank, 'skills' | 'facts'>;
+    /**
+     * The banks each brief's evidence was made against (FRD D24): the backup's for a brief it brings (null when
+     * it carries no usable bank: then nothing vouches for its ids), and this browser's for one held here. A link
+     * is kept only to a fact with the same words in that bank and in `bank`. Left out, both are `bank`.
+     */
+    madeAgainst?: { theirs: Pick<Bank, 'facts'> | null; held: Pick<Bank, 'facts'> | null } | null;
+  },
 ): { applications: AppApplication[]; change: RecordChange; summary: ApplicationsMerge } {
   const applications = [...current];
   const summary: ApplicationsMerge = {
@@ -759,15 +766,12 @@ export function mergeBackup(
             : 'kept');
 
   const mergedBank = bank === 'added' || bank === 'replaced' ? incoming.bank : mine;
-  const apps = mergeApplications(
-    current.applications ?? [],
-    applicationsHeld.records,
-    incoming,
-    applicationsHeld.replace,
-    { skills: mergedBank?.skills ?? [], facts: mergedBank?.facts ?? [] },
+  const apps = mergeApplications(current.applications ?? [], applicationsHeld.records, incoming, {
+    replace: applicationsHeld.replace,
+    bank: { skills: mergedBank?.skills ?? [], facts: mergedBank?.facts ?? [] },
     // A refused bank.json vouches for nothing (incoming.bank is null then).
-    { theirs: incoming.bank, held: mine },
-  );
+    madeAgainst: { theirs: incoming.bank, held: mine },
+  });
 
   // A bank that came whole from the backup: every record held here and not written from the backup in this
   // save has its evidence read across it, in the same transaction (FRD D24). Counted from the records as read.
