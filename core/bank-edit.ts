@@ -22,7 +22,7 @@ import { freshId, slug } from './bank-import';
 import { webAddress } from './web-address';
 import { findNumbers } from './write-ups';
 
-export type EditResult = { kind: 'ok'; bank: Bank; id?: string } | { kind: 'invalid'; problem: string; code: EditProblem };
+export type EditResult = { kind: 'ok'; bank: Bank; id?: string; count?: number } | { kind: 'invalid'; problem: string; code: EditProblem };
 
 export type EditProblem =
   | 'empty'
@@ -45,10 +45,10 @@ export const MAX_FIELD_CHARS = 600;
 const fail = (code: EditProblem, problem: string): EditResult => ({ kind: 'invalid', problem, code });
 
 /** The bank, if it reads back as bank.json; otherwise a refusal. The last step of every edit. */
-function done(bank: Bank, id?: string): EditResult {
+function done(bank: Bank, id?: string, count?: number): EditResult {
   const read = readBank(writeBank(bank));
   if (read.kind !== 'ok') return fail('unreadable', read.kind === 'invalid' ? read.problems.join('; ') : 'The bank would not read back.');
-  return { kind: 'ok', bank, ...(id ? { id } : {}) };
+  return { kind: 'ok', bank, ...(id ? { id } : {}), ...(count !== undefined ? { count } : {}) };
 }
 
 /** One line of text: line breaks and runs of space folded to one space, ends trimmed. */
@@ -476,4 +476,126 @@ export function moveFact(bank: Bank, id: string, way: 'up' | 'down'): EditResult
   [ordered[at], ordered[to]] = [ordered[to] as Fact, ordered[at] as Fact];
   const order = new Map(ordered.map((item, index) => [item.id, index]));
   return done({ ...bank, facts: bank.facts.map((item) => (order.has(item.id) ? { ...item, order: order.get(item.id) ?? item.order } : item)) }, id);
+}
+
+// Merging and splitting entries (FR-11.8, part 2c). Only a fact's parent and order change: ids, words, numbers,
+// skills and sources stay, so no stored evidence or requirement changes (bankRepair finds nothing to write).
+
+/**
+ * A parent's facts in their order: by `order`, then by place in the bank on a tie. A bank from a file may hold gaps
+ * or the same order twice under one parent; this reading is the one the screen shows.
+ */
+function factsUnder(bank: Bank, parent: string): Fact[] {
+  return bank.facts
+    .map((fact, at) => ({ fact, at }))
+    .filter(({ fact }) => fact.parent === parent)
+    .sort((a, b) => a.fact.order - b.fact.order || a.at - b.at)
+    .map(({ fact }) => fact);
+}
+
+/** The bank with each listed parent holding exactly these facts, in this order, numbered 0..n-1. */
+function placeFacts(bank: Bank, lists: ReadonlyMap<string, readonly Fact[]>): Bank {
+  const placed = new Map<string, { parent: string; order: number }>();
+  for (const [parent, facts] of lists) facts.forEach((fact, order) => placed.set(fact.id, { parent, order }));
+  return { ...bank, facts: bank.facts.map((fact) => ({ ...fact, ...(placed.get(fact.id) ?? {}) })) };
+}
+
+const entryOf = (bank: Bank, id: string): { kind: 'role'; role: Role } | { kind: 'project'; project: Project } | null => {
+  const role = bank.roles.find((known) => known.id === id);
+  if (role) return { kind: 'role', role };
+  const project = bank.projects.find((known) => known.id === id);
+  return project ? { kind: 'project', project } : null;
+};
+const entryGone = () => fail('not-found', 'This is no longer in your bank.');
+
+/**
+ * Moves one fact to the end of another entry; both entries' facts are numbered again. The primitive merge and split
+ * are built from. A move between a role and a project is allowed here on purpose (a fact can belong to either);
+ * mergeEntries refuses it, because a role's dates and a project's tagline don't map.
+ */
+export function moveFactTo(bank: Bank, factId: string, parent: string): EditResult {
+  const fact = bank.facts.find((known) => known.id === factId);
+  if (!fact) return fail('not-found', 'This fact is no longer in your bank.');
+  if (!entryOf(bank, parent)) return entryGone();
+  if (fact.parent === parent) return done(bank, factId);
+  return done(
+    placeFacts(
+      bank,
+      new Map([
+        [fact.parent, factsUnder(bank, fact.parent).filter((known) => known.id !== factId)],
+        [parent, [...factsUnder(bank, parent), fact]],
+      ]),
+    ),
+    factId,
+  );
+}
+
+/** How many facts a merge would move: for the confirm, from the copy the screen shows. */
+export function mergeReach(bank: Bank, sourceId: string): { facts: number } {
+  return { facts: factsUnder(bank, sourceId).length };
+}
+
+/**
+ * Merges one entry into another of the same kind: every fact of the source moves under the target, after the
+ * target's own, in their order, and the source goes. The target keeps all of its own fields; the source's go (the
+ * confirm names them). `count` is how many facts moved in the newest data, which may differ from what a stale screen
+ * showed.
+ */
+export function mergeEntries(bank: Bank, sourceId: string, targetId: string): EditResult {
+  const source = entryOf(bank, sourceId);
+  const target = entryOf(bank, targetId);
+  if (!source || !target) return entryGone();
+  if (sourceId === targetId) return fail('not-found', 'Pick another entry to merge into.');
+  if (source.kind !== target.kind) return fail('kind', 'A role can only be merged into a role, and a project into a project.');
+  const moving = factsUnder(bank, sourceId);
+  const placed = placeFacts(bank, new Map([[targetId, [...factsUnder(bank, targetId), ...moving]]]));
+  return done(
+    { ...placed, roles: placed.roles.filter((role) => role.id !== sourceId), projects: placed.projects.filter((project) => project.id !== sourceId) },
+    targetId,
+    moving.length,
+  );
+}
+
+/**
+ * Splits picked facts off an entry into a new one of the same kind, filled in from `input` and checked as an add.
+ * Every picked fact must still be under the source, or nothing changes: a stale screen never splits part of a pick.
+ */
+export function splitEntry(bank: Bank, sourceId: string, factIds: readonly string[], input: RoleInput | ProjectInput): EditResult {
+  const source = entryOf(bank, sourceId);
+  if (!source) return entryGone();
+  if (factIds.length === 0) return fail('empty', 'Pick at least one fact to move.');
+  // The new entry is of the source's kind: role fields for a role, project fields for a project.
+  if (source.kind === 'role' ? typeof (input as RoleInput).employer !== 'string' : typeof (input as ProjectInput).name !== 'string') {
+    return fail('kind', source.kind === 'role' ? 'A role splits into a role.' : 'A project splits into a project.');
+  }
+  const current = factsUnder(bank, sourceId);
+  const picked = new Set(factIds);
+  if ([...picked].some((id) => !current.some((fact) => fact.id === id))) return fail('not-found', 'A fact you picked is no longer under this entry. Nothing was moved.');
+  let next: Bank;
+  let id: string;
+  if (source.kind === 'role') {
+    const role = input as RoleInput;
+    const problem = checkRole(role);
+    if (problem) return problem;
+    id = freshId(`r_${slug(role.employer)}`, takenIds(bank));
+    next = { ...bank, roles: [...bank.roles, roleFrom(id, role)] };
+  } else {
+    const project = input as ProjectInput;
+    const problem = checkProject(project);
+    if (problem) return problem;
+    id = freshId(`p_${slug(project.name)}`, takenIds(bank));
+    next = { ...bank, projects: [...bank.projects, projectFrom(id, project)] };
+  }
+  const moving = current.filter((fact) => picked.has(fact.id));
+  return done(
+    placeFacts(
+      next,
+      new Map([
+        [sourceId, current.filter((fact) => !picked.has(fact.id))],
+        [id, moving],
+      ]),
+    ),
+    id,
+    moving.length,
+  );
 }

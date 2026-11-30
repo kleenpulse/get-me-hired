@@ -5,7 +5,7 @@
 // user typed when a change is refused, and ask before leaving with unsaved
 // words.
 
-import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Merge, Pencil, Plus, Split, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChipField, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
@@ -25,10 +25,14 @@ import {
   numbersOf,
   removeEntry,
   removeFact,
+  mergeEntries,
+  mergeReach,
+  splitEntry,
   roleTwice,
   updatePerson,
   type EditResult,
 } from '@/core/bank-edit';
+import { entryLabels, lostOnMerge, mergeChoice, shownUnder } from '../bank-screen';
 import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -36,6 +40,7 @@ import { strings } from '../strings';
 const t = strings.bank;
 const e = t.entries;
 const w = t.edit;
+const mg = t.merge;
 
 /** One change at a time, with the reason for a refusal, announced. */
 export function useEdit() {
@@ -119,8 +124,27 @@ const emptyDraft = (): EntryDraft => ({
 });
 
 /** Adds or edits a role or a project. */
-function EntryForm({ kind, bank, editing, onDone, onCancel, onDirty }: { kind: EntryKind; bank: FactBank; editing?: string; onDone: (id: string) => void; onCancel: () => void; onDirty: (dirty: boolean) => void }) {
+function EntryForm({
+  kind,
+  bank,
+  editing,
+  split,
+  onDone,
+  onCancel,
+  onDirty,
+}: {
+  kind: EntryKind;
+  bank: FactBank;
+  editing?: string;
+  /** Split picked facts off this entry into the new one the form fills in (part 2c). */
+  split?: { from: string; name: string; facts: Fact[] };
+  onDone: (id: string, count?: number) => void;
+  onCancel: () => void;
+  onDirty: (dirty: boolean) => void;
+}) {
   const id = useId();
+  // Nothing is picked until the user picks it.
+  const [picks, setPicks] = useState<string[]>([]);
   const { run, busy, reason } = useEdit();
   const role = editing ? bank.roles.find((item) => item.id === editing) : undefined;
   const project = editing ? bank.projects.find((item) => item.id === editing) : undefined;
@@ -177,19 +201,47 @@ function EntryForm({ kind, bank, editing, onDone, onCancel, onDirty }: { kind: E
       stack: draft.stack,
     };
     const result = await run((current) =>
-      kind === 'role' ? (editing ? editRole(current, editing, roleInput) : addRole(current, roleInput)) : editing ? editProject(current, editing, projectInput) : addProject(current, projectInput),
+      split
+        ? splitEntry(current, split.from, picks, kind === 'role' ? roleInput : projectInput)
+        : kind === 'role'
+          ? editing
+            ? editRole(current, editing, roleInput)
+            : addRole(current, roleInput)
+          : editing
+            ? editProject(current, editing, projectInput)
+            : addProject(current, projectInput),
     );
     if (result?.kind === 'ok') {
       setDirty(false);
-      onDone(result.id ?? editing ?? '');
+      onDone(result.id ?? editing ?? '', result.count);
     }
   };
 
   return (
     <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
       <h2 id={`${id}-title`} tabIndex={-1} className="type-card-title">
-        {editing ? (kind === 'role' ? w.editRole : w.editProject) : kind === 'role' ? w.addRole : w.addProject}
+        {split ? mg.splitTitle(split.name) : editing ? (kind === 'role' ? w.editRole : w.editProject) : kind === 'role' ? w.addRole : w.addProject}
       </h2>
+      {split && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 type-body-strong">{mg.splitPick}</legend>
+          <p className="max-w-[68ch] text-ink-2 type-small">{mg.splitPickHelp}</p>
+          {split.facts.map((fact) => (
+            <label key={fact.id} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-tile bg-background p-3 type-body">
+              <input
+                type="checkbox"
+                checked={picks.includes(fact.id)}
+                onChange={(event) => {
+                  setPicks((current) => (event.target.checked ? [...current, fact.id] : current.filter((known) => known !== fact.id)));
+                  setDirty(true);
+                }}
+                className="mt-0.5 size-5 shrink-0 cursor-pointer accent-[var(--foreground)]"
+              />
+              {fact.text}
+            </label>
+          ))}
+        </fieldset>
+      )}
       {kind === 'role' ? (
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField label={t.import.fields.employer} required value={draft.employer} onChange={(employer) => set({ employer })} />
@@ -403,20 +455,27 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
  */
 export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; renderFact: (fact: Fact) => ReactNode; empty: ReactNode }) {
   const { actions } = useApp();
+  // Labels that tell twins apart (two roles with one employer and title), for the list and the merge choice.
+  const labels = entryLabels(bank);
   const items = [
     ...bank.roles.map((role) => ({
       id: role.id,
       kind: 'role' as const,
-      name: `${role.title}, ${role.employer}`,
+      name: labels.get(role.id) ?? `${role.title}, ${role.employer}`,
     })),
     ...bank.projects.map((project) => ({
       id: project.id,
       kind: 'project' as const,
-      name: project.name,
+      name: labels.get(project.id) ?? project.name,
     })),
   ];
   const [selected, setSelected] = useState(items[0]?.id ?? '');
-  const [form, setForm] = useState<{ kind: 'add-role' | 'add-project' } | { kind: 'edit-entry' } | { kind: 'add-fact' } | { kind: 'edit-fact'; id: string } | null>(null);
+  const [form, setForm] = useState<
+    { kind: 'add-role' | 'add-project' } | { kind: 'edit-entry' } | { kind: 'add-fact' } | { kind: 'edit-fact'; id: string } | { kind: 'merge' } | { kind: 'split' } | null
+  >(null);
+  // What the last merge or split moved, in the newest data: a stale screen's count may differ (part 2c).
+  const [said, setSaid] = useState<string | null>(null);
+  const [mergeTarget, setMergeTarget] = useState('');
   const { run, busy, reason } = useEdit();
   const headingId = `${useId()}-entry`;
   // Whether the open form holds words not yet saved: switching away asks first.
@@ -427,6 +486,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   const switchTo = (next: typeof form, entry?: string): boolean => {
     if (formDirty.current && !window.confirm(w.leave)) return false;
     formDirty.current = false;
+    setSaid(null);
     setForm(next);
     if (entry !== undefined) setSelected(entry);
     return true;
@@ -444,6 +504,21 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   const project = current ? bank.projects.find((known) => known.id === current.id) : undefined;
   const count = (id: string) => bank.facts.filter((fact) => fact.parent === id).length;
 
+  // Entries this one can be merged into: the others of its kind.
+  const sameKind = current ? items.filter((item) => item.kind === current.kind && item.id !== current.id) : [];
+  // Worked out from what is offered now: a target another tab took away is never kept.
+  const target = mergeChoice(sameKind, mergeTarget);
+  const mergeNow = async () => {
+    if (!current || !target) return;
+    const reach = mergeReach(bank, current.id);
+    const apps = reach.facts > 0 ? await actions.applicationsLinking(facts.map((fact) => fact.id)) : 0;
+    if (!window.confirm(mg.confirm(current.name, target.name, shownUnder(bank, target.id), reach.facts, lostOnMerge(bank, current.id), apps))) return;
+    const result = await run((latest) => mergeEntries(latest, current.id, target.id));
+    if (result?.kind !== 'ok') return;
+    // The count is what moved in the newest data, not what this screen showed.
+    setSaid(mg.merged(result.count ?? 0, target.name));
+    closeForm(target.id);
+  };
   const removeThis = async () => {
     if (!current) return;
     const reach = entryReach(bank, current.id);
@@ -487,6 +562,9 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
           {w.addProject}
         </Button>
       </div>
+      <p role="status" className="type-small empty:hidden">
+        {said}
+      </p>
       {adding && (
         <EntryForm
           kind={form.kind === 'add-role' ? 'role' : 'project'}
@@ -524,6 +602,18 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
           <div className="flex min-w-0 flex-col gap-3">
             {form?.kind === 'edit-entry' ? (
               <EntryForm kind={current.kind} bank={bank} editing={current.id} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
+            ) : form?.kind === 'split' ? (
+              <EntryForm
+                kind={current.kind}
+                bank={bank}
+                split={{ from: current.id, name: current.name, facts }}
+                onDone={(id, count) => {
+                  setSaid(mg.splitDone(count ?? 0));
+                  closeForm(id);
+                }}
+                onCancel={() => closeForm()}
+                onDirty={onDirty}
+              />
             ) : (
               <Card className="flex flex-col gap-3">
                 <Eyebrow>{current.kind === 'role' ? e.role : e.project}</Eyebrow>
@@ -542,9 +632,56 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                   <Button icon={Pencil} onClick={() => switchTo({ kind: 'edit-entry' })}>
                     {w.edit}
                   </Button>
+                  {sameKind.length > 0 && (
+                    <Button
+                      icon={Merge}
+                      onClick={() => {
+                        if (switchTo({ kind: 'merge' })) setMergeTarget(sameKind[0]?.id ?? '');
+                      }}
+                    >
+                      {mg.mergeInto}
+                    </Button>
+                  )}
+                  {facts.length > 0 && (
+                    <Button icon={Split} onClick={() => switchTo({ kind: 'split' })}>
+                      {mg.split}
+                    </Button>
+                  )}
                   <Button icon={Trash2} variant="destructive" disabled={busy} onClick={() => void removeThis()}>
                     {w.remove}
                   </Button>
+                </div>
+              </Card>
+            )}
+            {form?.kind === 'merge' && (
+              <Card as="section" aria-labelledby={`${headingId}-merge`} className="flex flex-col gap-3">
+                <h3 id={`${headingId}-merge`} tabIndex={-1} className="type-card-title">
+                  {mg.mergeInto}
+                </h3>
+                {target ? (
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor={`${headingId}-target`} className="type-body-strong">
+                      {mg.target}
+                    </label>
+                    <Select<string>
+                      id={`${headingId}-target`}
+                      label={mg.target}
+                      value={target.id}
+                      options={sameKind.map((item) => ({ value: item.id, label: item.name }))}
+                      onChange={setMergeTarget}
+                      className="w-full"
+                    />
+                  </div>
+                ) : (
+                  <p role="status" className="max-w-[68ch] type-body">
+                    {mg.noTarget}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button icon={Merge} variant="primary" disabled={busy || !target} onClick={() => void mergeNow()}>
+                    {mg.merge}
+                  </Button>
+                  <Button onClick={() => closeForm()}>{w.cancel}</Button>
                 </div>
               </Card>
             )}

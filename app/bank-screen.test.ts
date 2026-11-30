@@ -4,9 +4,14 @@ import { sampleBank } from '@/fixtures/bank';
 import { emptyBank, readBank, writeBank, type Bank } from '@/core/bank';
 import type { FactDecision } from '@/core/bank-import';
 import type { WriteUpFile } from '@/core/write-ups';
+import { strings } from './strings';
 import {
   acceptInto,
   bankCounts,
+  entryLabels,
+  lostOnMerge,
+  mergeChoice,
+  shownUnder,
   canSettle,
   conflictKey,
   importView,
@@ -219,5 +224,51 @@ describe('remembering a settled conflict for the session', () => {
     expect(settledKey(reordered)).toBe(settledKey(conflict));
     const later = { ...conflict, options: [...conflict.options, { value: { field: 'dates' as const, start: '2024-08', end: '2025-03' }, claims: [] }] };
     expect(settledKey(later)).not.toBe(settledKey(conflict));
+  });
+});
+
+describe('what the screen names for a merge (part 2c)', () => {
+  const role = (id: string, change: Partial<Bank['roles'][number]> = {}): Bank['roles'][number] => ({ id, employer: 'Acme', title: 'Engineer', start: '2021-01', end: '2023-03', kind: 'employee', stack: [], ...change });
+  const project = (id: string, change: Partial<Bank['projects'][number]> = {}): Bank['projects'][number] => ({ id, name: 'Tide chart', tagline: '', stack: [], ...change });
+
+  it('tells twins apart: dates for roles, then the date or link for projects, then a number (R2)', () => {
+    const labels = entryLabels({
+      roles: [role('r1'), role('r2', { start: '2024-01', end: 'present' }), role('r3', { employer: 'Kettle' })],
+      projects: [project('p1', { date: '2024' }), project('p2', { link: 'https://tide.example' }), project('p3'), project('p4')],
+    });
+    expect(labels.get('r1')).toBe('Engineer, Acme (2021-01 to 2023-03)');
+    expect(labels.get('r2')).toBe('Engineer, Acme (2024-01 to now)');
+    expect(labels.get('r3')).toBe('Engineer, Kettle');
+    expect(new Set([...labels.values()]).size).toBe(labels.size);
+    expect(labels.get('p1')).toBe('Tide chart (2024)');
+    expect(labels.get('p2')).toBe('Tide chart (https://tide.example)');
+    expect([labels.get('p3'), labels.get('p4')]).toEqual(['Tide chart #1', 'Tide chart #2']);
+    // Same dates too: the number tells them apart.
+    const same = entryLabels({ roles: [role('a'), role('b')], projects: [] });
+    expect(same.get('a')).not.toBe(same.get('b'));
+  });
+
+  it('names, by value, what a merge drops, and leaves out what the source doesn\'t hold (R1)', () => {
+    const full = role('r1', { kind: 'contract', link: 'https://acme.example', stack: ['Go', 'Postgres'] });
+    const bank = { roles: [full, role('r2', { employer: 'Kettle', start: '2024-01', end: 'present' })], projects: [project('p1', { tagline: 'A chart', date: '2024', link: 'https://tide.example', source: 'https://code.example/tide', stack: ['TS'] }), project('p2')] };
+    expect(lostOnMerge(bank, 'r1')).toEqual(['2021-01 to 2023-03', 'Contract', 'https://acme.example', 'Go, Postgres']);
+    expect(lostOnMerge(bank, 'p1')).toEqual(['A chart', '2024', 'https://tide.example', 'https://code.example/tide', 'TS']);
+    expect(lostOnMerge(bank, 'p2')).toEqual([]);
+    expect(shownUnder(bank, 'r2')).toBe('Engineer, Kettle, 2024-01 to now');
+    const m = strings.bank.merge;
+    expect(m.confirm('Engineer, Acme', 'Engineer, Kettle', shownUnder(bank, 'r2'), 3, lostOnMerge(bank, 'r1'), 1)).toBe(
+      'Merge Engineer, Acme into Engineer, Kettle? Its 3 facts move there, and will show under Engineer, Kettle, 2024-01 to now. These go with it: 2021-01 to 2023-03; Contract; https://acme.example; Go, Postgres. 1 application links these facts: it stays linked. This can’t be undone.',
+    );
+    expect(m.confirm('Tide chart', 'Map', 'Map', 0, lostOnMerge(bank, 'p2'), 0)).toBe('Merge Tide chart into Map? It has no facts. This can’t be undone.');
+  });
+});
+
+describe('the entry a merge goes into, from what is offered now (review FIX)', () => {
+  const offered = [{ id: 'r1' }, { id: 'r2' }];
+  it('keeps the pick while it is offered, falls to the first when another tab took it away, and gives none when nothing is left', () => {
+    expect(mergeChoice(offered, 'r2')).toEqual({ id: 'r2' });
+    expect(mergeChoice(offered, 'r_gone')).toEqual({ id: 'r1' });
+    expect(mergeChoice(offered, '')).toEqual({ id: 'r1' });
+    expect(mergeChoice([], 'r2')).toBeNull();
   });
 });

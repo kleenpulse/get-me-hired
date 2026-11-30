@@ -51,7 +51,8 @@ export function Select<T extends string>({ value, options, onChange, label, id, 
             className,
           )}
         >
-          <Base.Value className="min-w-0 truncate" />
+          {/* The label comes from our own options, so the trigger never shows a raw value (once seen: an entry id). */}
+          <Base.Value className="min-w-0 truncate">{(selected: string) => options.find((option) => option.value === selected)?.label ?? ''}</Base.Value>
           <Base.Icon className="flex shrink-0 text-ink-2">
             <ChevronDown size={16} strokeWidth={1.75} aria-hidden />
           </Base.Icon>

@@ -1390,6 +1390,28 @@ export const strings = {
       requirementsChanged: (apps: number) =>
         `The skills of a requirement changed in ${plural(apps, 'application', 'applications')}, so the facts it suggests may differ. How well a fact backs a requirement didn’t change.`,
     },
+    merge: {
+      mergeInto: 'Merge into…',
+      merge: 'Merge',
+      split: 'Split…',
+      target: 'Merge into',
+      noTarget: 'There is no other entry of this kind to merge into.',
+      confirm: (source: string, target: string, where: string, facts: number, lost: readonly string[], apps: number) =>
+        [
+          `Merge ${source} into ${target}?`,
+          facts > 0 ? `Its ${plural(facts, 'fact moves', 'facts move')} there, and will show under ${where}.` : 'It has no facts.',
+          lost.length > 0 ? `These go with it: ${lost.join('; ')}.` : '',
+          apps > 0 ? `${plural(apps, 'application links', 'applications link')} ${facts === 1 ? 'this fact' : 'these facts'}: ${apps === 1 ? 'it stays' : 'they stay'} linked.` : '',
+          'This can’t be undone.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      merged: (count: number, target: string) => `${plural(count, 'fact', 'facts')} moved to ${target}.`,
+      splitTitle: (source: string) => `Split facts off ${source}`,
+      splitPick: 'Facts to move',
+      splitPickHelp: 'They move to the new entry below, in their order. The rest stay.',
+      splitDone: (count: number) => `${plural(count, 'fact', 'facts')} moved to the new entry.`,
+    },
     edit: {
       addRole: 'Add a role',
       addProject: 'Add a project',
