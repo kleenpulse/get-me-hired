@@ -195,11 +195,14 @@ interface Actions {
    */
   /**
    * Applies a bank edit to the newest bank. `reserved` holds the fact ids stored evidence names, for a new
-   * fact to avoid; stored evidence is brought in line with the new bank in the same save (FRD D24).
+   * fact to avoid; stored briefs are brought in line with the new bank in the same save (FRD D24).
+   * `applicationsChanged` counts applications a requirement of which changed its skills, for the screen to say.
    */
-  editBank: (change: (bank: FactBank, reserved: ReadonlySet<string>) => EditResult) => Promise<EditResult | { kind: 'not-saved' }>;
+  editBank: (change: (bank: FactBank, reserved: ReadonlySet<string>) => EditResult) => Promise<(EditResult & { applicationsChanged?: number }) | { kind: 'not-saved' }>;
   /** How many applications' evidence links any of these facts (for a delete confirm). */
   applicationsLinking: (factIds: readonly string[]) => Promise<number>;
+  /** How many applications have a requirement that names this skill (for the delete confirm). */
+  applicationsNaming: (skill: string) => Promise<number>;
   /** Applies the user's pick for a conflict to the fact bank (FR-11.7), to the newest data. */
   settleConflict: (conflict: Conflict, pick: { option: number } | { typed: ClaimValue }) => Promise<SettleResult>;
   /**
@@ -1041,7 +1044,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // Loaded with the screen that uses them, so the first page load doesn't pay for the bank's code.
       acceptSuggestion: async (entry, acceptance) => {
-        const [{ acceptInto }, { evidenceFactIds, evidenceRepair }] = await Promise.all([import('./bank-screen'), import('./evidence-repair')]);
+        const [{ acceptInto }, { evidenceFactIds, bankRepair }] = await Promise.all([import('./bank-screen'), import('./evidence-repair')]);
         const reserved = evidenceFactIds(savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords());
         // Worked out on the data React holds as it applies the change (commit), so the answer the screen
         // shows is the one that was applied, even when another tab's save landed a moment before.
@@ -1057,9 +1060,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
             return change.data;
           },
-          () => evidenceRepair(banks.before, banks.after),
+          () => bankRepair(banks.before, banks.after),
         );
         return result ?? { kind: 'invalid', problems: [strings.bank.import.notApplied] };
+      },
+
+      applicationsNaming: async (skill) => {
+        const held = savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords();
+        return held.filter((record) => record.brief?.requirements.some((requirement) => requirement.skills.includes(skill))).length;
       },
 
       applicationsLinking: async (factIds) => {
@@ -1069,8 +1077,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       editBank: async (change) => {
-        const { evidenceFactIds, evidenceRepair } = await import('./evidence-repair');
-        const reserved = evidenceFactIds(savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords());
+        const { evidenceFactIds, bankRepair, repairedRecord } = await import('./evidence-repair');
+        const held = savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords();
+        const reserved = evidenceFactIds(held);
         let result: EditResult | null = null;
         const banks: { before: FactBank | null; after: FactBank | null } = { before: null, after: null };
         const outcome = await commit(
@@ -1083,13 +1092,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             banks.after = applied.bank;
             return { ...current, bank: applied.bank };
           },
-          // Stored evidence follows the bank in the same transaction, so no record names a free id (FRD D24).
-          () => evidenceRepair(banks.before, banks.after),
+          // Stored briefs follow the bank in the same transaction: evidence, then requirements' skills (FRD D24).
+          () => bankRepair(banks.before, banks.after),
         );
         const applied = result as EditResult | null;
         if (!applied) return { kind: 'not-saved' };
         if (applied.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory') return { kind: 'not-saved' };
-        return applied;
+        if (applied.kind !== 'ok') return applied;
+        // Counted from the records as read before the save, by the same rule the save applied.
+        const { before, after } = banks;
+        const applicationsChanged = before && after ? held.filter((record) => repairedRecord(record, before, after)?.skills).length : 0;
+        return { ...applied, applicationsChanged };
       },
 
       settleConflict: async (conflict, pick) => {

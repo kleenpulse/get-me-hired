@@ -1338,7 +1338,7 @@ export const strings = {
         `${counts.noProof} no proof link`,
       ].join(' · '),
     tabsLabel: 'Parts of the bank',
-    tabs: { entries: 'Entries', person: 'Person', import: 'Import' },
+    tabs: { entries: 'Entries', person: 'Person', skills: 'Skills', import: 'Import' },
     empty: {
       title: 'Your bank is empty',
       body: 'Bring in the write-ups you keep about your work. Each list item in them becomes a fact you keep, edit or drop. Or add a role or a project by hand.',
@@ -1359,6 +1359,36 @@ export const strings = {
       proof: 'Proof',
       notForCv: 'Not for CVs',
       alwaysShow: 'Always shown',
+    },
+    skills: {
+      intro: 'The skills your facts show. A skill can have other names it is known by, like React.js for React, so a job post that uses either one finds it.',
+      addTitle: 'Add a skill',
+      none: 'Your bank has no skills yet.',
+      added: (name: string) => `${name} was added.`,
+      facts: (count: number) => plural(count, 'fact', 'facts'),
+      noProof: 'Listed, no proof',
+      rename: 'Rename',
+      newName: 'New name',
+      renameHelp: 'The old name stays as another name for this skill, so job posts that use it still find it. You can remove it below.',
+      aliases: 'Other names',
+      noAliases: 'No other names yet.',
+      newAlias: 'Another name',
+      aliasHelp: 'A name a job post might use for the same skill, like React.js.',
+      addAlias: 'Add name',
+      removeAlias: (name: string) => `Remove the name ${name}`,
+      removeConfirm: (name: string, facts: number, apps: number) =>
+        [
+          `Delete the skill ${name}?`,
+          facts > 0 ? `It’s on ${plural(facts, 'fact', 'facts')}: ${facts === 1 ? 'it stays' : 'they stay'}, without the tag.` : '',
+          apps > 0 ? `${plural(apps, 'application names', 'applications name')} it in a requirement: ${apps === 1 ? 'it' : 'they'} will stop suggesting facts for it.` : '',
+          'How well a fact backs a requirement doesn’t change.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      movedTo: (name: string, group: string) => `${name} is now under ${group}.`,
+      removed: (name: string, facts: number) => `${name} was deleted${facts > 0 ? `, and taken off ${plural(facts, 'fact', 'facts')}` : ''}.`,
+      requirementsChanged: (apps: number) =>
+        `The skills of a requirement changed in ${plural(apps, 'application', 'applications')}, so the facts it suggests may differ. How well a fact backs a requirement didn’t change.`,
     },
     edit: {
       addRole: 'Add a role',

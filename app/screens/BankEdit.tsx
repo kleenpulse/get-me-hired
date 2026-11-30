@@ -38,7 +38,7 @@ const e = t.entries;
 const w = t.edit;
 
 /** One change at a time, with the reason for a refusal, announced. */
-function useEdit() {
+export function useEdit() {
   const { actions } = useApp();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{
@@ -75,7 +75,7 @@ function useEdit() {
 }
 
 /** Asks before leaving while a form holds words not yet saved. */
-function useLeaveGuard(dirty: boolean) {
+export function useLeaveGuard(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
     const stop = setLeaveGuard(() => window.confirm(w.leave), 'bank');

@@ -32,6 +32,7 @@ import {
 } from '../bank-screen';
 import { setLeaveGuard } from '../router';
 import { EditableEntries, PersonForm } from './BankEdit';
+import { SkillsPanel } from './BankSkills';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -39,7 +40,7 @@ const t = strings.bank;
 const e = t.entries;
 const im = t.import;
 
-type Tab = 'entries' | 'person' | 'import';
+type Tab = 'entries' | 'person' | 'skills' | 'import';
 type Decision = FactDecision['kind'];
 
 interface Pending {
@@ -122,6 +123,7 @@ export function Bank() {
 
   const panels: Record<Tab, ReactNode> = {
     person: <PersonForm bank={bank} />,
+    skills: <SkillsPanel bank={bank ?? emptyBank()} />,
     entries: (
       <EditableEntries
         bank={bank ?? emptyBank()}
@@ -205,7 +207,7 @@ export function Bank() {
     ),
   };
 
-  const order: Tab[] = ['entries', 'person', 'import'];
+  const order: Tab[] = ['entries', 'person', 'skills', 'import'];
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();

@@ -31,7 +31,7 @@ import { readBank, writeBank, type Bank } from '@/core/bank';
 import { isApplicationFolder, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief, type Brief } from '@/core/brief';
-import { evidenceRepair, repairedBrief } from './evidence-repair';
+import { bankRepair, repairedRecord } from './evidence-repair';
 import { FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
@@ -779,8 +779,8 @@ export function mergeBackup(
   if ((bank === 'added' || bank === 'replaced') && incoming.bank) {
     const skip = new Set([...(apps.change.create ?? []), ...(apps.change.replace ?? [])].map((record) => record.folder));
     const before = mine ?? { facts: [] };
-    records = { ...apps.change, ...evidenceRepair(before, incoming.bank, { across: 'replace', skip }) };
-    for (const record of applicationsHeld.records) apps.summary.reset += repairedBrief(record, before, incoming.bank, { across: 'replace', skip })?.reset ?? 0;
+    records = { ...apps.change, ...bankRepair(before, incoming.bank, { across: 'replace', skip }) };
+    for (const record of applicationsHeld.records) apps.summary.reset += repairedRecord(record, before, incoming.bank, { across: 'replace', skip })?.reset ?? 0;
   }
 
   return {

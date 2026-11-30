@@ -1,0 +1,257 @@
+// The fact bank's skills, by hand (FR-11.8, FR-11.3): add, rename, other names
+// (aliases) one at a time, group, and delete. Every change goes through
+// core/bank-edit.ts and actions.editBank, which re-reads stored requirements'
+// skills in the same save; strengths are never touched, since evidence links
+// facts, not skills (FRD D24).
+
+import { CircleDashed, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { TextField } from '@/components/fields';
+import { Select } from '@/components/Select';
+import { Button, Card, Eyebrow, IconButton } from '@/components/ui';
+import { SKILL_GROUPS, type Bank as FactBank, type Skill, type SkillGroup } from '@/core/bank';
+import { addAlias, addSkill, removeAlias, removeSkill, renameSkill, setSkillGroup, skillReach } from '@/core/bank-edit';
+import { useApp } from '../state';
+import { strings } from '../strings';
+import { useEdit, useLeaveGuard } from './BankEdit';
+
+const w = strings.bank.edit;
+const s = strings.bank.skills;
+
+type Notice = (text: string | null) => void;
+
+function NewSkill({ onAdded }: { onAdded: (name: string, applicationsChanged: number) => void }) {
+  const id = useId();
+  const { run, busy, reason } = useEdit();
+  const [name, setName] = useState('');
+  const [group, setGroup] = useState<SkillGroup>('tool');
+  useLeaveGuard(name.trim() !== '');
+  const add = async () => {
+    const result = await run((current) => addSkill(current, { name, group }));
+    if (result?.kind === 'ok') {
+      onAdded(name.trim().replace(/\s+/g, ' '), (result as { applicationsChanged?: number }).applicationsChanged ?? 0);
+      setName('');
+    }
+  };
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
+      <h2 id={`${id}-title`} className="type-card-title">
+        {s.addTitle}
+      </h2>
+      <div className="flex flex-wrap items-end gap-2">
+        <TextField label={w.newSkill} value={name} onChange={setName} className="min-w-0 flex-1 basis-48" />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${id}-group`} className="type-body-strong">
+            {w.group}
+          </label>
+          <Select<SkillGroup> id={`${id}-group`} label={w.group} value={group} options={SKILL_GROUPS.map((value) => ({ value, label: w.groups[value] }))} onChange={setGroup} className="w-40" />
+        </div>
+        <Button icon={Plus} variant="primary" disabled={busy || !name.trim()} onClick={() => void add()}>
+          {w.addSkill}
+        </Button>
+      </div>
+      {reason}
+    </Card>
+  );
+}
+
+function SkillCard({
+  bank,
+  skill,
+  applicationsNaming,
+  notice,
+  focusOnMount,
+  onMoved,
+}: {
+  bank: FactBank;
+  skill: Skill;
+  applicationsNaming: (name: string) => Promise<number>;
+  /** The panel's status line: it outlives this card, which goes on a rename or a delete. */
+  notice: Notice;
+  focusOnMount: boolean;
+  /** The card is keyed by name and sits in its group's section: after a rename or a group change it is a new card. */
+  onMoved: (name: string) => void;
+}) {
+  const id = useId();
+  const { run, busy, reason } = useEdit();
+  useEffect(() => {
+    if (focusOnMount) document.getElementById(`${id}-name`)?.focus();
+  }, [focusOnMount, id]);
+  const [renaming, setRenaming] = useState(false);
+  const [newName, setNewName] = useState(skill.name);
+  const [alias, setAlias] = useState('');
+  useLeaveGuard((renaming && newName.trim() !== skill.name) || alias.trim() !== '');
+  const facts = skillReach(bank, skill.name).facts;
+
+  const after = (result: Awaited<ReturnType<typeof run>>) => {
+    const changed = result && 'applicationsChanged' in result ? (result as { applicationsChanged?: number }).applicationsChanged ?? 0 : 0;
+    notice(changed > 0 ? s.requirementsChanged(changed) : null);
+  };
+  const rename = async () => {
+    const result = await run((current) => renameSkill(current, skill.name, newName));
+    if (result?.kind === 'ok') {
+      after(result);
+      setRenaming(false);
+      // The card is keyed by name, so the renamed skill is a new card: it takes the focus.
+      onMoved(newName.trim().replace(/\s+/g, ' '));
+    }
+  };
+  const addOne = async () => {
+    const result = await run((current) => addAlias(current, skill.name, alias));
+    if (result?.kind === 'ok') {
+      setAlias('');
+      after(result);
+      document.getElementById(`${id}-aliases`)?.querySelector('input')?.focus();
+    }
+  };
+  const removeOne = async (other: string) => {
+    after(await run((current) => removeAlias(current, skill.name, other)));
+    document.getElementById(`${id}-aliases`)?.querySelector('input')?.focus();
+  };
+  const regroup = async (group: SkillGroup) => {
+    const result = await run((current) => setSkillGroup(current, skill.name, group));
+    if (result?.kind !== 'ok' || group === skill.group) return;
+    notice(s.movedTo(skill.name, w.groups[group]));
+    // The card moves to its new group's section: there it takes the focus, so the keyboard doesn't lose its place.
+    onMoved(skill.name);
+  };
+  const remove = async () => {
+    const apps = await applicationsNaming(skill.name);
+    if (!window.confirm(s.removeConfirm(skill.name, facts, apps))) return;
+    const result = await run((current) => removeSkill(current, skill.name));
+    if (result?.kind !== 'ok') return;
+    const changed = (result as { applicationsChanged?: number }).applicationsChanged ?? 0;
+    notice([s.removed(skill.name, facts), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '));
+    // On the next frame: the line is empty, and hidden, until the notice renders. The card itself is gone.
+    requestAnimationFrame(() => document.getElementById(PANEL_STATUS)?.focus());
+  };
+
+  return (
+    <Card as="article" aria-labelledby={`${id}-name`} className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 id={`${id}-name`} tabIndex={-1} className="type-card-title">
+          {skill.name}
+        </h3>
+        {facts > 0 ? (
+          <span className="text-ink-2 type-readout tabular">{s.facts(facts)}</span>
+        ) : (
+          <span className="inline-flex h-6 items-center gap-1.5 rounded-pill bg-card-nested px-2.5 type-readout">
+            <CircleDashed size={13} strokeWidth={1.75} aria-hidden />
+            {s.noProof}
+          </span>
+        )}
+      </div>
+
+      {renaming ? (
+        <div className="flex flex-col gap-2 rounded-tile bg-background p-3">
+          <TextField label={s.newName} value={newName} onChange={setNewName} help={s.renameHelp} />
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" disabled={busy} onClick={() => void rename()}>
+              {w.save}
+            </Button>
+            <Button
+              onClick={() => {
+                setRenaming(false);
+                setNewName(skill.name);
+              }}
+            >
+              {w.cancel}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <fieldset id={`${id}-aliases`} className="flex flex-col gap-2">
+        <legend className="mb-1 type-body-strong">{s.aliases}</legend>
+        {skill.aliases.length === 0 ? (
+          <p className="text-ink-2 type-small">{s.noAliases}</p>
+        ) : (
+          <ul className="flex flex-wrap gap-2">
+            {skill.aliases.map((other) => (
+              <li key={other} className="inline-flex min-h-9 items-center gap-1 rounded-pill bg-card-nested pl-3">
+                <span className="type-small">{other}</span>
+                <IconButton icon={X} label={s.removeAlias(other)} disabled={busy} onClick={() => void removeOne(other)} />
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-end gap-2">
+          <TextField label={s.newAlias} value={alias} onChange={setAlias} help={s.aliasHelp} className="min-w-0 flex-1 basis-48" />
+          <Button icon={Plus} disabled={busy || !alias.trim()} onClick={() => void addOne()}>
+            {s.addAlias}
+          </Button>
+        </div>
+      </fieldset>
+
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${id}-group`} className="type-body-strong">
+            {w.group}
+          </label>
+          <Select<SkillGroup>
+            id={`${id}-group`}
+            label={w.group}
+            value={skill.group}
+            options={SKILL_GROUPS.map((value) => ({ value, label: w.groups[value] }))}
+            onChange={(group) => void regroup(group)}
+            className="w-40"
+          />
+        </div>
+        {!renaming && (
+          <Button icon={Pencil} onClick={() => setRenaming(true)}>
+            {s.rename}
+          </Button>
+        )}
+        <Button icon={Trash2} variant="destructive" disabled={busy} onClick={() => void remove()}>
+          {w.remove}
+        </Button>
+      </div>
+      {reason}
+    </Card>
+  );
+}
+
+const PANEL_STATUS = 'bank-skills-status';
+
+/** The Skills tab: skills by group, each editable, and a form to add one. */
+export function SkillsPanel({ bank }: { bank: FactBank }) {
+  const { actions } = useApp();
+  const [notice, setNotice] = useState<string | null>(null);
+  // Which card takes the focus when it mounts. A card is keyed by its name alone: it mounts again only when it
+  // moved itself (a new name, or a new group's section), never because another card moved, so no card loses
+  // what the user typed in it.
+  const [focusName, setFocusName] = useState<string | null>(null);
+  const groups = SKILL_GROUPS.map((group) => ({ group, skills: bank.skills.filter((skill) => skill.group === group) })).filter((entry) => entry.skills.length > 0);
+  return (
+    <div className="flex flex-col gap-gutter">
+      <p className="max-w-[68ch] text-ink-2 type-body">{s.intro}</p>
+      <NewSkill onAdded={(name, changed) => setNotice([s.added(name), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '))} />
+      <p id={PANEL_STATUS} role="status" tabIndex={-1} className="type-small empty:hidden">
+        {notice}
+      </p>
+      {groups.length === 0 ? (
+        <p className="px-2 text-ink-2 type-body">{s.none}</p>
+      ) : (
+        groups.map(({ group, skills }) => (
+          <section key={group} aria-label={w.groups[group]} className="flex flex-col gap-3">
+            <Eyebrow as="h2">{w.groups[group]}</Eyebrow>
+            <div className="grid gap-3 lg:grid-cols-2">
+              {skills.map((skill) => (
+                // Keyed by name: a rename is a new card, so no stale form state carries over.
+                <SkillCard
+                  key={skill.name}
+                  bank={bank}
+                  skill={skill}
+                  applicationsNaming={actions.applicationsNaming}
+                  notice={setNotice}
+                  focusOnMount={skill.name === focusName}
+                  onMoved={setFocusName}
+                />
+              ))}
+            </div>
+          </section>
+        ))
+      )}
+    </div>
+  );
+}
