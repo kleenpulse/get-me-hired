@@ -1129,7 +1129,7 @@ export const strings = {
       judgedChanged: (reset: number, marked: number) =>
         [
           reset > 0
-            ? `How well a fact backs a requirement went back to “not decided” in ${plural(reset, 'place', 'places')}: the fact is gone, or its words changed. Check ${reset === 1 ? 'it' : 'them'} in Applications.`
+            ? `How well a fact backs a requirement went back to “not decided” in ${plural(reset, 'place', 'places')}: the fact is gone, its words changed, or the files came without a fact bank. Check ${reset === 1 ? 'it' : 'them'} in Applications.`
             : '',
           marked > 0 ? `${plural(marked, 'quote no longer matches its job post and is', 'quotes no longer match their job posts and are')} marked for you to check.` : '',
         ]
