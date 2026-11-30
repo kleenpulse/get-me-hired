@@ -3,7 +3,9 @@ import type { Bank } from './bank';
 import {
   addKnockout,
   addRequirement,
+  checkBrief,
   confirmBrief,
+  MAX_BRIEF_ITEMS,
   coverage,
   evidenceFromSkills,
   linkFact,
@@ -89,7 +91,7 @@ describe('a brief built by hand (FR-12.5, FR-12.7, AC-12.3, AC-12.5)', () => {
       kind: 'ok',
       brief: { requirements: [{ id: 'q1', kind: 'must', label: '3+ years of React and strong TypeScript', quote: '3+ years of React and strong TypeScript', skills: ['React', 'TypeScript'] }], knockouts: [] },
     });
-    expect(addRequirement(empty, POST, bank, { kind: 'must', quote: '5+ years of React' })).toEqual({ kind: 'invalid', problem: 'These words are not in the post.' });
+    expect(addRequirement(empty, POST, bank, { kind: 'must', quote: '5+ years of React' })).toEqual({ kind: 'invalid', problem: 'These words are not in the post.', code: 'not-in-post' });
   });
 
   it('names skills by whole words only', () => {
@@ -217,7 +219,7 @@ describe('what a draft or a file can\'t slip past', () => {
     expect(brief.requirements).toEqual([]);
     expect(couldNotConfirm.requirements).toHaveLength(1);
     expect(couldNotConfirm.knockouts).toHaveLength(1);
-    expect(addRequirement(empty, post, bank, { kind: 'must', quote: long })).toEqual({ kind: 'invalid', problem: 'A quote can be 1,000 characters at most. Mark a shorter part of the post.' });
+    expect(addRequirement(empty, post, bank, { kind: 'must', quote: long })).toEqual({ kind: 'invalid', problem: 'A quote can be 1,000 characters at most. Mark a shorter part of the post.', code: 'too-long' });
     expect(addKnockout(empty, post, { kind: 'years', quote: long }).kind).toBe('invalid');
     const sentence = `${'We build tide charts for small harbours and need careful people. '.repeat(4)}`.trim();
     expect(sentence.length).toBeGreaterThan(250);
@@ -235,5 +237,56 @@ describe('what a draft or a file can\'t slip past', () => {
     const evidence = evidenceFromSkills(brief, hidden);
     expect(evidence[0]?.factIds).toEqual(['f_both']);
     expect(linkFact(evidence, hidden, 'q1', 'f_ts')).toEqual({ kind: 'invalid', problem: 'This fact is marked "not for CVs", so it can\'t back a requirement.' });
+  });
+});
+
+describe('checking a brief against its post, marking rather than dropping', () => {
+  const clean: Brief = {
+    requirements: [{ id: 'q1', kind: 'must', label: '3+ years of React', quote: '3+ years of React', skills: ['React'] }],
+    knockouts: [{ kind: 'hours', quote: 'Must overlap 4 hours with Pacific Time.' }],
+  };
+
+  it('gives a brief that agrees with its post back unchanged, byte for byte', () => {
+    const { brief, marked } = checkBrief(clean, POST, bank);
+    expect(marked).toBe(0);
+    expect(writeBrief(brief)).toBe(writeBrief(clean));
+  });
+
+  it('marks a quote the post lacks, with no skills, and keeps it; finds skills again; replaces an untrue label', () => {
+    const from: Brief = {
+      requirements: [
+        { id: 'q1', kind: 'must', label: '5+ years of React', quote: '5+ years of React', skills: ['React', 'Cobol'] },
+        { id: 'q2', kind: 'must', label: '10 years of TypeScript', quote: 'strong TypeScript', skills: ['Cobol'] },
+      ],
+      knockouts: [{ kind: 'place', quote: 'Must live in Lisbon' }],
+    };
+    const { brief, marked } = checkBrief(from, POST, bank);
+    expect(marked).toBe(2);
+    expect(brief.requirements[0]).toEqual({ id: 'q1', kind: 'must', label: '5+ years of React', quote: '5+ years of React', skills: [], needsReview: true });
+    expect(brief.requirements[1]).toEqual({ id: 'q2', kind: 'must', label: 'strong TypeScript', quote: 'strong TypeScript', skills: ['TypeScript'] });
+    expect(brief.knockouts[0]).toEqual({ kind: 'place', quote: 'Must live in Lisbon', needsReview: true });
+    const read = readBrief(writeBrief(brief));
+    expect(read.kind === 'ok' && read.brief).toEqual(brief);
+  });
+
+  it('clears a mark once the post holds the quote again', () => {
+    const { brief } = checkBrief({ ...clean, requirements: [{ ...clean.requirements[0]!, needsReview: true }] }, POST, bank);
+    expect(brief.requirements[0]?.needsReview).toBeUndefined();
+  });
+
+  it('refuses a brief.json with too many items, or a mark that is not true or false, before searching anything', () => {
+    const many = { version: 1, requirements: Array.from({ length: MAX_BRIEF_ITEMS + 1 }, (_, i) => ({ id: `q${i}`, kind: 'must', label: 'x', quote: 'x', skills: [] })), knockouts: [] };
+    expect(readBrief(JSON.stringify(many)).kind).toBe('invalid');
+    const odd = { version: 1, requirements: [{ id: 'q1', kind: 'must', label: 'x', quote: 'x', skills: [], needsReview: 'yes' }], knockouts: [] };
+    expect(readBrief(JSON.stringify(odd))).toEqual({ kind: 'invalid', problems: ['brief.requirements[0].needsReview: must be true or false'] });
+  });
+});
+
+describe('a brief.json read with care', () => {
+  it('refuses two requirements with one id, and a text field past its cap', () => {
+    const twice = { version: 1, requirements: [{ id: 'q1', kind: 'must', label: 'a', quote: 'a', skills: [] }, { id: 'q1', kind: 'nice', label: 'b', quote: 'b', skills: [] }], knockouts: [] };
+    expect(readBrief(JSON.stringify(twice))).toEqual({ kind: 'invalid', problems: ['brief.requirements[1].id: "q1" is used twice'] });
+    const long = { version: 1, requirements: [{ id: 'q1', kind: 'must', label: 'x'.repeat(10_001), quote: 'a', skills: [] }], knockouts: [] };
+    expect(readBrief(JSON.stringify(long)).kind).toBe('invalid');
   });
 });

@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sampleBank } from '@/fixtures/bank';
 import { fakeIndexedDb } from '@/fixtures/idb';
 import type { Posting } from '@/core/posting';
+import type { Brief } from '@/core/brief';
+import { applyInMemory, editInMemory } from './memory-records';
+import { TabSync } from './tab-sync';
 import { emptyData, FORMAT_VERSION, type AppData } from './data';
 import { newPassphrase, sealKeys } from '@/core/key-crypto';
-import { loadApplicationRecord, loadApplicationRecords, loadData, loadSavedState, loadKeyRecord, loadKeys, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
+import { loadApplicationRecord, loadApplicationRecords, loadData, loadSavedState, saveRecordEdits, StaleRecordError, loadKeyRecord, loadKeys, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
 
 /** A stand-in for `indexedDB.open` that fails the way a blocking browser does. */
 function failingOpen(error: DOMException): Pick<IDBFactory, 'open'> {
@@ -246,7 +249,7 @@ describe('application records, saved with the data (FRD D24)', () => {
       [recordKey('a')]: { folder: 'a', posting: posting('Jane'), writtenAt: 2 },
       [recordKey('b')]: { folder: 'b', posting: posting('Other'), writtenAt: 5 },
     });
-    await saveData(emptyData(), 1, { each: (record) => (record.posting.text === 'Jane' ? posting('(removed)') : null) });
+    await saveData(emptyData(), 1, { each: (record) => (record.posting.text === 'Jane' ? { posting: posting('(removed)') } : null) });
     expect(idb.records.get(recordKey('a'))).toMatchObject({ posting: { text: '(removed)' }, writtenAt: 3 });
     expect(idb.records.get(recordKey('b'))).toMatchObject({ posting: { text: 'Other' }, writtenAt: 5 });
   });
@@ -277,5 +280,88 @@ describe('reading what is saved for a backup (one read)', () => {
     expect(saved.records.map((record) => record.folder)).toEqual(['a']);
     idb.records.set('data', { ...emptyData(), formatVersion: FORMAT_VERSION + 1 });
     await expect(loadSavedState()).rejects.toBeInstanceOf(NewerDataError);
+  });
+});
+
+describe('a brief saved on its own (the record-only path, FRD D24)', () => {
+  const FOLDER = '2026-11-30-acme-engineer';
+  const post = { link: '', source: 'paste' as const, receivedAt: '2026-11-30T09:00:00.000Z', text: 'We need 3+ years of React.' };
+  const brief = (label: string): Brief => ({ requirements: [{ id: 'q1', kind: 'must', label, quote: '3+ years of React', skills: [] }], knockouts: [] });
+  const setUp = (data: Record<string, unknown> = { ...emptyData(), formatVersion: 2, revision: 1 }) => {
+    const idb = fakeIndexedDb({ data, [recordKey(FOLDER)]: { folder: FOLDER, posting: post, writtenAt: 1 } });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    return idb;
+  };
+
+  it('(a) refuses a save over a copy another tab changed since, and keeps that tab\'s brief', async () => {
+    const idb = setUp();
+    // Both tabs read the record at writtenAt 1; tab B saves first.
+    await saveRecordEdits([{ folder: FOLDER, readAt: 1, brief: brief('Tab B') }]);
+    await expect(saveRecordEdits([{ folder: FOLDER, readAt: 1, brief: brief('Tab A') }])).rejects.toBeInstanceOf(StaleRecordError);
+    expect(idb.records.get(recordKey(FOLDER))).toMatchObject({ brief: brief('Tab B'), writtenAt: 2 });
+  });
+
+  it('(b) lands after 20 saves of the data from another tab, since it reads no data revision', async () => {
+    const idb = setUp();
+    for (let revision = 1; revision <= 20; revision++) await saveData({ ...emptyData(), huntInProgress: null }, revision);
+    await saveRecordEdits([{ folder: FOLDER, readAt: 1, brief: brief('Mine') }]);
+    expect(idb.records.get(recordKey(FOLDER))).toMatchObject({ brief: brief('Mine'), writtenAt: 2 });
+    expect(idb.records.get('data')).toMatchObject({ revision: 21 });
+  });
+
+  it('(c) refuses a save over a copy read before an erasure, and keeps the scrubbed one', async () => {
+    const idb = setUp();
+    await saveData(emptyData(), 1, { each: () => ({ brief: brief('(removed)') }) });
+    await expect(saveRecordEdits([{ folder: FOLDER, readAt: 1, brief: brief('Jane Doe') }])).rejects.toBeInstanceOf(StaleRecordError);
+    expect(idb.records.get(recordKey(FOLDER))).toMatchObject({ brief: brief('(removed)'), writtenAt: 2 });
+  });
+
+  it('(d) refuses a save after Delete everything, and never brings the record back', async () => {
+    const idb = setUp();
+    idb.records.clear();
+    await expect(saveRecordEdits([{ folder: FOLDER, readAt: 1, brief: brief('Mine') }])).rejects.toBeInstanceOf(StaleRecordError);
+    expect(idb.records.size).toBe(0);
+  });
+
+  it('(e) refuses a save over data in a newer format: the newer event fires once, nothing is written', async () => {
+    const idb = setUp({ ...emptyData(), formatVersion: FORMAT_VERSION + 1, revision: 5 });
+    let newer = 0;
+    const sync = new TabSync({ load: loadData, save: saveData, saveRecords: saveRecordEdits }, { replace: () => {}, dropped: () => {}, newer: () => (newer += 1) });
+    expect(await sync.writeRecords([{ folder: FOLDER, readAt: 1, brief: brief('Mine') }])).toBe('newer');
+    expect(await sync.writeRecords([{ folder: FOLDER, readAt: 1, brief: brief('Again') }])).toBe('newer');
+    expect(newer).toBe(1);
+    expect(idb.records.get(recordKey(FOLDER))).toEqual({ folder: FOLDER, posting: post, writtenAt: 1 });
+  });
+
+  it('in memory, with saving off, by the same rule', () => {
+    const records = new Map([[FOLDER, { folder: FOLDER, posting: post, writtenAt: 1 }]]);
+    expect(editInMemory(records, [{ folder: FOLDER, readAt: 1, brief: brief('Mine') }])).toBe(true);
+    expect(editInMemory(records, [{ folder: FOLDER, readAt: 1, brief: brief('Stale') }])).toBe(false);
+    expect(editInMemory(records, [{ folder: 'gone', readAt: 1, brief: brief('Gone') }])).toBe(false);
+    expect(records.get(FOLDER)).toMatchObject({ brief: brief('Mine'), writtenAt: 2 });
+  });
+});
+
+describe('a backup replace built on a record that has moved since (FIX 2)', () => {
+  it('is refused when a brief was saved on its own in between, and the newer brief stays', async () => {
+    const FOLDER = '2026-11-30-acme-engineer';
+    const post = { link: '', source: 'paste' as const, receivedAt: '2026-11-30T09:00:00.000Z', text: 'We need 3+ years of React.' };
+    const brief = (label: string): Brief => ({ requirements: [{ id: 'q1', kind: 'must', label, quote: '3+ years of React', skills: [] }], knockouts: [] });
+    const idb = fakeIndexedDb({ data: { ...emptyData(), formatVersion: 2, revision: 1 }, [recordKey(FOLDER)]: { folder: FOLDER, posting: post, brief: brief('v1'), writtenAt: 1 } });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    // The import read the held record at writtenAt 1; then another tab saved the brief on its own.
+    await saveRecordEdits([{ folder: FOLDER, readAt: 1, brief: brief('v2') }]);
+    await expect(saveData(emptyData(), 1, { replace: [{ folder: FOLDER, posting: { ...post, text: 'A new post.' }, brief: brief('v1'), writtenAt: 1 }] })).rejects.toBeInstanceOf(StaleDataError);
+    expect(idb.records.get(recordKey(FOLDER))).toMatchObject({ brief: brief('v2'), writtenAt: 2, posting: post });
+  });
+
+  it('in memory too', () => {
+    const FOLDER = 'f';
+    const post = { link: '', source: 'paste' as const, receivedAt: '2026-11-30T09:00:00.000Z', text: 'x' };
+    const records = new Map([[FOLDER, { folder: FOLDER, posting: post, writtenAt: 2 }]]);
+    expect(applyInMemory(records, { replace: [{ folder: FOLDER, posting: { ...post, text: 'y' }, writtenAt: 1 }] })).toBe(false);
+    expect(records.get(FOLDER)?.posting.text).toBe('x');
   });
 });

@@ -6,11 +6,12 @@
 // is shown as text, never as markup, and its link becomes a link only through
 // webAddress. Nothing here is sent anywhere.
 
-import { ArrowRight, ArrowLeft, Check, Circle, CircleDot, FileText, Info, Minus, Plus } from 'lucide-react';
+import { ArrowRight, ArrowLeft, Check, Circle, CircleDot, FileText, Info, Minus, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
-import { Banner, Button, Card, cx, EmptyState, Eyebrow, IconTile, Reason } from '@/components/ui';
+import { Banner, Button, Card, cx, EmptyState, Eyebrow, IconButton, IconTile, Reason } from '@/components/ui';
+import { addKnockout, addRequirement, KNOCKOUT_KINDS, REQUIREMENT_KINDS, type Brief, type KnockoutKind, type RequirementKind } from '@/core/brief';
 import {
   APPLICATION_MOVES,
   APPLICATION_STATUSES,
@@ -422,16 +423,22 @@ function OpenApplication({
   onBack: () => void;
   onMoved: (message: string) => void;
 }) {
-  const { actions } = useApp();
+  const { actions, recordsTick } = useApp();
   const [record, setRecord] = useState<ApplicationRecord | null | 'loading'>('loading');
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
   const folder = application?.row.folder ?? '';
+  const postRef = useRef<HTMLDivElement>(null);
+  // Bumped to read the record again: after another tab saved it, or after this tab's save was refused.
+  const [reads, setReads] = useState(0);
+  const shownFolder = useRef('');
 
   useEffect(() => {
     let active = true;
     if (!folder) return;
-    setRecord('loading');
+    // "Loading" only for another application; a read again keeps what is on screen until the new copy arrives.
+    if (shownFolder.current !== folder) setRecord('loading');
+    shownFolder.current = folder;
     actions.readApplication(folder).then(
       (found) => active && setRecord(found),
       () => active && setRecord(null),
@@ -439,7 +446,7 @@ function OpenApplication({
     return () => {
       active = false;
     };
-  }, [actions, folder]);
+  }, [actions, folder, recordsTick, reads]);
 
   if (!application) {
     return (
@@ -511,14 +518,17 @@ function OpenApplication({
         ) : record === null ? (
           <p className="text-ink-2 type-body">{t.open.noPost}</p>
         ) : (
-          <Post record={record} />
+          <Post record={record} textRef={postRef} />
         )}
       </Card>
+      {record !== 'loading' && record !== null && (
+        <BriefCard record={record} postRef={postRef} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
+      )}
     </div>
   );
 }
 
-function Post({ record }: { record: ApplicationRecord }) {
+function Post({ record, textRef }: { record: ApplicationRecord; textRef: React.RefObject<HTMLDivElement | null> }) {
   const { posting } = record;
   const href = posting.link ? webAddress(posting.link) : null;
   const received = new Date(posting.receivedAt);
@@ -545,7 +555,217 @@ function Post({ record }: { record: ApplicationRecord }) {
         <p className="max-w-[68ch] text-ink-2 type-small">{t.open.asReceived}</p>
       )}
       {/* The post is data: shown as text, never as markup (NFR-4). */}
-      <div className="max-h-[60vh] overflow-y-auto rounded-tile bg-card-nested p-4 whitespace-pre-wrap break-words type-body">{posting.text}</div>
+      <div ref={textRef} className="max-h-[60vh] overflow-y-auto rounded-tile bg-card-nested p-4 whitespace-pre-wrap break-words type-body">
+        {posting.text}
+      </div>
     </>
+  );
+}
+
+type MarkKind = RequirementKind | KnockoutKind;
+const MARK_KINDS: readonly MarkKind[] = [...REQUIREMENT_KINDS, ...KNOCKOUT_KINDS];
+const isRequirementKind = (kind: MarkKind): kind is RequirementKind => (REQUIREMENT_KINDS as readonly string[]).includes(kind);
+
+/**
+ * The brief by hand (FR-12.5, FR-12.7, AC-12.3): the user marks words from the
+ * post as a requirement or a knockout. Every quote must be in the post
+ * (quoteInPost), and is shown as text. Saved on its own over the copy read
+ * (saveBrief): when another tab changed the application since, nothing is
+ * saved, the record is read again, and what was typed stays in the box.
+ */
+function BriefCard({
+  record,
+  postRef,
+  onRecord,
+  onReload,
+}: {
+  record: ApplicationRecord;
+  postRef: React.RefObject<HTMLDivElement | null>;
+  onRecord: (record: ApplicationRecord) => void;
+  onReload: () => void;
+}) {
+  const { data, actions } = useApp();
+  const b = t.brief;
+  const id = useId();
+  const brief = record.brief ?? { requirements: [], knockouts: [] };
+  const [quote, setQuote] = useState('');
+  const [kind, setKind] = useState<MarkKind>('must');
+  const [label, setLabel] = useState('');
+  const [problem, setProblem] = useState<{ text: string; attempt: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const refuse = (text: string) => setProblem((current) => ({ text, attempt: (current?.attempt ?? 0) + 1 }));
+  const skills = { skills: data.bank?.skills ?? [] };
+
+  // Words typed but not yet added are lost if the user leaves, so ask first.
+  useEffect(() => {
+    if (!quote.trim() && !label.trim()) return;
+    const stop = setLeaveGuard(() => window.confirm(b.leave), 'applications');
+    const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      stop();
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }, [quote, label, b.leave]);
+
+  const save = async (next: Brief): Promise<boolean> => {
+    if (working.current) return false;
+    working.current = true;
+    setBusy(true);
+    const result = await actions.saveBrief(record.folder, record.writtenAt, next).finally(() => {
+      working.current = false;
+      setBusy(false);
+    });
+    if (result.outcome === 'saved') {
+      onRecord({ ...record, brief: next, writtenAt: result.writtenAt });
+      setProblem(null);
+      return true;
+    }
+    if (result.outcome === 'stale') {
+      onReload();
+      refuse(b.stale);
+    } else if (result.outcome === 'failed') refuse(b.failed);
+    return false;
+  };
+
+  const takeSelection = () => {
+    const selection = window.getSelection();
+    const post = postRef.current;
+    if (!selection || selection.isCollapsed || !post || !post.contains(selection.anchorNode) || !post.contains(selection.focusNode)) return refuse(b.selectFirst);
+    setQuote(selection.toString());
+    setProblem(null);
+  };
+
+  const add = async () => {
+    if (!quote.trim()) return refuse(b.quoteFirst);
+    const change = isRequirementKind(kind)
+      ? addRequirement(brief, record.posting.text, skills, { kind, quote, label })
+      : addKnockout(brief, record.posting.text, { kind, quote });
+    if (change.kind !== 'ok') return refuse(change.code === 'not-in-post' ? b.notInPost : change.problem);
+    if (await save(change.brief)) {
+      setQuote('');
+      setLabel('');
+    }
+  };
+
+  const remove = (which: 'requirements' | 'knockouts', index: number) =>
+    void save({ ...brief, [which]: brief[which].filter((_, at) => at !== index) });
+
+  const item = (key: string, kindWord: string, text: string, quoteText: string, needsReview: boolean | undefined, onRemove: () => void, extra?: React.ReactNode) => (
+    <li key={key} className={cx('flex flex-col gap-2 rounded-tile p-4', needsReview ? 'on-tint bg-tint-peach' : 'bg-background')}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-ink-2 type-eyebrow">{kindWord}</span>
+          <span className="break-words type-body-strong">{text}</span>
+          {/* The post's own words, as text: a quote is data, never markup. */}
+          <q className="break-words text-ink-2 type-small">{quoteText}</q>
+        </div>
+        <IconButton icon={X} label={b.remove(text)} disabled={busy} onClick={onRemove} />
+      </div>
+      {extra}
+      {needsReview && (
+        <p className="flex items-start gap-1.5 type-small">
+          <Info size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
+          {b.needsReview}
+        </p>
+      )}
+    </li>
+  );
+
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 id={`${id}-title`} className="type-card-title">
+          {b.title}
+        </h2>
+        <p className="max-w-[68ch] text-ink-2 type-body">{b.intro}</p>
+      </div>
+
+      {brief.requirements.length + brief.knockouts.length === 0 ? (
+        <p className="text-ink-2 type-body">{b.empty}</p>
+      ) : (
+        <>
+          {brief.knockouts.length > 0 && (
+            <ul aria-label={b.knockouts} className="flex flex-col gap-2">
+              {brief.knockouts.map((knockout, index) =>
+                item(`k${index}`, b.knockoutWord, b.knockoutKinds[knockout.kind], knockout.quote, knockout.needsReview, () => remove('knockouts', index)),
+              )}
+            </ul>
+          )}
+          {brief.requirements.length > 0 && (
+            <ul aria-label={b.requirements} className="flex flex-col gap-2">
+              {brief.requirements.map((requirement, index) =>
+                item(
+                  requirement.id,
+                  b.requirementKinds[requirement.kind],
+                  requirement.label,
+                  requirement.quote,
+                  requirement.needsReview,
+                  () => remove('requirements', index),
+                  requirement.skills.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {requirement.skills.map((skill) => (
+                        <span key={skill} className="inline-flex h-7 items-center rounded-pill bg-card-nested px-3 type-small">
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                  ) : undefined,
+                ),
+              )}
+            </ul>
+          )}
+        </>
+      )}
+
+      <div className="flex flex-col gap-3 rounded-tile bg-background p-4">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${id}-quote`} className="type-body-strong">
+            {b.quote}
+          </label>
+          <textarea
+            id={`${id}-quote`}
+            value={quote}
+            rows={3}
+            onChange={(event) => setQuote(event.target.value)}
+            aria-describedby={`${id}-quote-help`}
+            className={cx(INPUT, 'min-h-20 rounded-tile py-2')}
+          />
+          <p id={`${id}-quote-help`} className="max-w-[68ch] text-ink-2 type-small">
+            {b.quoteHelp}
+          </p>
+          <div>
+            <Button onClick={takeSelection}>{b.useSelection}</Button>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={`${id}-kind`} className="type-body-strong">
+              {b.kind}
+            </label>
+            <Select<MarkKind>
+              id={`${id}-kind`}
+              label={b.kind}
+              value={kind}
+              options={MARK_KINDS.map((value) => ({ value, label: isRequirementKind(value) ? b.requirementKinds[value] : `${b.knockoutWord}: ${b.knockoutKinds[value]}` }))}
+              onChange={setKind}
+              className="w-full"
+            />
+          </div>
+          {isRequirementKind(kind) && <TextField label={b.label} help={b.labelHelp} value={label} onChange={setLabel} />}
+        </div>
+        {problem && (
+          <Reason key={problem.attempt} alert>
+            {problem.text}
+          </Reason>
+        )}
+        <div>
+          <Button icon={Plus} disabled={busy} onClick={() => void add()}>
+            {b.add}
+          </Button>
+        </div>
+      </div>
+    </Card>
   );
 }

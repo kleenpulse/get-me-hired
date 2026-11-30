@@ -288,10 +288,10 @@ describe('deleting a person from the applications (FR-9.5, AC-9.5, FRD D24)', ()
     const each = postingErasure(data, BANANA.key, 0, 'Ana', '2026-12-01');
     expect(each).not.toBeNull();
     const mine = each!(record(tied.row.folder, 'Write to Ana at ana@bananalabs.example. Banana Labs ships weekly.'));
-    expect(mine?.text).toBe('Write to (removed) at (removed). Banana Labs ships weekly.');
-    expect(mine?.changed).toEqual({ count: 1, on: '2026-12-01' });
+    expect(mine?.posting?.text).toBe('Write to (removed) at (removed). Banana Labs ships weekly.');
+    expect(mine?.posting?.changed).toEqual({ count: 1, on: '2026-12-01' });
     const theirs = each!(record(unrelated.row.folder, 'Ana runs Other Co. Mail ana@bananalabs.example.'));
-    expect(theirs?.text).toBe('Ana runs Other Co. Mail (removed).');
+    expect(theirs?.posting?.text).toBe('Ana runs Other Co. Mail (removed).');
     expect(each!(record(unrelated.row.folder, 'Nothing about her here at all.'))).toBeNull();
   });
 
@@ -300,7 +300,7 @@ describe('deleting a person from the applications (FR-9.5, AC-9.5, FRD D24)', ()
     expect(erased.applications?.[0]?.row.posting_url).toBe('https://jobs.example/apply?ref=(removed)');
     const each = postingErasure(data, BANANA.key, 0, 'Ana', '2026-12-01')!;
     const post = each(record(tied.row.folder, 'A post with a link.', tied.row.posting_url));
-    expect(post?.link).toBe(erased.applications?.[0]?.row.posting_url);
+    expect(post?.posting?.link).toBe(erased.applications?.[0]?.row.posting_url);
     expect(JSON.stringify(erased.applications)).not.toContain('ana@bananalabs.example');
   });
 
@@ -309,7 +309,7 @@ describe('deleting a person from the applications (FR-9.5, AC-9.5, FRD D24)', ()
     const quillApp = application('Quillstack', '2026-11-30-quillstack-engineer', { lead_source_url: 'https://news.ycombinator.com/item?id=9' });
     const withQuill: AppData = { ...emptyData(), leads: [quill], applications: [quillApp] };
     const each = postingErasure(withQuill, quill.key, 0, 'quillstack', '2026-12-01')!;
-    expect(each(record(quillApp.row.folder, 'quillstack is hiring. Write to jobs@quillstack.example.'))?.text).toBe('quillstack is hiring. Write to (removed).');
+    expect(each(record(quillApp.row.folder, 'quillstack is hiring. Write to jobs@quillstack.example.'))?.posting?.text).toBe('quillstack is hiring. Write to (removed).');
     expect(each(record(quillApp.row.folder, 'quillstack is hiring.'))).toBeNull();
   });
 

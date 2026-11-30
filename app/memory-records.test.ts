@@ -24,7 +24,7 @@ describe('records kept in memory when nothing can be stored (FRD D24)', () => {
       ['a', { folder: 'a', posting: posting('Jane'), writtenAt: 1 }],
       ['b', { folder: 'b', posting: posting('Other'), writtenAt: 1 }],
     ]);
-    applyInMemory(records, { replace: [{ folder: 'b', posting: posting('Backup') }], each: (record) => (record.posting.text === 'Jane' ? posting('(removed)') : null) });
+    applyInMemory(records, { replace: [{ folder: 'b', posting: posting('Backup') }], each: (record) => (record.posting.text === 'Jane' ? { posting: posting('(removed)') } : null) });
     expect(records.get('a')).toMatchObject({ posting: { text: '(removed)' }, writtenAt: 2 });
     expect(records.get('b')).toMatchObject({ posting: { text: 'Backup' }, writtenAt: 2 });
   });
