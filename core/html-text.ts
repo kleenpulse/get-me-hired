@@ -56,6 +56,11 @@ const BLOCK = /^(p|div|section|article|header|footer|h[1-6]|ul|ol|table|tr|block
 const INSIDE = `(?:[^<>"']|"[^"<]*"|'[^'<]*')*`;
 const LIST_ITEM = new RegExp(`<li\\b${INSIDE}>`, 'gi');
 const ANY_TAG = new RegExp(`<\\/?([a-z][a-z0-9]*)\\b${INSIDE}>`, 'gi');
+// A second pass for tags the first refused because their quotes don't pair up ("<a title=don't>"): read to
+// the first ">", which can't cross a "<" either, so no tag is left standing in the text.
+const LIST_ITEM_PLAIN = /<li\b[^<>]*>/gi;
+const ANY_TAG_PLAIN = /<\/?([a-z][a-z0-9]*)\b[^<>]*>/gi;
+const tagBreak = (_tag: string, name: string) => (BLOCK.test(name) || name.toLowerCase() === 'li' ? '\n' : '');
 
 /** HTML as plain text: paragraphs and headings on their own lines, list items as "- ", nothing that is markup. */
 export function htmlToText(html: string): string {
@@ -68,7 +73,9 @@ export function htmlToText(html: string): string {
     .replace(/<\/li\s*>/gi, '')
     // A table cell ends with a space, so two cells don't run into one word.
     .replace(/<\/t[dh]\s*>/gi, ' ')
-    .replace(ANY_TAG, (_tag, name: string) => (BLOCK.test(name) || name.toLowerCase() === 'li' ? '\n' : ''))
+    .replace(ANY_TAG, tagBreak)
+    .replace(LIST_ITEM_PLAIN, '\n- ')
+    .replace(ANY_TAG_PLAIN, tagBreak)
     // A "<" that never closed into a tag, up to the end, can't be markup any more.
     .replace(/<[a-z!/?][^<>]*$/i, '');
   text = decodeEntities(text);
