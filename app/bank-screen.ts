@@ -117,8 +117,8 @@ export function bankCounts(bank: Bank | null): BankCounts {
 export type BankChange<T> = { data: AppData; result: T };
 
 /** Adds a suggested entry to the bank in `data`, as the user decided. On a problem, `data` comes back as it was. */
-export function acceptInto(data: AppData, entry: SuggestedEntry, acceptance: Acceptance): BankChange<AcceptResult> {
-  const result = acceptSuggestion(data.bank ?? emptyBank(), entry, acceptance);
+export function acceptInto(data: AppData, entry: SuggestedEntry, acceptance: Acceptance, reserved: ReadonlySet<string> = new Set()): BankChange<AcceptResult> {
+  const result = acceptSuggestion(data.bank ?? emptyBank(), entry, acceptance, reserved);
   return { data: result.kind === 'ok' ? { ...data, bank: result.bank } : data, result };
 }
 

@@ -1,0 +1,271 @@
+import { describe, expect, it } from 'vitest';
+import { sampleBank } from '@/fixtures/bank';
+import { emptyBank, readBank, writeBank, type Bank } from './bank';
+import {
+  addFact,
+  addProject,
+  addRole,
+  addSkill,
+  editFact,
+  editRole,
+  entryReach,
+  factReach,
+  moveFact,
+  numbersOf,
+  removeEntry,
+  removeFact,
+  roleTwice,
+  updatePerson,
+  type EditResult,
+} from './bank-edit';
+import { acceptSuggestion } from './bank-import';
+import { coverage, evidenceAfterBankChange, evidenceFromSkills, resolveEvidence } from './brief';
+
+const ok = (result: EditResult): Bank => {
+  if (result.kind !== 'ok') throw new Error(result.problem);
+  return result.bank;
+};
+const role = { employer: 'Tidewater', title: 'Engineer', start: '2023-01', end: 'present', kind: 'employee' as const, stack: ['Go'] };
+
+describe('editing a fact (FR-11.8)', () => {
+  const bank = sampleBank();
+
+  it('works the numbers out from the words, never as typed', () => {
+    const next = ok(editFact(bank, 'f_acme-checkout', { text: 'Rebuilt the checkout in Next.js; failed payments fell by 18%.', skills: ['Next.js'] }));
+    expect(next.facts.find((fact) => fact.id === 'f_acme-checkout')?.numbers).toEqual(['18']);
+    expect(numbersOf('Cut 1.8 MB to 240 KB.')).toEqual(['1.8', '240']);
+  });
+
+  it('keeps its source for a reword with the same numbers, and makes it the user\'s own when a number changes or goes (FIX 1)', () => {
+    const reworded = ok(editFact(bank, 'f_acme-checkout', { text: 'Rebuilt the Next.js checkout, and failed payments fell by 18%.', skills: [] }));
+    expect(reworded.facts.find((fact) => fact.id === 'f_acme-checkout')?.from).toEqual({ kind: 'portfolio', ref: 'write-ups/acme-checkout.md' });
+    const changed = ok(editFact(bank, 'f_acme-checkout', { text: 'Rebuilt the checkout, and failed payments fell by 28%.', skills: [] }));
+    expect(changed.facts.find((fact) => fact.id === 'f_acme-checkout')?.from).toEqual({ kind: 'self', ref: 'typed in the app' });
+    const gone = ok(editFact(bank, 'f_acme-checkout', { text: 'Rebuilt the checkout, and failed payments fell.', skills: [] }));
+    expect(gone.facts.find((fact) => fact.id === 'f_acme-checkout')?.from.kind).toBe('self');
+  });
+
+  it('keeps its text on one line, never empty, and refuses both flags at once', () => {
+    const folded = ok(editFact(bank, 'f_acme-checkout', { text: '  Rebuilt   the\ncheckout ', skills: [] }));
+    expect(folded.facts.find((fact) => fact.id === 'f_acme-checkout')?.text).toBe('Rebuilt the checkout');
+    expect(editFact(bank, 'f_acme-checkout', { text: '   ', skills: [] })).toMatchObject({ kind: 'invalid', code: 'empty' });
+    expect(editFact(bank, 'f_acme-checkout', { text: 'x', skills: [], notForCv: true, alwaysShow: true })).toMatchObject({ kind: 'invalid', code: 'both-flags' });
+  });
+
+  it('tags only skills the bank holds, and keeps each skill\'s facts in step both ways', () => {
+    expect(editFact(bank, 'f_acme-checkout', { text: 'x', skills: ['Cobol'] })).toMatchObject({ kind: 'invalid', code: 'unknown-skill' });
+    const next = ok(editFact(bank, 'f_acme-checkout', { text: 'Rebuilt the checkout in React.', skills: ['react.js'] }));
+    expect(next.facts.find((fact) => fact.id === 'f_acme-checkout')?.skills).toEqual(['React']);
+    expect(next.skills.find((skill) => skill.name === 'React')?.factIds).toContain('f_acme-checkout');
+    expect(next.skills.find((skill) => skill.name === 'Next.js')?.factIds).not.toContain('f_acme-checkout');
+  });
+
+  it('refuses a proof that is not a web address', () => {
+    expect(editFact(bank, 'f_acme-checkout', { text: 'x', skills: [], proof: 'javascript:alert(1)' })).toMatchObject({ kind: 'invalid', code: 'not-a-link' });
+  });
+});
+
+describe('the import\'s own Edit, under the same rule (FIX 1)', () => {
+  it('keeps the file as the source for a reword, and makes an edit that changes a number the user\'s own', () => {
+    const entry = { file: 'write-ups/x.md', title: 'X', link: '', date: '', stack: [], dates: [], facts: [{ text: 'Cut load time by 40%.', heading: '', numbers: [], dates: [] }] };
+    const target = { kind: 'project' as const, name: 'X', stack: [] };
+    const reword = acceptSuggestion(emptyBank(), entry, { target, facts: [{ kind: 'edit', text: 'Cut the load time by 40%.' }] });
+    const changed = acceptSuggestion(emptyBank(), entry, { target, facts: [{ kind: 'edit', text: 'Cut load time by 45%.' }] });
+    expect(reword.kind === 'ok' && reword.bank.facts[0]?.from).toEqual({ kind: 'portfolio', ref: 'write-ups/x.md' });
+    expect(changed.kind === 'ok' && changed.bank.facts[0]?.from).toEqual({ kind: 'self', ref: 'typed in the app' });
+  });
+});
+
+describe('roles, projects and skills', () => {
+  it('starts a bank by hand: a role, a skill, a tagged fact, and evidence by skill can link it (FIX 2)', () => {
+    let bank = ok(addRole(emptyBank(), role));
+    bank = ok(addSkill(bank, { name: 'Go', group: 'language' }));
+    const roleId = bank.roles[0]!.id;
+    bank = ok(addFact(bank, roleId, { text: 'Wrote the tide service in Go.', skills: ['go'] }));
+    const fact = bank.facts[0]!;
+    expect(fact.from).toEqual({ kind: 'self', ref: 'typed in the app' });
+    expect(bank.skills[0]?.factIds).toEqual([fact.id]);
+    const evidence = evidenceFromSkills({ requirements: [{ id: 'q1', kind: 'must', label: 'Go', quote: 'Go', skills: ['Go'] }], knockouts: [] }, bank);
+    expect(evidence[0]?.factIds).toEqual([fact.id]);
+  });
+
+  it('refuses a skill whose name is already a name or alias, case and spacing aside', () => {
+    const bank = sampleBank();
+    expect(addSkill(bank, { name: '  react  ', group: 'framework' })).toMatchObject({ kind: 'invalid', code: 'skill-taken' });
+    expect(addSkill(bank, { name: 'REACTJS', group: 'framework' })).toMatchObject({ kind: 'invalid', code: 'skill-taken' });
+  });
+
+  it('checks months: real ones, an end not before its start (equal is fine), "present" only as the end', () => {
+    expect(addRole(emptyBank(), { ...role, start: '2023-13' })).toMatchObject({ code: 'not-a-month' });
+    expect(addRole(emptyBank(), { ...role, start: 'present' })).toMatchObject({ code: 'not-a-month' });
+    expect(addRole(emptyBank(), { ...role, start: '2023-05', end: '2023-04' })).toMatchObject({ code: 'end-before-start' });
+    expect(addRole(emptyBank(), { ...role, start: '2023-05', end: '2023-05' }).kind).toBe('ok');
+  });
+
+  it('warns, never refuses, on a role with the employer and title the bank already holds', () => {
+    const bank = ok(addRole(emptyBank(), role));
+    expect(roleTwice(bank, { employer: ' tidewater ', title: 'ENGINEER' })).toBe(true);
+    const twice = ok(addRole(bank, role));
+    expect(twice.roles.map((item) => item.id)).toEqual(['r_tidewater', 'r_tidewater-2']);
+    expect(ok(editRole(twice, 'r_tidewater', { ...role, title: 'Lead engineer' })).roles[0]?.title).toBe('Lead engineer');
+  });
+
+  it('removes a role with its facts, and leaves no id behind: skills, summaries and evidence', () => {
+    const bank = sampleBank();
+    expect(entryReach(bank, 'r_acme')).toEqual({ facts: 1, emptiedSummaries: 1 });
+    const next = ok(removeEntry(bank, 'r_acme'));
+    expect(next.facts.some((fact) => fact.parent === 'r_acme')).toBe(false);
+    expect(next.skills.flatMap((skill) => skill.factIds)).not.toContain('f_acme-checkout');
+    expect(next.summaries[0]?.factIds).toEqual([]);
+    // An application that linked the removed fact now reads it as gone: its strength becomes undecided.
+    const { evidence } = resolveEvidence({ requirements: [{ id: 'q1', kind: 'must', label: 'x', quote: 'x', skills: [] }], evidence: [{ requirementId: 'q1', factIds: ['f_acme-checkout'], strength: 'backed' }] }, next);
+    expect(evidence).toEqual([{ requirementId: 'q1', factIds: [], strength: null }]);
+  });
+
+  it('removes one fact the same way, and moves facts within their parent', () => {
+    const bank = sampleBank();
+    expect(factReach(bank, 'f_acme-checkout')).toEqual({ emptiedSummaries: 1 });
+    expect(ok(removeFact(bank, 'f_acme-checkout')).facts.map((fact) => fact.id)).toEqual(['f_tide-components']);
+    let moved = ok(addFact(bank, 'p_tide-chart', { text: 'A second tide fact.', skills: [] }));
+    moved = ok(moveFact(moved, moved.facts.at(-1)!.id, 'up'));
+    const order = moved.facts.filter((fact) => fact.parent === 'p_tide-chart').sort((a, b) => a.order - b.order).map((fact) => fact.text);
+    expect(order).toEqual(['A second tide fact.', 'Built a chart library of 42 components.']);
+  });
+});
+
+describe('the person (FR-11.1)', () => {
+  it('keeps what the user typed, folded to one line, and checks years and links', () => {
+    const bank = sampleBank();
+    const next = ok(updatePerson(bank, { ...bank.person, place: '  Lisbon,\n Portugal ', yearsOfExperience: 7 }));
+    expect(next.person).toMatchObject({ place: 'Lisbon, Portugal', yearsOfExperience: 7 });
+    expect(updatePerson(bank, { ...bank.person, yearsOfExperience: 61 })).toMatchObject({ code: 'years' });
+    expect(updatePerson(bank, { ...bank.person, yearsOfExperience: 2.5 })).toMatchObject({ code: 'years' });
+    expect(updatePerson(bank, { ...bank.person, links: [{ label: 'x', url: 'ftp://x.example', show: 'x' }] })).toMatchObject({ code: 'not-a-link' });
+  });
+});
+
+describe('any sequence of edits leaves a bank that reads back, with no dangling id (seeded)', () => {
+  it('holds for 400 random sequences of 15 edits', () => {
+    let state = 1234;
+    const next = () => {
+      state = (state * 1103515245 + 12345) % 2 ** 31;
+      return state / 2 ** 31;
+    };
+    const pick = <T,>(items: readonly T[]) => items[Math.floor(next() * items.length)] as T;
+    const words = ['Built', 'a', 'tide', 'chart', 'with', '42', 'parts', 'in', '1.8', 'MB', 'Go', 'React', '18%', 'for', 'Acme'];
+    for (let run = 0; run < 400; run++) {
+      let bank = sampleBank();
+      for (let step = 0; step < 15; step++) {
+        const parents = [...bank.roles, ...bank.projects].map((item) => item.id);
+        const facts = bank.facts.map((fact) => fact.id);
+        const text = Array.from({ length: 1 + Math.floor(next() * 6) }, () => pick(words)).join(' ');
+        const skills = bank.skills.filter(() => next() < 0.3).map((skill) => skill.name);
+        const choice = Math.floor(next() * 8);
+        const result =
+          choice === 0 ? addRole(bank, { ...role, employer: pick(['Acme', 'Tidewater', 'Kettle']) })
+          : choice === 1 && parents.length > 0 ? addFact(bank, pick(parents), { text, skills })
+          : choice === 2 && facts.length > 0 ? editFact(bank, pick(facts), { text, skills, notForCv: next() < 0.2 })
+          : choice === 3 && facts.length > 0 ? removeFact(bank, pick(facts))
+          : choice === 4 && parents.length > 0 ? removeEntry(bank, pick(parents))
+          : choice === 5 && facts.length > 0 ? moveFact(bank, pick(facts), next() < 0.5 ? 'up' : 'down')
+          : choice === 6 ? addSkill(bank, { name: pick(['Rust', 'Go', 'react', 'Kotlin']), group: 'language' })
+          : addProject(bank, { name: pick(['Map Lint', 'Tide']), tagline: '', stack: [] });
+        if (result.kind === 'ok') bank = result.bank;
+        const read = readBank(writeBank(bank));
+        expect(read.kind, `run ${run} step ${step}`).toBe('ok');
+        const factIds = new Set(bank.facts.map((fact) => fact.id));
+        for (const id of [...bank.skills.flatMap((skill) => skill.factIds), ...bank.summaries.flatMap((summary) => summary.factIds)]) {
+          expect(factIds.has(id), `run ${run} step ${step}: ${id}`).toBe(true);
+        }
+        for (const fact of bank.facts) {
+          for (const skill of fact.skills) expect(bank.skills.find((known) => known.name === skill)?.factIds, `run ${run}`).toContain(fact.id);
+        }
+      }
+    }
+  }, 30_000);
+});
+
+describe('stored evidence follows the bank (FRD D24, review FIX)', () => {
+  const MUST = { id: 'q1', kind: 'must' as const, label: 'React', quote: 'React', skills: [] };
+  const start = () => {
+    const withRole = ok(addRole(emptyBank(), role));
+    const roleId = withRole.roles[0]!.id;
+    const bank = ok(addFact(withRole, roleId, { text: 'Rebuilt the checkout in React and failed payments fell by 18%.', skills: [] }));
+    const fact = bank.facts[0]!;
+    const evidence = [{ requirementId: 'q1', factIds: [fact.id], strength: 'backed' as const }];
+    return { bank, roleId, fact, evidence };
+  };
+
+  it('drops a deleted fact from stored evidence, and the retyped fact backs nothing (the reviewer\'s scenario)', () => {
+    const { bank, roleId, fact, evidence } = start();
+    expect(coverage({ requirements: [MUST], knockouts: [] }, evidence).backed).toBe(1);
+    const removed = ok(removeFact(bank, fact.id));
+    const repaired = evidenceAfterBankChange(evidence, bank, removed);
+    expect(repaired).toEqual({ evidence: [{ requirementId: 'q1', factIds: [], strength: null }], reset: 1 });
+    // Without the guard the retyped fact takes the freed id; the repaired evidence names it no more.
+    const retyped = ok(addFact(removed, roleId, { text: 'Rebuilt the checkout in React and nobody ever used it.', skills: [] }));
+    expect(retyped.facts[0]!.id).toBe(fact.id);
+    const stored = repaired!.evidence;
+    expect(evidenceAfterBankChange(stored, removed, retyped)).toBeNull();
+    expect(coverage({ requirements: [MUST], knockouts: [] }, resolveEvidence({ requirements: [MUST], evidence: stored }, retyped).evidence).backed).toBe(0);
+  });
+
+  it('never gives a new fact an id stored evidence still names', () => {
+    const { bank, roleId, fact } = start();
+    const removed = ok(removeFact(bank, fact.id));
+    const retyped = ok(addFact(removed, roleId, { text: 'Rebuilt the checkout in React and nobody ever used it.', skills: [] }, new Set([fact.id])));
+    expect(retyped.facts[0]!.id).not.toBe(fact.id);
+    const entry = { file: 'write-ups/x.md', title: 'X', link: '', date: '', stack: [], dates: [], facts: [{ text: 'Rebuilt the checkout in React and failed payments fell by 18%.', heading: '', numbers: [], dates: [] }] };
+    const imported = acceptSuggestion(removed, entry, { target: { kind: 'existing', id: roleId }, facts: [{ kind: 'keep' }] }, new Set([fact.id]));
+    expect(imported.kind === 'ok' && imported.bank.facts.map((known) => known.id)).not.toContain(fact.id);
+  });
+
+  it('drops a link to a fact the change itself made, so a free id is never inherited inside one save', () => {
+    const { bank, roleId, fact, evidence } = start();
+    const removed = ok(removeFact(bank, fact.id));
+    // Evidence that still names the freed id (a brief brought in from a file, say) meets a fact made now.
+    const retyped = ok(addFact(removed, roleId, { text: 'Rebuilt the checkout in React and nobody ever used it.', skills: [] }));
+    expect(evidenceAfterBankChange(evidence, removed, retyped)).toEqual({ evidence: [{ requirementId: 'q1', factIds: [], strength: null }], reset: 1 });
+  });
+
+  it('sets a strength undecided when a linked fact\'s numbers change, and keeps it through a reword', () => {
+    const { bank, fact, evidence } = start();
+    const reworded = ok(editFact(bank, fact.id, { text: 'Rebuilt the checkout in React; failed payments fell by 18%.', skills: [] }));
+    expect(evidenceAfterBankChange(evidence, bank, reworded)).toBeNull();
+    const renumbered = ok(editFact(bank, fact.id, { text: 'Rebuilt the checkout in React and failed payments fell by 28%.', skills: [] }));
+    expect(evidenceAfterBankChange(evidence, bank, renumbered)).toEqual({ evidence: [{ requirementId: 'q1', factIds: [fact.id], strength: null }], reset: 1 });
+  });
+
+  it('drops a link to a fact marked not for CVs', () => {
+    const { bank, fact, evidence } = start();
+    const hidden = ok(editFact(bank, fact.id, { text: fact.text, skills: [], notForCv: true }));
+    expect(evidenceAfterBankChange(evidence, bank, hidden)?.evidence).toEqual([{ requirementId: 'q1', factIds: [], strength: null }]);
+  });
+
+  it('takes both facts out when their role is deleted, and leaves evidence of other facts alone', () => {
+    const { bank, roleId, fact } = start();
+    const two = ok(addFact(bank, roleId, { text: 'Wrote the payments runbook.', skills: [] }));
+    const other = ok(addProject(two, { name: 'Side project', tagline: '', date: '', link: '', stack: [] }));
+    const projectId = other.projects[0]!.id;
+    const three = ok(addFact(other, projectId, { text: 'Shipped a CLI in Go.', skills: [] }));
+    const [, second] = three.facts.filter((known) => known.parent === roleId);
+    const kept = three.facts.find((known) => known.parent === projectId)!;
+    const evidence = [
+      { requirementId: 'q1', factIds: [fact.id, second!.id], strength: 'partly' as const },
+      { requirementId: 'q2', factIds: [kept.id], strength: 'backed' as const },
+    ];
+    const gone = ok(removeEntry(three, roleId));
+    expect(evidenceAfterBankChange(evidence, three, gone)).toEqual({
+      evidence: [
+        { requirementId: 'q1', factIds: [], strength: null },
+        { requirementId: 'q2', factIds: [kept.id], strength: 'backed' },
+      ],
+      reset: 1,
+    });
+  });
+
+  it('changes nothing for an edit that touches no linked fact', () => {
+    const { bank, evidence } = start();
+    expect(evidenceAfterBankChange(evidence, bank, ok(addSkill(bank, { name: 'Go', group: 'language' })))).toBeNull();
+  });
+});

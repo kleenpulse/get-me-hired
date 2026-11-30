@@ -67,7 +67,8 @@ describe('a suggestion reaches the bank only on the user\'s word (FR-11.6)', () 
         skills: [],
         // Read from the user's words, not the write-up's ("1.8" was in the suggestion).
         numbers: ['240'],
-        from: { kind: 'portfolio', ref: 'write-ups/tide-chart.md' },
+        // Its numbers changed ("1.8" went), so it no longer says what the file says: it is the user's own.
+        from: { kind: 'self', ref: 'typed in the app' },
         flags: {},
         order: 1,
       },

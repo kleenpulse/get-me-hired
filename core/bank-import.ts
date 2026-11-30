@@ -70,21 +70,28 @@ function takenIds(bank: Bank): Set<string> {
   return new Set([...bank.roles, ...bank.projects, ...bank.facts, ...bank.summaries].map((item) => item.id));
 }
 
-function freshId(base: string, taken: Set<string>): string {
+export function freshId(base: string, taken: Set<string>): string {
   let id = base;
   for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
   taken.add(id);
   return id;
 }
 
-/** The bank with the entry added as the user decided, or the problems that stop it. The bank passed in is not changed. */
-export function acceptSuggestion(bank: Bank, entry: SuggestedEntry, acceptance: Acceptance): AcceptResult {
+/** The numbers a fact's words hold, as the bank keeps them. */
+const numbersIn = (text: string) => [...new Set(findNumbers(text).map((number) => number.value))].filter((number) => holdsNumber(text, number));
+const sameNumbers = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
+
+/**
+ * The bank with the entry added as the user decided, or the problems that stop it. The bank passed in is not changed.
+ * New ids never take one in `reserved`: ids stored evidence still names (FRD D24).
+ */
+export function acceptSuggestion(bank: Bank, entry: SuggestedEntry, acceptance: Acceptance, reserved: ReadonlySet<string> = new Set()): AcceptResult {
   const problems: string[] = [];
   if (acceptance.facts.length !== entry.facts.length) {
     return { kind: 'invalid', problems: [`facts: ${acceptance.facts.length} decisions for ${entry.facts.length} suggested facts`] };
   }
 
-  const taken = takenIds(bank);
+  const taken = new Set([...takenIds(bank), ...reserved]);
   const roles: Role[] = [...bank.roles];
   const projects: Project[] = [...bank.projects];
   let parent: string;
@@ -162,7 +169,8 @@ export function acceptSuggestion(bank: Bank, entry: SuggestedEntry, acceptance: 
       text,
       skills: names,
       numbers,
-      from: { kind: 'portfolio', ref: entry.file },
+      // An edit that changes which numbers the fact holds makes it the user's own: it no longer says what the file says.
+      from: decision.kind === 'edit' && !sameNumbers(numbers, numbersIn(suggested.text)) ? { kind: 'self', ref: 'typed in the app' } : { kind: 'portfolio', ref: entry.file },
       flags: {},
       order: order++,
     });

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { sampleBank } from '@/fixtures/bank';
 import { APPLICATIONS_CSV_HEADER, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
 import { writeBank } from '@/core/bank';
+import { editFact } from '@/core/bank-edit';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { quoteInPost, readBrief, writeBrief, type Brief } from '@/core/brief';
 import { mergeBackup } from './backup';
@@ -440,6 +441,16 @@ describe('the CV files in a linked folder (FR-9.8, FRD D24)', () => {
       const plan = planFolderWrite(folderWith(theirs), cvData(), { base: base({ bank: hash(writeBank(theirs)) }), hashOf: hash });
       expect(plan.writes.map((file) => file.name)).toContain('bank.json');
       expect(plan.preserve.map((file) => [file.name, dec(file.data)])).toContainEqual(['bank.json', writeBank(theirs)]);
+    });
+
+    it('writes a bank edited by hand over the settled copy (FR-11.8)', () => {
+      const fact = sampleBank().facts[0]!;
+      const edited = editFact(sampleBank(), fact.id, { text: `${fact.text} Reworded by hand.`, proof: fact.proof, skills: fact.skills });
+      if (edited.kind !== 'ok') throw new Error(edited.problem);
+      const plan = planFolderWrite(folderWith(sampleBank()), cvData({ bank: edited.bank }), { base: base({ bank: hash(writeBank(sampleBank())) }), hashOf: hash });
+      expect(dec(plan.writes.find((file) => file.name === 'bank.json')?.data)).toBe(writeBank(edited.bank));
+      expect(plan.nextBase.bank).toBe(hash(writeBank(edited.bank)));
+      expect(plan.cvLeft).toBe(0);
     });
 
     it('leaves a copy changed since it was settled, and counts it', () => {

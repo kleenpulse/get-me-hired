@@ -258,6 +258,35 @@ export function checkBriefWithEvidence(brief: Brief, post: string, bank: Pick<Ba
 }
 
 /**
+ * The evidence after the bank changed under it (FR-11.8, FRD D24), for the
+ * records a bank edit rewrites in its own transaction. A link stays only to a
+ * fact the bank held before the change and still holds, for CVs, under the same
+ * id: so a fact made by this change never inherits a link, even one to an id
+ * that was free. A "backed" or "partly" that lost a link, or that rests on a
+ * fact whose numbers changed, is undecided again: the user judged other words.
+ * Null when nothing changes, so an untouched record isn't written.
+ */
+export function evidenceAfterBankChange(evidence: readonly Evidence[], before: Pick<Bank, 'facts'>, after: Pick<Bank, 'facts'>): { evidence: Evidence[]; reset: number } | null {
+  const was = new Map(before.facts.map((fact) => [fact.id, fact]));
+  const now = new Map(after.facts.filter((fact) => !fact.flags.notForCv).map((fact) => [fact.id, fact]));
+  const sameNumbers = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
+  let changed = false;
+  let reset = 0;
+  const next = evidence.map((entry): Evidence => {
+    const factIds = entry.factIds.filter((id) => was.has(id) && now.has(id));
+    const lost = factIds.length !== entry.factIds.length;
+    const renumbered = factIds.some((id) => !sameNumbers(was.get(id)!.numbers, now.get(id)!.numbers));
+    const judged = entry.strength === 'backed' || entry.strength === 'partly';
+    const strength = judged && (lost || renumbered) ? null : entry.strength;
+    if (!lost && strength === entry.strength) return entry;
+    changed = true;
+    if (strength !== entry.strength) reset += 1;
+    return { ...entry, factIds, strength };
+  });
+  return changed ? { evidence: next, reset } : null;
+}
+
+/**
  * The evidence map from skill matches (FR-13.3, AC-13.1): each requirement
  * linked to every fact tagged with a skill it names. Linked: strength not yet
  * decided. Not linked: a gap.
