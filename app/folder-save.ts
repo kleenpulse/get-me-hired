@@ -8,7 +8,7 @@
 import type { Incoming, MergeSummary } from './backup';
 import type { AppData } from './data';
 import type { LinkedFolder } from './folder';
-import { folderSaveWithMerge, judgedChanged } from './folder-message';
+import { checkFirst, folderSaveWithMerge } from './folder-message';
 import type { WritableFolder } from './folder-write';
 import { loadFolderBase, saveFolderBase, type ApplicationRecord } from './storage';
 import { strings } from './strings';
@@ -40,7 +40,7 @@ export async function saveToLinkedFolder(folder: LinkedFolder, actions: FolderSa
     const merged = result.incoming ? await actions.importBackup(result.incoming, false, false) : null;
     // The folder was written, but what it held didn't come into this browser: say so, not "saved".
     if (merged && !merged.saved) return { ok: false, text: f.mergeNotSaved };
-    return { ok: true, tone: merged && judgedChanged(merged) ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) };
+    return { ok: true, tone: merged && checkFirst(merged) ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) };
   } catch {
     return { ok: false, text: f.writeProblems['write-failed'] };
   }

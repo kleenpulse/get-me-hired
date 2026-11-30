@@ -4,6 +4,7 @@
 import { daysBetween } from '@/core/dates';
 import type { Lead } from '@/core/lead';
 import { ageHours, newGroupOf, type TodayReason } from '@/core/ranking';
+import type { RunRecord } from './data';
 import { strings } from './strings';
 
 const shortDateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -87,4 +88,10 @@ export function roleText(lead: Pick<Lead, 'role' | 'type' | 'signals'>): string 
 export function usd(amount: number): string {
   if (Number.isInteger(amount)) return `$${amount}`;
   return amount < 0.01 ? `$${amount.toFixed(4)}` : `$${amount.toFixed(2)}`;
+}
+
+/** What History says for a run with no report to show: retention's words win over the user's, since retention's mark carries both. */
+export function reportNote(run: RunRecord, retentionDays: number): string {
+  const t = strings.history;
+  return run.reportExpired ? t.reportExpired(retentionDays) : run.reportDeleted ? t.reportDeleted : t.noReport;
 }

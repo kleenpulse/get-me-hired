@@ -12,7 +12,7 @@
 
 import { daysBetween, localDate } from '@/core/dates';
 import { isScrubbed, REMOVED, type Lead, type LeadStatus, type Person } from '@/core/lead';
-import type { AppData, RunRecord } from './data';
+import { REPORT_FILE_NAME, type AppData, type RunRecord } from './data';
 import { erasePerson, scrubReport } from './erase';
 
 // The stand-in and its check live in core, so the Today ranking can skip it too.
@@ -89,8 +89,11 @@ export function applyRetention(data: AppData, today: string, days: number): AppD
   runs = runs.map((run) => {
     if (!reportDue(run, today, days)) return run;
     changed = true;
-    const { report: _report, reportName: _name, ...kept } = run;
-    return { ...kept, reportExpired: true };
+    const { report: _report, reportName: name, ...kept } = run;
+    // The name is kept with the deleted mark, so a linked folder's copy of the file is never read back in
+    // (FRD §11.3, D24). With no name a report file can have, there is nothing to keep away: the run is marked
+    // expired only, as before, so stored data and its export agree.
+    return name !== undefined && REPORT_FILE_NAME.test(name) ? { ...kept, reportName: name, reportExpired: true, reportDeleted: true as const } : { ...kept, reportExpired: true };
   });
 
   return changed ? { ...data, leads, runs } : data;

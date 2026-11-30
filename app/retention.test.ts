@@ -159,13 +159,12 @@ describe('retention (FR-9.7, FRD §13.2)', () => {
     expect(after.doNotContact).toEqual([blocked]);
   });
 
-  it('deletes reports older than the period and keeps their counts', () => {
+  it('deletes reports older than the period and keeps their counts, and the name with the deleted mark (FRD D24)', () => {
     const data = withLeads([], [run('2026-01-10'), run('2026-11-01'), run('2025-01-01', { sample: true })]);
     const after = applyRetention(data, TODAY, DAYS);
     const [old, recent, sample] = after.runs;
     expect(old).not.toHaveProperty('report');
-    expect(old).not.toHaveProperty('reportName');
-    expect(old).toMatchObject({ reportExpired: true, kept: 3, listCost: 0.03, unreported: 0 });
+    expect(old).toMatchObject({ reportName: '2026-01-10.md', reportExpired: true, reportDeleted: true, kept: 3, listCost: 0.03, unreported: 0 });
     expect(old?.dropped).toHaveLength(1);
     expect(recent?.report).toBe(REPORT);
     expect(sample?.report).toBe(REPORT);

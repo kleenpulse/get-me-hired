@@ -21,6 +21,7 @@
 import { isApplicationFolder } from '@/core/applications';
 import { ZIP_LIMITS, type ZipFile } from '@/core/zip';
 import type { ReadResult } from './backup';
+import { REPORT_FILE_NAME } from './data';
 
 /** The parts of the File System Access API used here, so tests can pass stand-ins. */
 export interface FolderFile {
@@ -49,7 +50,7 @@ export const CV_TOP_FILES = ['bank.json', 'applications.csv'] as const;
 export const APPLICATIONS_DIR = 'applications';
 export const POSTING_FILE = 'posting.md';
 export const BRIEF_FILE = 'brief.json';
-export const RUN_FILE = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
+export const RUN_FILE = REPORT_FILE_NAME;
 /**
  * How many entries of runs/ are looked at in all, reports or not, before the
  * folder counts as too big. Reports alone are capped at `ZIP_LIMITS.entries`.
