@@ -154,3 +154,19 @@ describe('a posting.md that is not the app\'s own', () => {
     expect(readPostingMd(file('https://jobs.lever.co/acme/1', 'lever')).kind).toBe('ok');
   });
 });
+
+describe('a tag whose quotes don\'t pair up', () => {
+  it('is removed all the same, so no tag is left standing in the text', () => {
+    expect(htmlToText("<a href=x title=don't>stay</a> ok")).toBe('stay ok');
+    expect(htmlToText('<p title="<b>">x</p>y')).toBe('x\ny');
+    expect(htmlToText("<img src=x onerror=alert(1) title=don't>")).toBe('');
+    expect(htmlToText("<ul><li title=it's>One</li></ul>")).toBe('- One');
+    expect(htmlToText('<a title="a > b" href="https://x.example">link</a> done')).toBe('link done');
+  });
+
+  it('stays linear on many of them', () => {
+    const start = performance.now();
+    htmlToText("<a title=don't ".repeat(50_000));
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+});
