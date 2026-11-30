@@ -149,17 +149,37 @@ describe('moving an application (§8.4, §8.5)', () => {
 });
 
 describe('the rest of the list', () => {
-  it('names an application\'s folder from its date, company and role', () => {
+  it('names an application\'s folder from its date, company and role, and never gives two the same', () => {
     expect(applicationFolder('2026-11-29', 'Acme', 'Frontend Engineer')).toBe('2026-11-29-acme-frontend-engineer');
+    expect(applicationFolder('2026-11-29', 'Acme', 'Frontend Engineer', ['2026-11-29-acme-frontend-engineer'])).toBe('2026-11-29-acme-frontend-engineer-2');
+    expect(applicationFolder('2026-11-29', 'Акме', 'Инженер', ['2026-11-29-entry-entry', '2026-11-29-entry-entry-2'])).toBe('2026-11-29-entry-entry-3');
   });
 
   it('warns about the same link, the same role, and a third application to one company (FR-19.5)', () => {
-    const rows = [row(), row({ role: 'Designer', posting_url: 'https://boards.example/acme/jobs/456' }), row({ company: 'Harbour Maps', posting_url: '' })];
-    const warnings = duplicateWarnings(rows, { company: ' acme ', role: 'frontend  engineer', posting_url: 'http://www.boards.example/acme/jobs/123/?utm=x' });
+    const rows = [
+      row({ status: 'applied' }),
+      row({ role: 'Designer', posting_url: 'https://boards.example/acme/jobs/456', status: 'interview' }),
+      row({ role: 'Analyst', posting_url: '', status: 'skipped' }),
+      row({ company: 'Harbour Maps', posting_url: '' }),
+    ];
+    const warnings = duplicateWarnings(rows, { company: ' acme ', role: 'frontend  engineer', posting_url: 'http://www.boards.example/acme/jobs/123/?utm_source=x#apply' });
     expect(warnings.sameLink).toEqual([rows[0]]);
     expect(warnings.sameRole).toEqual([rows[0]]);
+    // Only applications that were sent count: the skipped one doesn't.
     expect(warnings.toCompany).toBe(2);
     expect(duplicateWarnings(rows, { company: 'Globex', role: 'Engineer', posting_url: '' })).toEqual({ sameLink: [], sameRole: [], toCompany: 0 });
+  });
+
+  it('keeps the query that names a job, and drops only tracking and the fragment', () => {
+    const list = [row({ posting_url: 'https://jobs.acme.example/apply?id=1' })];
+    const link = (url: string) => duplicateWarnings(list, { company: 'Acme', role: 'Data Engineer', posting_url: url }).sameLink.length;
+    expect(link('https://jobs.acme.example/apply?id=3')).toBe(0);
+    expect(link('https://jobs.acme.example/apply?id=1&utm_source=x&ref=feed')).toBe(1);
+    expect(link('http://www.jobs.acme.example/apply/?id=1#top')).toBe(1);
+    expect(link('https://jobs.acme.example/apply?gh_jid=1')).toBe(0);
+    // The order of the parameters that remain doesn't matter.
+    const two = [row({ posting_url: 'https://jobs.acme.example/apply?team=web&id=1' })];
+    expect(duplicateWarnings(two, { company: 'Acme', role: 'X', posting_url: 'https://jobs.acme.example/apply?id=1&team=web' }).sameLink).toHaveLength(1);
   });
 
   it('ties an application to its lead by the lead key, and names none when it has no source', () => {

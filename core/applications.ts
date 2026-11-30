@@ -143,9 +143,18 @@ export function writeApplicationsCsv(rows: readonly { row: ApplicationRow; extra
   return writeCsv([[...APPLICATIONS_CSV_HEADER], ...rows.map(({ row, extraFields }) => [...APPLICATIONS_CSV_HEADER.map((name) => row[name]), ...(extraFields ?? [])])]);
 }
 
-/** An application's folder (§11.1): `<created date>-<company slug>-<role slug>`. */
-export function applicationFolder(createdOn: string, company: string, role: string): string {
-  return `${createdOn}-${slug(company)}-${slug(role)}`;
+/**
+ * An application's folder (§11.1): `<created date>-<company slug>-<role slug>`.
+ * When that name is taken (the same job started twice in a day, or names the
+ * slug can't spell, which all become "entry"), "-2", "-3" and so on are added,
+ * as runs/ does, so two applications never share a folder.
+ */
+export function applicationFolder(createdOn: string, company: string, role: string, taken: readonly string[] = []): string {
+  const base = `${createdOn}-${slug(company)}-${slug(role)}`;
+  const used = new Set(taken);
+  let name = base;
+  for (let n = 2; used.has(name); n++) name = `${base}-${n}`;
+  return name;
 }
 
 export type MoveResult = { kind: 'ok'; row: ApplicationRow } | { kind: 'refused'; reason: string };
@@ -189,22 +198,39 @@ export function noReplySuggestions(rows: readonly ApplicationRow[], today: strin
 
 /** A name with case and spacing set aside. */
 const sameName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
-/** A link with case, scheme, `www.`, a trailing slash, the query and the fragment set aside, to spot the same posting. */
-const sameLink = (url: string) =>
-  url
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/[?#].*$/, '')
-    .replace(/\/+$/, '');
+/** Query parameters that only say where a click came from, never which job it is. */
+const TRACKING = /^(utm_.*|gh_src|source|src|ref|referrer|referer|fbclid|gclid|mc_cid|mc_eid|lever-source.*|lever-origin)$/i;
+
+/**
+ * A posting link with what never names a job set aside, to spot the same
+ * posting: the scheme, `www.`, the host's case, a trailing slash, the fragment
+ * and tracking parameters. Every other query parameter is kept, in sorted
+ * order, since many job sites name the job there (?id=, ?gh_jid=). Text that
+ * isn't a web address is compared trimmed, case aside.
+ */
+function sameLink(url: string): string {
+  const text = url.trim();
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+  if (!URL.canParse(withScheme)) return text.toLowerCase();
+  const parsed = new URL(withScheme);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return text.toLowerCase();
+  const kept = [...parsed.searchParams].filter(([name]) => !TRACKING.test(name)).sort(([a, x], [b, y]) => a.localeCompare(b) || x.localeCompare(y));
+  const query = kept.length > 0 ? `?${new URLSearchParams(kept).toString()}` : '';
+  return `${parsed.host.replace(/^www\./, '')}${parsed.pathname.replace(/\/+$/, '')}${query}`;
+}
+
+/** Statuses of an application that was sent: applied, and everything after it. */
+const SENT = new Set<string>(['applied', 'reply', 'interview', 'offer', 'rejected', 'no-reply', 'withdrawn']);
 
 export interface DuplicateWarnings {
   /** Applications with the same posting link. */
   sameLink: ApplicationRow[];
   /** Applications with the same company and role. */
   sameRole: ApplicationRow[];
-  /** How many applications this company already has: a third or later one is worth a second thought (RESEARCH §10). */
+  /**
+   * How many applications were already sent to this company (applied or later; a draft or a skipped job was
+   * never sent): a third or later one is worth a second thought (RESEARCH §10).
+   */
   toCompany: number;
 }
 
@@ -215,7 +241,7 @@ export function duplicateWarnings(rows: readonly ApplicationRow[], next: Pick<Ap
   return {
     sameLink: link ? rows.filter((row) => row.posting_url && sameLink(row.posting_url) === link) : [],
     sameRole: rows.filter((row) => sameName(row.company) === company && sameName(row.role) === sameName(next.role)),
-    toCompany: rows.filter((row) => sameName(row.company) === company).length,
+    toCompany: rows.filter((row) => sameName(row.company) === company && SENT.has(row.status)).length,
   };
 }
 
