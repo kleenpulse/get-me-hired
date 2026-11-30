@@ -178,3 +178,60 @@ describe('settling a conflict with the user\'s pick', () => {
     expect(resolveConflict(bank(), noTitle, 1)).toEqual({ kind: 'invalid', problem: 'The bank has no role as (no title) at Acme.' });
   });
 });
+
+describe('two things the bank holds are never in conflict, whatever their kind', () => {
+  /** Two projects with one name. */
+  function twoSites(): Bank {
+    return {
+      ...emptyBank(),
+      projects: [
+        { id: 'p_site', name: 'Website', tagline: '', link: 'https://one.example', stack: [] },
+        { id: 'p_site-2', name: 'Website', tagline: '', link: 'https://two.example', stack: [] },
+      ],
+    };
+  }
+  /** A role typed in but not finished: no title yet. */
+  function untitled(): Bank {
+    return {
+      ...emptyBank(),
+      roles: [
+        { id: 'r_acme', employer: 'Acme', title: '', start: '2020-01', end: '2022-06', kind: 'employee', stack: [] },
+        { id: 'r_acme-2', employer: 'Acme', title: 'Engineer', start: '2022-07', end: 'present', kind: 'employee', stack: [] },
+      ],
+    };
+  }
+
+  it('raises nothing from the bank alone', () => {
+    expect(findConflicts(bankClaims(twoSites()))).toEqual({ conflicts: [], untied: [] });
+    expect(findConflicts(bankClaims(untitled()))).toEqual({ conflicts: [], untied: [] });
+  });
+
+  it('sets apart a new claim about two bank projects with one name', () => {
+    const cv: Claim = { subject: { kind: 'project', name: 'website' }, value: { field: 'link', url: 'https://three.example' }, source: { kind: 'cv', ref: 'cv/cv.txt' }, quote: 'Website: three.example' };
+    expect(findConflicts([...bankClaims(twoSites()), cv])).toEqual({ conflicts: [], untied: [cv] });
+  });
+
+  it('keeps an untitled bank role its own, and settles a titled claim against the titled role only', () => {
+    const cv = acmeDates('2022-08', 'present', 'cv/cv.txt', 'Engineer, Acme: Aug 2022 – now', 'Engineer');
+    const { conflicts, untied } = findConflicts([...bankClaims(untitled()), cv]);
+    expect(untied).toEqual([]);
+    expect(conflicts.map((conflict) => conflict.options.map((option) => option.claims.map((claim) => claim.source.ref)))).toEqual([[['r_acme-2'], ['cv/cv.txt']]]);
+    const before = writeBank(untitled()).split('\n');
+    const result = resolveConflict(untitled(), conflicts[0]!, 1);
+    expect(result.kind === 'ok' && result.id).toBe('r_acme-2');
+    if (result.kind !== 'ok') return;
+    const after = writeBank(result.bank).split('\n');
+    expect(before.flatMap((line, at) => (line === after[at] ? [] : [line.trim()]))).toEqual(['"start": "2022-07",']);
+  });
+
+  it('counts an untitled bank role as a role in play, so an untitled claim there is set apart', () => {
+    const writeUp = acmeDates('2021-01', '2023-01', 'write-ups/acme.md', 'at Acme from Jan 2021 to Jan 2023');
+    expect(findConflicts([...bankClaims(untitled()), writeUp])).toEqual({ conflicts: [], untied: [writeUp] });
+  });
+
+  it('sets apart two untitled claims that disagree where no titled role is in play', () => {
+    const a = acmeDates('2021-01', '2023-01', 'write-ups/a.md', 'a');
+    const b = acmeDates('2021-02', '2023-01', 'write-ups/b.md', 'b');
+    expect(findConflicts([a, b])).toEqual({ conflicts: [], untied: [a, b] });
+  });
+});
