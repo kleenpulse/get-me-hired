@@ -655,6 +655,62 @@ describe('CV parts by hand: headlines, summaries, education and awards (FR-11.1,
     expect(summaryNumbers('Since 2019, and 2015-2019 at Acme.')).toEqual(['2019', '2015']);
   });
 
+  describe('a year backed by the dates of a role the summary links to (the owner\'s call, 2026-11-30)', () => {
+    // sampleBank: f_acme-checkout under r_acme (2024-09 to 2025-03); f_tide-components under a project; r_own from
+    // 2025-04 to present, with no fact.
+    const withOwnFact = () => {
+      const bank = sampleBank();
+      return { ...bank, facts: [...bank.facts, { ...bank.facts[0]!, id: 'f_own-site', parent: 'r_own', text: 'Built client sites.', numbers: [], order: 0 }] };
+    };
+    const marks = (bank: Bank, text: string, factIds: string[]) => summaryProblems(bank, { text, factIds }).find((problem) => problem.kind === 'unbacked')?.numbers ?? [];
+
+    it('passes a start or end year of a linked role, and nothing for "present"', () => {
+      expect(marks(sampleBank(), 'Frontend engineer since 2024.', ['f_acme-checkout'])).toEqual([]);
+      expect(marks(sampleBank(), 'At Acme until 2025.', ['f_acme-checkout'])).toEqual([]);
+      expect(marks(sampleBank(), 'From 2024 to 2025 at Acme.', ['f_acme-checkout'])).toEqual([]);
+      expect(marks(sampleBank(), 'Shipping since 2023.', ['f_acme-checkout'])).toEqual(['2023']);
+      // r_own runs to "present": its start year passes, and no year stands for "present".
+      expect(marks(withOwnFact(), 'Freelance since 2025, still in 2026.', ['f_own-site'])).toEqual(['2026']);
+    });
+
+    it('passes each linked role\'s years, and none of a role the summary doesn\'t link to', () => {
+      expect(marks(withOwnFact(), 'Acme in 2024, freelance in 2025.', ['f_acme-checkout', 'f_own-site'])).toEqual([]);
+      expect(marks(withOwnFact(), 'Freelance since 2025.', ['f_acme-checkout'])).toEqual([]);
+      expect(marks(withOwnFact(), 'At Acme since 2024.', ['f_own-site'])).toEqual(['2024']);
+    });
+
+    it('never takes a project\'s date, and stops once the only linking fact is marked not for CVs', () => {
+      const bank = sampleBank();
+      const project = bank.projects[0]!;
+      const dated = { ...bank, projects: [{ ...project, date: '2024-05' }] };
+      expect(marks(dated, 'Building tide charts since 2024.', ['f_tide-components'])).toEqual(['2024']);
+      expect(marks(bank, 'Frontend engineer since 2024.', ['f_acme-checkout'])).toEqual([]);
+      const hidden = ok(editFact(bank, 'f_acme-checkout', { text: bank.facts[0]!.text, skills: ['Next.js'], notForCv: true }));
+      expect(marks(hidden, 'Frontend engineer since 2024.', ['f_acme-checkout'])).toEqual(['2024']);
+    });
+
+    it('reads a role\'s date only by its shape: an odd start gives no year', () => {
+      const bank = sampleBank();
+      const odd = { ...bank, roles: bank.roles.map((role) => (role.id === 'r_acme' ? { ...role, start: '2024 or so', end: 'present' } : role)) };
+      expect(marks(odd, 'Frontend engineer since 2024.', ['f_acme-checkout'])).toEqual(['2024']);
+      const yearOnly = { ...bank, roles: bank.roles.map((role) => (role.id === 'r_acme' ? { ...role, start: '2024' } : role)) };
+      expect(marks(yearOnly, 'Frontend engineer since 2024.', ['f_acme-checkout'])).toEqual([]);
+    });
+
+    it('still passes a year a linked fact holds, as before', () => {
+      const bank = sampleBank();
+      const held = ok(editFact(bank, 'f_tide-components', { text: 'Shipped the 2019 tide tables.', skills: [] }));
+      expect(marks(held, 'Tide tables since 2019.', ['f_tide-components'])).toEqual([]);
+    });
+
+    it('stated limits: any standalone 19xx or 20xx is read as a year, and an end year passes for "since"', () => {
+      // No fact says 2024 shops: the year of the role passes it all the same (FRD D24).
+      expect(marks(sampleBank(), 'Served 2024 shops.', ['f_acme-checkout'])).toEqual([]);
+      // 2025 is r_acme's END year; "since 2025" passes though the role started in 2024.
+      expect(marks(sampleBank(), 'At Acme since 2025.', ['f_acme-checkout'])).toEqual([]);
+    });
+  });
+
   it('marks a linked fact later set "not for CVs", and its numbers no longer back the summary (R2)', () => {
     const bank = linked('Cut failed payments by 18%.', ['f_acme-checkout']);
     expect(summaryProblems(bank, last(bank))).toEqual([]);

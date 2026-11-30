@@ -729,14 +729,36 @@ function onlyAsYears(text: string, number: string, years: number): boolean {
   return all > 0 && asYears === all;
 }
 
+/** A year as a summary writes it (what YEAR finds). */
+const YEAR_ONLY = /^(?:19|20)\d{2}$/;
+/** A role's date read by its shape, YYYY-MM or YYYY: "present", or a value a file holds in another shape, gives no year. */
+const ROLE_DATE = /^((?:19|20)\d{2})(?:-(?:0[1-9]|1[0-2]))?$/;
+
+/** The start and end years of the roles the facts sit under (a project's date never counts). */
+function roleYears(bank: Bank, facts: readonly Fact[]): Set<string> {
+  const parents = new Set(facts.map((fact) => fact.parent));
+  const years = new Set<string>();
+  for (const role of bank.roles) {
+    if (!parents.has(role.id)) continue;
+    for (const date of [role.start, role.end]) {
+      const year = ROLE_DATE.exec(date)?.[1];
+      if (year) years.add(year);
+    }
+  }
+  return years;
+}
+
 /**
  * What stops a summary being used on a CV (principle 8: a CV line needs a fact behind it), worked out from the bank
  * as it is now, so a fact edited or marked "not for CVs" since shows here. Empty: the summary can be used.
  * Anything that puts a summary on a CV takes it from usableSummaries, never from bank.summaries.
  * A number (summaryNumbers) counts as backed when a linked fact that may be shown holds the same number (FR-15.2).
  * It is matched without its unit or what it counts: "Grew 18 shops" is backed by a fact that says "18%". A stated
- * limit (FRD D24), so "usable" means every number is in a linked fact, not that it means the same there. One
- * exception: a number written only as years ("8 years") equal to the years of experience on the Person tab.
+ * limit (FRD D24), so "usable" means every number is in a linked fact, not that it means the same there. Two
+ * exceptions: a number written only as years ("8 years") equal to the years of experience on the Person tab; and a
+ * year equal to the start or end year of a role a usable linked fact sits under (the owner's call, 2026-11-30), the
+ * date copied from the bank. Stated limits of the second: any standalone 19xx or 20xx is read as a year, so "served
+ * 2019 shops" passes beside a role of 2019; and "since 2019" passes when 2019 is the role's end year.
  */
 export function summaryProblems(bank: Bank, summary: Pick<Summary, 'text' | 'factIds'>): SummaryProblem[] {
   const linked = summary.factIds.map((id) => bank.facts.find((fact) => fact.id === id)).filter((fact): fact is Fact => fact !== undefined);
@@ -745,7 +767,10 @@ export function summaryProblems(bank: Bank, summary: Pick<Summary, 'text' | 'fac
   if (linked.length === 0) problems.push({ kind: 'no-facts' });
   if (usable.length < linked.length) problems.push({ kind: 'not-for-cv', count: linked.length - usable.length });
   const years = bank.person.yearsOfExperience;
-  const unbacked = summaryNumbers(summary.text).filter((number) => !onlyAsYears(summary.text, number, years) && !usable.some((fact) => holdsNumber(fact.text, number)));
+  const dated = roleYears(bank, usable);
+  const unbacked = summaryNumbers(summary.text).filter(
+    (number) => !onlyAsYears(summary.text, number, years) && !(YEAR_ONLY.test(number) && dated.has(number)) && !usable.some((fact) => holdsNumber(fact.text, number)),
+  );
   if (unbacked.length > 0) problems.push({ kind: 'unbacked', numbers: unbacked });
   return problems;
 }

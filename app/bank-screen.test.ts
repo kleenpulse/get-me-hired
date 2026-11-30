@@ -362,3 +362,10 @@ describe('Bank tabs ask first when a form holds typed words (FRD D24)', () => {
     expect(asked).toBe(2);
   });
 });
+
+describe('a summary year backed by a linked role\'s dates (the owner\'s call, 2026-11-30)', () => {
+  it('shows no mark line for a year that passes, and one for a year that doesn\'t', () => {
+    expect(summaryMarks(summaryProblems(sampleBank(), { text: 'Frontend engineer since 2024.', factIds: ['f_acme-checkout'] }))).toEqual([]);
+    expect(summaryMarks(summaryProblems(sampleBank(), { text: 'Frontend engineer since 2023.', factIds: ['f_acme-checkout'] }))).toEqual([strings.bank.parts.unbacked('2023')]);
+  });
+});
