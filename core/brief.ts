@@ -18,11 +18,17 @@
 // requirement directly ("backed") or is related work ("partly"), so a linked
 // requirement's strength stays undecided until the user picks it. A
 // requirement with no fact linked is a "gap", which is a plain fact. A link to
-// a fact the bank doesn't hold is never made (AC-13.2). Coverage is counts
-// only, never a percent (FR-13.5, AC-13.3).
+// a fact the bank doesn't hold, or one marked "not for CVs", is never made
+// (AC-13.2). Coverage is counts only, never a percent (FR-13.5, AC-13.3).
+//
+// A stated limit: a quote can be a true part of a sentence that turns its
+// meaning. "be based outside the EU" is found in "must not be based outside the
+// EU", and "degree required" in "No degree required". Code can't judge that, so
+// a screen that shows a quote should show the sentence around it.
 
-import type { Bank } from './bank';
+import { holdsNumber, type Bank } from './bank';
 import { holdsPhrase, plainText } from './profile-draft';
+import { findNumbers } from './write-ups';
 
 export const REQUIREMENT_KINDS = ['must', 'nice', 'duty'] as const;
 export type RequirementKind = (typeof REQUIREMENT_KINDS)[number];
@@ -71,14 +77,20 @@ const wordPattern = (word: string) =>
     .join('');
 const WORD = /[\p{L}\p{N}]/u;
 
+/** The longest quote searched: a requirement is a sentence or two. Longer ones are refused, never searched. */
+export const MAX_QUOTE_CHARS = 1000;
+
 /**
- * The post's own words for a quote, as they stand in the post, or null when
- * the post doesn't hold it. The quote's words are matched with any spacing
- * between them (so a quote may run across a line break or two paragraphs),
- * case, dash and quote styles aside, and only as a whole phrase. What is kept
- * is that span of the post, never the quote as it was typed.
+ * The post's own words for a quote, as they stand in the post after NFKC (a
+ * ligature or full-width letter comes back in its plain form), or null when
+ * the post doesn't hold it, or the quote is longer than MAX_QUOTE_CHARS. The
+ * quote's words are matched with any spacing between them (so a quote may run
+ * across a line break or two paragraphs), case, dash and quote styles aside,
+ * and only as a whole phrase. What is kept is that span of the post, never the
+ * quote as it was typed.
  */
 export function quoteInPost(post: string, quote: string): string | null {
+  if (quote.length > MAX_QUOTE_CHARS) return null;
   const words = quote.normalize('NFKC').trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return null;
   const text = post.normalize('NFKC');
@@ -93,7 +105,9 @@ export function quoteInPost(post: string, quote: string): string | null {
     // The same edges as holdsPhrase: "5+ years" is not inside "15+ years", nor "Go" inside "Google".
     const joinedBefore = before !== undefined && (WORD.test(before) || (before === '.' && WORD.test(text[start - 2] ?? '')));
     const joinedAfter = after !== undefined && (WORD.test(after) || after === '+' || after === '#' || (after === '.' && WORD.test(text[end + 1] ?? '')));
-    if ((!first || !WORD.test(first) || !joinedBefore) && (!last || !WORD.test(last) || !joinedAfter)) return match[0];
+    // A quote ending in "+" or "#" is part of a longer name when another follows: "C+" is not in "C++".
+    const nameGoesOn = (last === '+' || last === '#') && (after === '+' || after === '#');
+    if ((!first || !WORD.test(first) || !joinedBefore) && (!last || !WORD.test(last) || !joinedAfter) && !nameGoesOn) return match[0];
   }
   return null;
 }
@@ -106,9 +120,12 @@ export function skillsIn(text: string, bank: Pick<Bank, 'skills'>): string[] {
 
 export type BriefChange = { kind: 'ok'; brief: Brief } | { kind: 'invalid'; problem: string };
 
+const TOO_LONG = `A quote can be ${MAX_QUOTE_CHARS.toLocaleString('en')} characters at most. Mark a shorter part of the post.`;
+
 /** The brief with one more requirement, marked by the user from the post (FR-12.5). Its quote must be in the post. */
 export function addRequirement(brief: Brief, post: string, bank: Pick<Bank, 'skills'>, input: { kind: RequirementKind; quote: string; label?: string }): BriefChange {
   if (!(REQUIREMENT_KINDS as readonly string[]).includes(input.kind)) return { kind: 'invalid', problem: `"${input.kind}" is not a kind of requirement.` };
+  if (input.quote.length > MAX_QUOTE_CHARS) return { kind: 'invalid', problem: TOO_LONG };
   const quote = quoteInPost(post, input.quote);
   if (!quote) return { kind: 'invalid', problem: 'These words are not in the post.' };
   const taken = new Set(brief.requirements.map((requirement) => requirement.id));
@@ -121,6 +138,7 @@ export function addRequirement(brief: Brief, post: string, bank: Pick<Bank, 'ski
 /** The brief with one more knockout, marked from the post (FR-12.7). Its quote must be in the post. */
 export function addKnockout(brief: Brief, post: string, input: { kind: KnockoutKind; quote: string }): BriefChange {
   if (!(KNOCKOUT_KINDS as readonly string[]).includes(input.kind)) return { kind: 'invalid', problem: `"${input.kind}" is not a kind of knockout.` };
+  if (input.quote.length > MAX_QUOTE_CHARS) return { kind: 'invalid', problem: TOO_LONG };
   const quote = quoteInPost(post, input.quote);
   if (!quote) return { kind: 'invalid', problem: 'These words are not in the post.' };
   return { kind: 'ok', brief: { ...brief, knockouts: [...brief.knockouts, { kind: input.kind, quote }] } };
@@ -129,25 +147,37 @@ export function addKnockout(brief: Brief, post: string, input: { kind: KnockoutK
 /**
  * A brief with only the requirements and knockouts whose quotes the post
  * holds; the rest are counted, never shown as the post's words (AC-12.4). For
- * a drafted brief, or one read from a file.
+ * a drafted brief, or one read from a file. A kept item takes the post's own
+ * words for its quote, and a requirement's skills are found again from that
+ * quote and the bank (FR-12.5), whatever it was drafted with. A drafted label
+ * holding a number the quote doesn't is replaced by the quote, so no screen
+ * shows a number the post never said.
  */
-export function confirmBrief(brief: Brief, post: string): { brief: Brief; couldNotConfirm: { requirements: Requirement[]; knockouts: Knockout[] } } {
-  // A kept item takes the post's own words for its quote, whatever it was drafted with.
-  const requirements = brief.requirements.flatMap((requirement) => {
+export function confirmBrief(
+  brief: Brief,
+  post: string,
+  bank: Pick<Bank, 'skills'>,
+): { brief: Brief; couldNotConfirm: { requirements: Requirement[]; knockouts: Knockout[] } } {
+  const requirements: Requirement[] = [];
+  const knockouts: Knockout[] = [];
+  const couldNotConfirm = { requirements: [] as Requirement[], knockouts: [] as Knockout[] };
+  // Each item is searched once.
+  for (const requirement of brief.requirements) {
     const quote = quoteInPost(post, requirement.quote);
-    return quote ? [{ ...requirement, quote }] : [];
-  });
-  const knockouts = brief.knockouts.flatMap((knockout) => {
+    if (!quote) {
+      couldNotConfirm.requirements.push(requirement);
+      continue;
+    }
+    const plain = quote.replace(/\s+/g, ' ');
+    const labelTrue = findNumbers(requirement.label).every((number) => holdsNumber(quote, number.value));
+    requirements.push({ ...requirement, quote, label: requirement.label.trim() && labelTrue ? requirement.label : plain, skills: skillsIn(quote, bank) });
+  }
+  for (const knockout of brief.knockouts) {
     const quote = quoteInPost(post, knockout.quote);
-    return quote ? [{ ...knockout, quote }] : [];
-  });
-  return {
-    brief: { requirements, knockouts },
-    couldNotConfirm: {
-      requirements: brief.requirements.filter((requirement) => !quoteInPost(post, requirement.quote)),
-      knockouts: brief.knockouts.filter((knockout) => !quoteInPost(post, knockout.quote)),
-    },
-  };
+    if (quote) knockouts.push({ ...knockout, quote });
+    else couldNotConfirm.knockouts.push(knockout);
+  }
+  return { brief: { requirements, knockouts }, couldNotConfirm };
 }
 
 /**
@@ -158,7 +188,10 @@ export function confirmBrief(brief: Brief, post: string): { brief: Brief; couldN
 export function evidenceFromSkills(brief: Brief, bank: Pick<Bank, 'facts' | 'skills'>): Evidence[] {
   return brief.requirements.map((requirement) => {
     const names = new Set(requirement.skills.map((name) => name.trim().toLowerCase()));
-    const factIds = bank.facts.filter((fact) => fact.skills.some((skill) => names.has(skill.trim().toLowerCase()))).map((fact) => fact.id);
+    // A fact marked "not for CVs" (FR-11.10) can't be shown on the CV, so it backs nothing there.
+    const factIds = bank.facts
+      .filter((fact) => !fact.flags.notForCv && fact.skills.some((skill) => names.has(skill.trim().toLowerCase())))
+      .map((fact) => fact.id);
     return { requirementId: requirement.id, factIds, strength: factIds.length > 0 ? null : 'gap' };
   });
 }
@@ -167,7 +200,9 @@ export type EvidenceChange = { kind: 'ok'; evidence: Evidence[] } | { kind: 'inv
 
 /** Links a fact to a requirement. A fact the bank doesn't hold is never linked (AC-13.2). */
 export function linkFact(evidence: Evidence[], bank: Pick<Bank, 'facts'>, requirementId: string, factId: string): EvidenceChange {
-  if (!bank.facts.some((fact) => fact.id === factId)) return { kind: 'invalid', problem: `"${factId}" is not a fact in the bank.` };
+  const fact = bank.facts.find((item) => item.id === factId);
+  if (!fact) return { kind: 'invalid', problem: `"${factId}" is not a fact in the bank.` };
+  if (fact.flags.notForCv) return { kind: 'invalid', problem: 'This fact is marked "not for CVs", so it can\'t back a requirement.' };
   const entry = evidence.find((item) => item.requirementId === requirementId);
   if (!entry) return { kind: 'invalid', problem: `"${requirementId}" is not a requirement in the brief.` };
   if (entry.factIds.includes(factId)) return { kind: 'ok', evidence };

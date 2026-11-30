@@ -74,7 +74,7 @@ describe('a quote is in the post, or it is not (AC-12.4)', () => {
         { kind: 'years', quote: 'at least 8 years' },
       ],
     };
-    const { brief, couldNotConfirm } = confirmBrief(drafted, POST);
+    const { brief, couldNotConfirm } = confirmBrief(drafted, POST, bank);
     expect(brief.requirements.map((requirement) => requirement.quote)).toEqual(['strong TypeScript']);
     expect(brief.knockouts).toEqual([{ kind: 'time-zone', quote: 'Must overlap 4 hours with Pacific Time' }]);
     expect(couldNotConfirm.requirements.map((requirement) => requirement.id)).toEqual(['q1']);
@@ -181,5 +181,59 @@ describe('brief.json', () => {
       ],
     });
     expect(readBrief('nope')).toEqual({ kind: 'invalid', problems: ['brief: is not JSON'] });
+  });
+});
+
+describe('what a draft or a file can\'t slip past', () => {
+  it('finds a requirement\'s skills again from its quote and the bank, whatever was drafted (FR-12.5)', () => {
+    const withKube = {
+      ...bank,
+      skills: [...bank.skills, { name: 'Kubernetes', aliases: [], group: 'platform', factIds: ['f_kube'] }],
+      facts: [...bank.facts, { id: 'f_kube', parent: 'r_acme', text: 'Ran Kubernetes.', skills: ['Kubernetes'], numbers: [], from: { kind: 'self', ref: '' }, flags: {}, order: 3 }],
+    } as unknown as Pick<Bank, 'skills' | 'facts'>;
+    const drafted: Brief = { requirements: [{ id: 'q1', kind: 'must', label: 'React', quote: '3+ YEARS of react', skills: ['Kubernetes', 'React', 'Cobol'] }], knockouts: [] };
+    const { brief } = confirmBrief(drafted, POST, withKube);
+    expect(brief.requirements[0]?.skills).toEqual(['React']);
+    expect(evidenceFromSkills(brief, withKube)[0]?.factIds).toEqual(['f_react', 'f_both']);
+  });
+
+  it('replaces a drafted label that holds a number the quote doesn\'t', () => {
+    const drafted: Brief = {
+      requirements: [
+        { id: 'q1', kind: 'must', label: '10+ years of React', quote: '3+ years of React', skills: [] },
+        { id: 'q2', kind: 'must', label: 'Three years of React', quote: '3+ years of React', skills: [] },
+      ],
+      knockouts: [],
+    };
+    expect(confirmBrief(drafted, POST, bank).brief.requirements.map((requirement) => requirement.label)).toEqual(['3+ years of React', 'Three years of React']);
+  });
+
+  it('never searches a quote past its limit, and counts it under "could not confirm"', () => {
+    const long = `${'a '.repeat(10_000)}zzz`;
+    const post = 'a '.repeat(50_000);
+    const start = performance.now();
+    const { brief, couldNotConfirm } = confirmBrief({ requirements: [{ id: 'q1', kind: 'must', label: 'x', quote: long, skills: [] }], knockouts: [{ kind: 'years', quote: long }] }, post, bank);
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(brief.requirements).toEqual([]);
+    expect(couldNotConfirm.requirements).toHaveLength(1);
+    expect(couldNotConfirm.knockouts).toHaveLength(1);
+    expect(addRequirement(empty, post, bank, { kind: 'must', quote: long })).toEqual({ kind: 'invalid', problem: 'A quote can be 1,000 characters at most. Mark a shorter part of the post.' });
+    expect(addKnockout(empty, post, { kind: 'years', quote: long }).kind).toBe('invalid');
+    const sentence = `${'We build tide charts for small harbours and need careful people. '.repeat(4)}`.trim();
+    expect(sentence.length).toBeGreaterThan(250);
+    expect(quoteInPost(`Intro.\n${sentence}\nEnd.`, sentence)).toBe(sentence);
+  });
+
+  it('never finds "C+" inside "C++"', () => {
+    expect(quoteInPost('We use C++ daily.', 'C+')).toBeNull();
+    expect(quoteInPost('We use C++ daily.', 'C++')).toBe('C++');
+  });
+
+  it('never links a fact marked "not for CVs"', () => {
+    const hidden = { ...bank, facts: bank.facts.map((fact) => (fact.id === 'f_ts' ? { ...fact, flags: { notForCv: true } } : fact)) } as Pick<Bank, 'skills' | 'facts'>;
+    const brief: Brief = { requirements: [{ id: 'q1', kind: 'must', label: 'TS', quote: 'strong TypeScript', skills: ['TypeScript'] }], knockouts: [] };
+    const evidence = evidenceFromSkills(brief, hidden);
+    expect(evidence[0]?.factIds).toEqual(['f_both']);
+    expect(linkFact(evidence, hidden, 'q1', 'f_ts')).toEqual({ kind: 'invalid', problem: 'This fact is marked "not for CVs", so it can\'t back a requirement.' });
   });
 });
