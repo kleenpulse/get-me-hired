@@ -12,9 +12,11 @@
 // "I was a frontend engineer at Acme from Sep 2024 to Mar 2025." and "I worked
 // at Acme" give Acme, while "at scale", "at night", "spoke at Google Cloud Next",
 // "was hosted at Vercel" and "a student at Lakeside University" give nothing.
-// "I was at Acme from …" gives nothing too: a missed claim is the cheaper error. The claim names no title:
-// bank-conflicts.ts ties it to a role only when one role at that employer is in
-// play. Fenced code is skipped.
+// "I was at Acme from …" gives nothing too: a missed claim is the cheaper error.
+// A stated limit: the role noun may be someone else's ("I met the lead designer
+// at Figma Config from 2023 to 2024" gives a claim), since code can't tell whose
+// role it is. The claim names no title: bank-conflicts.ts ties it to a role only
+// when one role at that employer is in play. Fenced code is skipped.
 //
 // From a CV's text, a line gives a claim when it holds exactly one date range
 // and its words before the range read "Title at Employer", or two parts joined
@@ -25,10 +27,13 @@
 // line gives no claim: a stated limit, as is a title with none of those words.
 // A line may also read "range, then Title, Employer". A line that holds only a
 // range and punctuation reads the line right above or right below it, in the
-// same section: the one that reads as a title and employer, when only one
-// does and no other dates line took it. When both do, the section's layout (dates
-// above their titles, or below) decides, learned from its other dates lines, and
-// when that is unknown or mixed the line gives no claim. No title or employer
+// same section: the one that reads as a title and employer, when the other side
+// holds nothing that could be a role and no other dates line took it. A plain
+// line that doesn't read as a role ("Barista, Cafe Uno", whose title has none of
+// the job-title words) could still be the one the dates belong to, so it blocks
+// the pairing. Then the section's layout (dates above their titles, or below)
+// decides, learned from its other dates lines, and when that is unknown or mixed,
+// or its side doesn't read as a role, the line gives no claim. No title or employer
 // may hold a date or "present". A line with three parts ("Senior Engineer,
 // Platform, Acme") is read as its first two, a stated limit: code can't tell a
 // team from an employer. The employer ends at the next comma, "·", "|" or "(", so a place after it
@@ -175,6 +180,12 @@ interface CvLine {
   words: string;
   /** Title and employer read from a line with no range. */
   named: { title: string; employer: string } | null;
+  /**
+   * A line with no range that isn't blank, a heading or a bullet, and doesn't
+   * read as a title and employer: it may still be the role a dates line belongs
+   * to ("Barista, Cafe Uno"), so it blocks a pairing rather than being skipped.
+   */
+  plain: boolean;
 }
 
 type Named = { title: string; employer: string };
@@ -191,7 +202,7 @@ export function cvClaims(text: string, ref: string): Claim[] {
     if (name) {
       reading = !SKIP_SECTION.test(name);
       section += 1;
-      lines.push({ raw: line, reading, section, range: null, words: '', named: null });
+      lines.push({ raw: line, reading, section, range: null, words: '', named: null, plain: false });
       continue;
     }
     const ranges = trimmed ? findDateRanges(trimmed) : [];
@@ -205,7 +216,8 @@ export function cvClaims(text: string, ref: string): Claim[] {
       words = before || after;
     }
     const named = ranges.length === 0 && trimmed ? titleAndEmployer(trimmed) : null;
-    lines.push({ raw: line, reading, section, range, words, named });
+    const plain = ranges.length === 0 && trimmed !== '' && !/^[-*•+]\s/.test(trimmed) && !named;
+    lines.push({ raw: line, reading, section, range, words, named, plain });
   }
 
   const claims: { at: number; claim: Claim }[] = [];
@@ -236,15 +248,18 @@ export function cvClaims(text: string, ref: string): Claim[] {
     if (named) add(at, named, line.raw);
   });
 
-  // A line that is only dates reads the line right above or right below it: in the same section, with no range of
-  // its own, and not read by another dates line. When only one of the two reads as a title and employer, it is
-  // taken, and the section's layout noted. When both do, the section's layout decides if it is one way only.
-  // Otherwise the line gives no claim.
-  const neighbour = (at: number, step: -1 | 1) => {
+  // A line that is only dates reads the line right above or right below it, in the same section. Each side is
+  // "parsed" (it reads as a title and employer, and no other dates line took it), "plain" (it could be the role
+  // but doesn't read as one) or "none". A parsed side is taken at once only when the other side is none, and the
+  // section's layout is noted. Otherwise the line waits, and the section's layout picks the side, if the layout is
+  // one way only. A side that isn't parsed then gives no claim, so dates are never moved past a role code can't read.
+  const side = (at: number, step: -1 | 1): 'parsed' | 'plain' | 'none' => {
     const near = at + step;
     const line = lines[near];
-    return line && line.section === (lines[at] as CvLine).section && line.named && !used.has(near) ? near : -1;
+    if (!line || line.section !== (lines[at] as CvLine).section || used.has(near)) return 'none';
+    return line.named ? 'parsed' : line.plain ? 'plain' : 'none';
   };
+  const neighbour = (at: number, step: -1 | 1) => (side(at, step) === 'parsed' ? at + step : -1);
   const take = (at: number, near: number, side: 'above' | 'below') => {
     used.add(near);
     const self = lines[at] as CvLine;
@@ -254,11 +269,11 @@ export function cvClaims(text: string, ref: string): Claim[] {
   };
   const waiting: number[] = [];
   for (const at of datesOnly) {
-    const above = neighbour(at, -1);
-    const below = neighbour(at, 1);
-    if (above >= 0 && below < 0) take(at, above, 'above');
-    else if (below >= 0 && above < 0) take(at, below, 'below');
-    else if (above >= 0 && below >= 0) waiting.push(at);
+    const above = side(at, -1);
+    const below = side(at, 1);
+    if (above === 'parsed' && below === 'none') take(at, at - 1, 'above');
+    else if (below === 'parsed' && above === 'none') take(at, at + 1, 'below');
+    else if (above !== 'none' || below !== 'none') waiting.push(at);
   }
   for (const at of waiting) {
     const sides = layout.get((lines[at] as CvLine).section);

@@ -172,3 +172,27 @@ describe('claims the sources never make', () => {
     expect(sentence('From Sep 2024 to Mar 2025 I worked at Acme.').map((claim) => claim.subject)).toEqual([{ kind: 'role', employer: 'Acme' }]);
   });
 });
+
+describe('a role line code can\'t read still owns its dates', () => {
+  const pairs = (text: string) => cvClaims(text, 'cv.txt').map((claim) => [claim.subject.kind === 'role' ? claim.subject.employer : '', claim.value]);
+
+  it('never moves a barista\'s dates onto the next role', () => {
+    expect(pairs('Experience\nBarista, Cafe Uno\n2015 – 2017\nFrontend Engineer, Acme\n2019 – 2022')).toEqual([
+      ['Acme', { field: 'dates', start: '2019', end: '2022' }],
+    ]);
+  });
+
+  it('never moves a nurse\'s dates onto the next role, and still reads the roles around it', () => {
+    expect(
+      pairs('Experience\nFrontend Engineer, Acme\n2022 – present\nNurse, City Hospital\n2015 – 2017\nProduct Designer, Harbour Maps\n2019 – 2022'),
+    ).toEqual([
+      ['Acme', { field: 'dates', start: '2022', end: 'present' }],
+      ['Harbour Maps', { field: 'dates', start: '2019', end: '2022' }],
+    ]);
+  });
+
+  it('lets a bullet or a blank line through, since neither can be a role', () => {
+    expect(pairs('Frontend Engineer, Acme\n2019 – 2022\n- Built the checkout.')).toEqual([['Acme', { field: 'dates', start: '2019', end: '2022' }]]);
+    expect(pairs('Frontend Engineer, Acme\n2019 – 2022\n\nNurse, City Hospital')).toEqual([['Acme', { field: 'dates', start: '2019', end: '2022' }]]);
+  });
+});
