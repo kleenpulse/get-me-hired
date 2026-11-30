@@ -10,7 +10,7 @@ import { nextStepFor } from '@/core/lifecycle';
 import { PROVIDERS } from '@/core/providers';
 import { newGroupOf, type TodayReason } from '@/core/ranking';
 import { ageText, freshness, roleText, roundAgeText, shortDate, whyLine } from '@/app/format';
-import { nameIsCompany } from '@/app/erase';
+import { nameIsCompany, reportsStillNaming, type ShownReport } from '@/app/erase';
 import type { LinkedFolder } from '@/app/folder';
 import { isScrubbed } from '@/app/retention';
 import type { PersonToFind } from '@/core/person-in-files';
@@ -138,9 +138,10 @@ function PersonBlock({
   /** Called after a delete, with what to tell screen readers. */
   /**
    * `failed`: nothing was deleted, and the message says why. `offer`: a folder is linked, so its copies can be
-   * cleared. `left`: what to say about longer addresses holding theirs that were left as they are.
+   * cleared. `left`: what to say about reports still mentioning them and longer addresses left as they are.
+   * `done`: how many saved reports were deleted too, when the user ticked that.
    */
-  onDeleted: (message: string, failed?: boolean, offer?: ClearOffer, left?: string) => void;
+  onDeleted: (message: string, failed?: boolean, offer?: ClearOffer, left?: string, done?: string) => void;
 }) {
   const { actions, data, today } = useApp();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -155,6 +156,9 @@ function PersonBlock({
   const blockThem = personEntry(person.name, lead, today);
   // The linked folder, looked up when the dialog opens: its daily copies still hold the person (FRD D24).
   const [folder, setFolder] = useState<LinkedFolder | null>(null);
+  // The saved reports the delete would leave still mentioning them (FRD D24), read when the dialog opens.
+  const [naming, setNaming] = useState<ShownReport[]>([]);
+  const [dropNaming, setDropNaming] = useState(false);
   const remove = async (block: boolean) => {
     dialog.current?.close();
     // Taken before the delete: once it is done, nothing in the app holds the name or the addresses.
@@ -163,9 +167,14 @@ function PersonBlock({
       addresses: person.contacts.filter((contact) => contact.method === 'email').map((contact) => contact.value.trim()).filter(Boolean),
       byName: !nameIsCompany(person.name, lead),
     };
-    const { outcome, longerLeft } = await actions.deletePerson(lead.key, index, person.name, block ? blockThem : null);
-    const left = longerLeft > 0 ? t.longerLeft(longerLeft) : undefined;
-    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name), false, folder ? { person: find, folder } : undefined, left);
+    const ticked = dropNaming && naming.length > 0;
+    const result = await actions.deletePerson(lead.key, index, person.name, block ? blockThem : null, ticked ? naming : []);
+    const { outcome, longerLeft, reportsDeleted, reportsStill } = result;
+    // What happened, not what was asked: a report kept by the check, or not on the list, is named.
+    const still = ticked && reportsStill.length > 0 ? t.reportsStill(reportsStill.length, reportsStill.map((report) => `${shortDate(report.date)} (${report.reportName})`).join(', ')) : '';
+    const left = [still, longerLeft > 0 ? t.longerLeft(longerLeft) : ''].filter(Boolean).join(' ') || undefined;
+    const done = reportsDeleted > 0 ? t.reportsDeleted(reportsDeleted) : undefined;
+    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name), false, folder ? { person: find, folder } : undefined, left, done);
     // Another tab saved first: nothing was deleted, and the user is told so in those words.
     else if (outcome === 'not-saved') onDeleted(t.notDeleted(person.name), true);
   };
@@ -229,6 +238,8 @@ function PersonBlock({
           variant="quiet"
           aria-label={t.deletePersonFor(person.name)}
           onClick={() => {
+            setNaming(reportsStillNaming(data, lead.key, index, person.name));
+            setDropNaming(false);
             dialog.current?.showModal();
             // The safe choice gets focus, not the first button (Delete).
             cancel.current?.focus();
@@ -257,6 +268,28 @@ function PersonBlock({
               </li>
             ))}
           </ul>
+          {naming.length > 0 && (
+            // A block that holds its own control takes the ground colour. Unticked unless the user ticks it.
+            <div className="flex flex-col gap-2 rounded-tile bg-background p-3.5">
+              <p className="max-w-[68ch] type-body">{d.reportsIntro(person.name)}</p>
+              <ul className="flex flex-col gap-1">
+                {naming.map((report) => (
+                  <li key={`${report.at}|${report.reportName}`} className="type-data">
+                    {shortDate(report.date)} · {report.reportName}
+                  </li>
+                ))}
+              </ul>
+              <label className="flex min-h-11 cursor-pointer items-start gap-3 type-body-strong">
+                <input
+                  type="checkbox"
+                  checked={dropNaming}
+                  onChange={(event) => setDropNaming(event.target.checked)}
+                  className="mt-0.5 size-5 shrink-0 cursor-pointer accent-[var(--foreground)]"
+                />
+                {d.reportsDelete}
+              </label>
+            </div>
+          )}
           {/* Three choices don't fit on one line, so they stack. Focus starts on Cancel. */}
           <div className="flex flex-col gap-2">
             <Button variant="destructive" onClick={() => remove(false)} className="w-full justify-center">
@@ -419,6 +452,8 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
   const [notDeleted, setNotDeleted] = useState('');
   // Shown after a delete that left longer addresses holding theirs (FRD D24): check first.
   const [leftNote, setLeftNote] = useState('');
+  // Shown after a delete that also deleted saved reports: the user ticked it, so it is said where it can be seen.
+  const [doneNote, setDoneNote] = useState('');
   // After a delete with a folder linked: the offer to clear the folder's copies that still hold the person.
   const [clearOffer, setClearOffer] = useState<ClearOffer | null>(null);
   const people = useRef<HTMLDivElement>(null);
@@ -489,6 +524,11 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
           {deleted}
         </p>
         {notDeleted && <Reason alert>{notDeleted}</Reason>}
+        {doneNote && (
+          <Banner icon={Check}>
+            {doneNote}
+          </Banner>
+        )}
         {leftNote && (
           <Banner tone="warning" icon={Info}>
             {leftNote}
@@ -509,10 +549,11 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
                 lead={lead}
                 person={person}
                 index={index}
-                onDeleted={(message, failed, offer, left) => {
-                  setDeleted(failed ? '' : left ? `${message} ${left}` : message);
+                onDeleted={(message, failed, offer, left, done) => {
+                  setDeleted(failed ? '' : [message, done, left].filter(Boolean).join(' '));
                   setNotDeleted(failed ? message : '');
                   setLeftNote(failed ? '' : (left ?? ''));
+                  setDoneNote(failed ? '' : (done ?? ''));
                   setClearOffer(offer ?? null);
                   // The person's block is gone, so focus moves to the section it was in.
                   if (!offer) people.current?.focus();

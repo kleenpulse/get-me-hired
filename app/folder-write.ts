@@ -355,7 +355,11 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
 
 export function planFolderWrite(existing: readonly ZipFile[], data: AppData, cv: CvSave = {}): FolderPlan {
   const byName = new Map(existing.map((file) => [file.name, file.data]));
-  const taken = new Set(existing.flatMap((file) => (file.name.startsWith('runs/') ? [file.name.slice(5)] : [])));
+  // A deleted report's name stays taken, even once its file is gone from the folder: a new report never takes it.
+  const taken = new Set([
+    ...existing.flatMap((file) => (file.name.startsWith('runs/') ? [file.name.slice(5)] : [])),
+    ...data.runs.flatMap((run) => (run.reportDeleted && run.reportName ? [run.reportName] : [])),
+  ]);
   const reports = new Map(existing.flatMap((file) => (file.name.startsWith('runs/') ? [[decoder.decode(file.data), file.name.slice(5)] as const] : [])));
 
   // Each report keeps the name of the folder's copy with the same words, or gets a free one.

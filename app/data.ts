@@ -21,9 +21,11 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  *   1: the hunt's data.
  *   2: also the CV half's data: the fact bank (FR-9.8, FRD D24).
  *   3: a fact bank that holds retired ids (FRD D24). An app that reads only 2 would hand them out again.
+ *   4: a run whose report the user deleted (FR-9.5, FRD D24). An app that reads only 3 would save it
+ *      without its report's name, and the folder's copy of the report would come back.
  * A backup's format_version stays at most 2: its bank.json carries its own version (FRD §11.4).
  */
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
 export const DEFAULT_DAILY_TARGET = 20;
 /**
  * The monthly spending cap a new user starts with, in US dollars at the list
@@ -103,6 +105,12 @@ export interface RunRecord {
   unreported?: number;
   /** True once the report was deleted under retention (FR-9.7). The counts stay. */
   reportExpired?: boolean;
+  /**
+   * True once the user deleted the report after deleting a person it still named (FR-9.5, FRD D24). The
+   * run keeps `reportName` and has no `report`: the name keeps the folder's copy of the file from coming
+   * back as a report of its own, and is never handed to a new report. The counts stay.
+   */
+  reportDeleted?: true;
   /** The run report (FR-8.1) as Markdown, and its file name in `runs/`. Hunts from before reports have none. */
   report?: string;
   reportName?: string;
@@ -167,7 +175,9 @@ export interface AppApplication extends StoredApplication {
  * was. When the last CV data goes, nothing is left that a version 1 app can't
  * read, so 1 is right again.
  */
-export function formatVersionFor(data: Pick<AppData, 'bank' | 'applications'>, hasRecords = false): number {
+export function formatVersionFor(data: Pick<AppData, 'bank' | 'applications'> & { runs?: readonly RunRecord[] }, hasRecords = false): number {
+  // An app that reads only 3 would write the run without its report's name, so the folder's copy would come back.
+  if (data.runs?.some((run) => run.reportDeleted)) return 4;
   // An app that reads only 2 reads the bank straight from storage, without readBank, so it would mint ids blind.
   if ((data.bank?.retiredIdHashes?.length ?? 0) > 0) return 3;
   return data.bank || (data.applications?.length ?? 0) > 0 || hasRecords ? 2 : 1;

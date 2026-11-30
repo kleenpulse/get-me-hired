@@ -583,6 +583,8 @@ export const strings = {
       deleteAndBlock: 'Delete and don’t contact again',
       folderCopies:
         'Your linked folder keeps a copy of its files on each day you save, in .get-me-hired/backups, until 14 later days with a save have passed. Copies made before this delete still hold this person.',
+      reportsIntro: (name: string) => `These saved reports would still mention ${name}, because the app didn’t write those lines:`,
+      reportsDelete: 'Also delete these reports from this browser. This can’t be undone here; an earlier backup and your folder’s copy still hold them.',
     },
     clearCopies: {
       title: (name: string) => `Clear the copies in your folder that still hold ${name}?`,
@@ -623,6 +625,9 @@ export const strings = {
     notesSaved: 'Notes saved.',
     peopleRemoved: 'The people on this lead were removed after it ended, as set in Settings → Keeping data.',
     deleted: (name: string) => `${name} was deleted.`,
+    reportsDeleted: (count: number) => `${plural(count, 'saved report', 'saved reports')} ${count === 1 ? 'was' : 'were'} deleted. The counts stay in History.`,
+    reportsStill: (count: number, which: string) =>
+      `${plural(count, 'saved report', 'saved reports')} still ${count === 1 ? 'mentions' : 'mention'} them: ${which}. ${count === 1 ? 'It' : 'Each'} changed after you opened this, or was not on the list.`,
     longerLeft: (count: number) =>
       `${plural(count, 'longer address', 'longer addresses')} that ${count === 1 ? 'contains theirs was left as it is' : 'contain theirs were left as they are'}. It may be someone else’s address, or theirs run into a word. Check this lead, your reports and your applications.`,
     deletedAndBlocked: (name: string) => `${name} was deleted and added to your do-not-contact list.`,
@@ -1001,6 +1006,7 @@ export const strings = {
     download: 'Download report',
     noReport: 'This hunt ran before reports were added, so it has none.',
     reportExpired: (days: number) => `Its report was deleted after ${days} days, as set in Settings. The counts stay.`,
+    reportDeleted: 'You deleted its report, because it still mentioned a person you deleted. The counts stay.',
   },
 
   dropReasons: {
