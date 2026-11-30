@@ -78,6 +78,8 @@ import {
 } from '@/core/applications';
 import { newPosting } from '@/core/posting';
 import type { Brief } from '@/core/brief';
+import { emptyBank, type Bank as FactBank } from '@/core/bank';
+import type { EditResult } from '@/core/bank-edit';
 
 /** What a commit did: written, kept in memory (saving is off), or not saved. */
 type CommitOutcome = WriteOutcome | 'memory';
@@ -186,6 +188,18 @@ interface Actions {
    * problem nothing changes, and the result says why.
    */
   acceptSuggestion: (entry: SuggestedEntry, acceptance: Acceptance) => Promise<AcceptResult>;
+  /**
+   * Edits the fact bank by hand (FR-11.8): the change runs on the bank in the newest data, inside the
+   * save, so another tab's bank is built on, and the answer is the one applied. `not-saved` when
+   * another tab saved at the same moment: nothing changed.
+   */
+  /**
+   * Applies a bank edit to the newest bank. `reserved` holds the fact ids stored evidence names, for a new
+   * fact to avoid; stored evidence is brought in line with the new bank in the same save (FRD D24).
+   */
+  editBank: (change: (bank: FactBank, reserved: ReadonlySet<string>) => EditResult) => Promise<EditResult | { kind: 'not-saved' }>;
+  /** How many applications' evidence links any of these facts (for a delete confirm). */
+  applicationsLinking: (factIds: readonly string[]) => Promise<number>;
   /** Applies the user's pick for a conflict to the fact bank (FR-11.7), to the newest data. */
   settleConflict: (conflict: Conflict, pick: { option: number } | { typed: ClaimValue }) => Promise<SettleResult>;
   /**
@@ -1027,16 +1041,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // Loaded with the screen that uses them, so the first page load doesn't pay for the bank's code.
       acceptSuggestion: async (entry, acceptance) => {
-        const { acceptInto } = await import('./bank-screen');
+        const [{ acceptInto }, { evidenceFactIds, evidenceRepair }] = await Promise.all([import('./bank-screen'), import('./evidence-repair')]);
+        const reserved = evidenceFactIds(savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords());
         // Worked out on the data React holds as it applies the change (commit), so the answer the screen
         // shows is the one that was applied, even when another tab's save landed a moment before.
         let result: AcceptResult | null = null;
-        await commit((current) => {
-          const change = acceptInto(current, entry, acceptance);
-          result = change.result;
-          return change.data;
-        });
+        const banks: { before: FactBank | null; after: FactBank | null } = { before: null, after: null };
+        await commit(
+          (current) => {
+            const change = acceptInto(current, entry, acceptance, reserved);
+            result = change.result;
+            if (change.result.kind === 'ok') {
+              banks.before = current.bank ?? emptyBank();
+              banks.after = change.data.bank ?? null;
+            }
+            return change.data;
+          },
+          () => evidenceRepair(banks.before, banks.after),
+        );
         return result ?? { kind: 'invalid', problems: [strings.bank.import.notApplied] };
+      },
+
+      applicationsLinking: async (factIds) => {
+        const wanted = new Set(factIds);
+        const held = savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords();
+        return held.filter((record) => record.brief?.evidence?.some((link) => link.factIds.some((id) => wanted.has(id)))).length;
+      },
+
+      editBank: async (change) => {
+        const { evidenceFactIds, evidenceRepair } = await import('./evidence-repair');
+        const reserved = evidenceFactIds(savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords());
+        let result: EditResult | null = null;
+        const banks: { before: FactBank | null; after: FactBank | null } = { before: null, after: null };
+        const outcome = await commit(
+          (current) => {
+            const before = current.bank ?? emptyBank();
+            const applied = change(before, reserved);
+            result = applied;
+            if (applied.kind !== 'ok') return current;
+            banks.before = before;
+            banks.after = applied.bank;
+            return { ...current, bank: applied.bank };
+          },
+          // Stored evidence follows the bank in the same transaction, so no record names a free id (FRD D24).
+          () => evidenceRepair(banks.before, banks.after),
+        );
+        const applied = result as EditResult | null;
+        if (!applied) return { kind: 'not-saved' };
+        if (applied.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory') return { kind: 'not-saved' };
+        return applied;
       },
 
       settleConflict: async (conflict, pick) => {

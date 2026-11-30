@@ -1,0 +1,378 @@
+// Editing the fact bank by hand (FR-11.8, FR-11.1, FR-11.10), part 1: the
+// person, roles and projects, facts, and adding a skill. Every function is pure:
+// it returns a new bank, never changes the one passed in, and returns "ok" only
+// when the result reads back through readBank, so no edit can leave a bank the
+// app can't read.
+//
+// The rules that keep the bank true (principles 2 and 8):
+// - A fact's numbers are worked out from its words (findNumbers, kept only when
+//   holdsNumber finds them), never typed.
+// - A fact keeps where it came from only while it still says what its source
+//   says: an edit that changes which numbers it holds makes it the user's own
+//   (from "self"). A reword with the same numbers keeps its source.
+// - Skills are only the bank's own: a fact is tagged with a skill the bank
+//   holds, and each skill's factIds stay in step with the facts.
+// - Ids come from the text and never reuse one the bank holds.
+// - Removing a role, a project or a fact leaves no id behind it: skills' and
+//   summaries' factIds are cleaned too. A summary left with no facts behind it
+//   is never used on a CV (FRD D24, principle 8).
+
+import { holdsNumber, readBank, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type Project, type Role, type RoleKind, type SkillGroup } from './bank';
+import { freshId, slug } from './bank-import';
+import { webAddress } from './web-address';
+import { findNumbers } from './write-ups';
+
+export type EditResult = { kind: 'ok'; bank: Bank; id?: string } | { kind: 'invalid'; problem: string; code: EditProblem };
+
+export type EditProblem =
+  | 'empty'
+  | 'too-long'
+  | 'not-a-link'
+  | 'not-a-month'
+  | 'end-before-start'
+  | 'years'
+  | 'kind'
+  | 'group'
+  | 'unknown-skill'
+  | 'skill-taken'
+  | 'both-flags'
+  | 'not-found'
+  | 'unreadable';
+
+/** The longest text a field of the bank may hold when typed here: a fact is a sentence or two. */
+export const MAX_FIELD_CHARS = 600;
+
+const fail = (code: EditProblem, problem: string): EditResult => ({ kind: 'invalid', problem, code });
+
+/** The bank, if it reads back as bank.json; otherwise a refusal. The last step of every edit. */
+function done(bank: Bank, id?: string): EditResult {
+  const read = readBank(writeBank(bank));
+  if (read.kind !== 'ok') return fail('unreadable', read.kind === 'invalid' ? read.problems.join('; ') : 'The bank would not read back.');
+  return { kind: 'ok', bank, ...(id ? { id } : {}) };
+}
+
+/** One line of text: line breaks and runs of space folded to one space, ends trimmed. */
+export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** The numbers a fact's words hold, as the bank keeps them. */
+export function numbersOf(text: string): string[] {
+  return [...new Set(findNumbers(text).map((number) => number.value))].filter((number) => holdsNumber(text, number));
+}
+
+// Numbers compared as a set: "2 of 2" edited to "2" holds the same numbers, so it keeps its source.
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
+
+const takenIds = (bank: Bank) => new Set([...bank.roles, ...bank.projects, ...bank.facts, ...bank.summaries].map((item) => item.id));
+
+function checkLink(link: string | undefined): EditResult | null {
+  if (link && webAddress(link) === null) return fail('not-a-link', 'Use a full web address that starts with https://.');
+  return null;
+}
+
+function checkText(value: string, required: boolean): EditResult | null {
+  const text = oneLine(value);
+  if (required && !text) return fail('empty', 'Fill this in.');
+  if (text.length > MAX_FIELD_CHARS) return fail('too-long', `This can be ${MAX_FIELD_CHARS} characters at most.`);
+  return null;
+}
+
+// ---- The person (FR-11.1) ----
+
+/** The person, as the user gave it. A link's address is what a CV carries; its shown text is theirs. */
+export function updatePerson(bank: Bank, person: Person): EditResult {
+  for (const field of ['name', 'email', 'phone', 'place', 'timeZone', 'overlap', 'workStatus'] as const) {
+    const problem = checkText(person[field], false);
+    if (problem) return problem;
+  }
+  if (!Number.isInteger(person.yearsOfExperience) || person.yearsOfExperience < 0 || person.yearsOfExperience > 60) {
+    return fail('years', 'Years of experience is a whole number from 0 to 60. Use 0 to leave it out.');
+  }
+  const links = [];
+  for (const link of person.links) {
+    if (!link.url.trim()) return fail('empty', 'Each link needs its web address.');
+    const bad = checkLink(link.url.trim());
+    if (bad) return bad;
+    links.push({ label: oneLine(link.label), url: link.url.trim(), show: oneLine(link.show) });
+  }
+  const clean: Person = {
+    name: oneLine(person.name),
+    email: oneLine(person.email),
+    phone: oneLine(person.phone),
+    place: oneLine(person.place),
+    timeZone: oneLine(person.timeZone),
+    overlap: oneLine(person.overlap),
+    workStatus: oneLine(person.workStatus),
+    yearsOfExperience: person.yearsOfExperience,
+    links,
+  };
+  return done({ ...bank, person: clean });
+}
+
+// ---- Roles and projects ----
+
+export interface RoleInput {
+  employer: string;
+  title: string;
+  start: string;
+  end: string;
+  kind: RoleKind;
+  stack: string[];
+  link?: string;
+}
+
+function checkRole(input: RoleInput): EditResult | null {
+  for (const value of [input.employer, input.title]) {
+    const problem = checkText(value, true);
+    if (problem) return problem;
+  }
+  if (!MONTH.test(input.start)) return fail('not-a-month', 'The start is a month, written like 2024-09.');
+  if (input.end !== 'present' && !MONTH.test(input.end)) return fail('not-a-month', 'The end is a month, written like 2025-03, or "present".');
+  if (input.end !== 'present' && input.end < input.start) return fail('end-before-start', 'The end is before the start.');
+  if (!(ROLE_KINDS as readonly string[]).includes(input.kind)) return fail('kind', 'Pick a kind of work.');
+  return checkLink(input.link);
+}
+
+const roleFrom = (id: string, input: RoleInput): Role => ({
+  id,
+  employer: oneLine(input.employer),
+  title: oneLine(input.title),
+  start: input.start,
+  end: input.end,
+  kind: input.kind,
+  stack: input.stack.map(oneLine).filter(Boolean),
+  ...(input.link?.trim() ? { link: input.link.trim() } : {}),
+});
+
+/** True when the bank already holds a role at this employer with this title: two stints are real, so it only warns. */
+export function roleTwice(bank: Bank, input: Pick<RoleInput, 'employer' | 'title'>, except?: string): boolean {
+  const same = (a: string, b: string) => oneLine(a).toLowerCase() === oneLine(b).toLowerCase();
+  return bank.roles.some((role) => role.id !== except && same(role.employer, input.employer) && same(role.title, input.title));
+}
+
+export function addRole(bank: Bank, input: RoleInput): EditResult {
+  const problem = checkRole(input);
+  if (problem) return problem;
+  const id = freshId(`r_${slug(input.employer)}`, takenIds(bank));
+  return done({ ...bank, roles: [...bank.roles, roleFrom(id, input)] }, id);
+}
+
+export function editRole(bank: Bank, id: string, input: RoleInput): EditResult {
+  if (!bank.roles.some((role) => role.id === id)) return fail('not-found', 'This role is no longer in your bank.');
+  const problem = checkRole(input);
+  if (problem) return problem;
+  return done({ ...bank, roles: bank.roles.map((role) => (role.id === id ? roleFrom(id, input) : role)) }, id);
+}
+
+export interface ProjectInput {
+  name: string;
+  tagline: string;
+  link?: string;
+  date?: string;
+  stack: string[];
+}
+
+function checkProject(input: ProjectInput): EditResult | null {
+  const name = checkText(input.name, true);
+  if (name) return name;
+  const tagline = checkText(input.tagline, false);
+  if (tagline) return tagline;
+  return checkLink(input.link);
+}
+
+const projectFrom = (id: string, input: ProjectInput, keep?: Project): Project => ({
+  id,
+  name: oneLine(input.name),
+  tagline: oneLine(input.tagline),
+  ...(input.link?.trim() ? { link: input.link.trim() } : {}),
+  ...(keep?.source ? { source: keep.source } : {}),
+  ...(input.date?.trim() ? { date: oneLine(input.date) } : {}),
+  stack: input.stack.map(oneLine).filter(Boolean),
+});
+
+export function addProject(bank: Bank, input: ProjectInput): EditResult {
+  const problem = checkProject(input);
+  if (problem) return problem;
+  const id = freshId(`p_${slug(input.name)}`, takenIds(bank));
+  return done({ ...bank, projects: [...bank.projects, projectFrom(id, input)] }, id);
+}
+
+export function editProject(bank: Bank, id: string, input: ProjectInput): EditResult {
+  const known = bank.projects.find((project) => project.id === id);
+  if (!known) return fail('not-found', 'This project is no longer in your bank.');
+  const problem = checkProject(input);
+  if (problem) return problem;
+  return done({ ...bank, projects: bank.projects.map((project) => (project.id === id ? projectFrom(id, input, known) : project)) }, id);
+}
+
+/** What removing a role or project takes with it, for the screen to say before it asks. */
+export function entryReach(bank: Bank, id: string): { facts: number; emptiedSummaries: number } {
+  const gone = new Set(bank.facts.filter((fact) => fact.parent === id).map((fact) => fact.id));
+  return { facts: gone.size, emptiedSummaries: emptied(bank, gone) };
+}
+
+/** How many summaries would be left with no facts behind them, once these facts go. */
+function emptied(bank: Bank, gone: ReadonlySet<string>): number {
+  return bank.summaries.filter((summary) => summary.factIds.length > 0 && summary.factIds.every((id) => gone.has(id))).length;
+}
+
+/** The bank without these facts, and without their ids anywhere else. */
+function withoutFacts(bank: Bank, gone: ReadonlySet<string>): Bank {
+  return {
+    ...bank,
+    facts: bank.facts.filter((fact) => !gone.has(fact.id)),
+    skills: bank.skills.map((skill) => ({ ...skill, factIds: skill.factIds.filter((id) => !gone.has(id)) })),
+    summaries: bank.summaries.map((summary) => ({ ...summary, factIds: summary.factIds.filter((id) => !gone.has(id)) })),
+  };
+}
+
+/** Removes a role or a project and every fact under it. */
+export function removeEntry(bank: Bank, id: string): EditResult {
+  if (!bank.roles.some((role) => role.id === id) && !bank.projects.some((project) => project.id === id)) {
+    return fail('not-found', 'This is no longer in your bank.');
+  }
+  const gone = new Set(bank.facts.filter((fact) => fact.parent === id).map((fact) => fact.id));
+  const next = withoutFacts(bank, gone);
+  return done({ ...next, roles: next.roles.filter((role) => role.id !== id), projects: next.projects.filter((project) => project.id !== id) });
+}
+
+// ---- Skills ----
+
+/** The smallest skill: a name and a group. A name that is already a skill's name or alias, case and spacing aside, is refused. */
+export function addSkill(bank: Bank, input: { name: string; group: SkillGroup }): EditResult {
+  const problem = checkText(input.name, true);
+  if (problem) return problem;
+  if (!(SKILL_GROUPS as readonly string[]).includes(input.group)) return fail('group', 'Pick a group.');
+  const name = oneLine(input.name);
+  const key = name.toLowerCase();
+  if (bank.skills.some((skill) => [skill.name, ...skill.aliases].some((known) => oneLine(known).toLowerCase() === key))) {
+    return fail('skill-taken', `"${name}" is already a skill in your bank.`);
+  }
+  return done({ ...bank, skills: [...bank.skills, { name, aliases: [], group: input.group, factIds: [] }] });
+}
+
+// ---- Facts ----
+
+export interface FactInput {
+  text: string;
+  proof?: string;
+  /** Skill names, each one the bank holds (by name or alias). */
+  skills: string[];
+  notForCv?: boolean;
+  alwaysShow?: boolean;
+}
+
+/** The bank's canonical skill names for these picks, or the first name the bank doesn't hold. */
+function pickSkills(bank: Bank, picks: readonly string[]): { names: string[] } | { unknown: string } {
+  const names: string[] = [];
+  for (const picked of picks) {
+    const key = oneLine(picked).toLowerCase();
+    const skill = bank.skills.find((known) => [known.name, ...known.aliases].some((name) => oneLine(name).toLowerCase() === key));
+    if (!skill) return { unknown: picked };
+    if (!names.includes(skill.name)) names.push(skill.name);
+  }
+  return { names };
+}
+
+function checkFact(bank: Bank, input: FactInput): EditResult | { names: string[]; text: string } {
+  const problem = checkText(input.text, true);
+  if (problem) return problem;
+  if (input.notForCv && input.alwaysShow) return fail('both-flags', 'A fact can\'t be both "not for CVs" and "always shown". Pick one.');
+  const link = checkLink(input.proof?.trim());
+  if (link) return link;
+  const picked = pickSkills(bank, input.skills);
+  if ('unknown' in picked) return fail('unknown-skill', `"${picked.unknown}" is not a skill in your bank. Add it first.`);
+  return { names: picked.names, text: oneLine(input.text) };
+}
+
+/** Each skill's factIds in step with the facts' own skill lists. */
+function syncSkills(bank: Bank): Bank {
+  return {
+    ...bank,
+    skills: bank.skills.map((skill) => ({
+      ...skill,
+      factIds: [
+        // Facts that name the skill, in the bank's order, then any the skill held that no fact names (kept as they were).
+        ...bank.facts.filter((fact) => fact.skills.includes(skill.name)).map((fact) => fact.id),
+        ...skill.factIds.filter((id) => !bank.facts.some((fact) => fact.id === id)),
+      ].filter((id, at, all) => all.indexOf(id) === at && bank.facts.some((fact) => fact.id === id)),
+    })),
+  };
+}
+
+/**
+ * `reserved` holds ids the bank no longer has but stored evidence still names
+ * (FRD D24): a new fact never takes one, so it can't inherit a strength the
+ * user gave another fact.
+ */
+export function addFact(bank: Bank, parent: string, input: FactInput, reserved: ReadonlySet<string> = new Set()): EditResult {
+  if (!bank.roles.some((role) => role.id === parent) && !bank.projects.some((project) => project.id === parent)) {
+    return fail('not-found', 'This role or project is no longer in your bank.');
+  }
+  const checked = checkFact(bank, input);
+  if ('kind' in checked) return checked;
+  const id = freshId(`f_${slug(checked.text.split(' ').slice(0, 6).join(' '))}`, new Set([...takenIds(bank), ...reserved]));
+  const order = Math.max(-1, ...bank.facts.filter((fact) => fact.parent === parent).map((fact) => fact.order)) + 1;
+  const fact: Fact = {
+    id,
+    parent,
+    text: checked.text,
+    skills: checked.names,
+    numbers: numbersOf(checked.text),
+    from: { kind: 'self', ref: 'typed in the app' },
+    ...(input.proof?.trim() ? { proof: input.proof.trim() } : {}),
+    flags: { ...(input.notForCv ? { notForCv: true } : {}), ...(input.alwaysShow ? { alwaysShow: true } : {}) },
+    order,
+  };
+  return done(syncSkills({ ...bank, facts: [...bank.facts, fact] }), id);
+}
+
+/**
+ * The fact as the user changed it. Its source stays only while it says what the
+ * source says: when the numbers it holds change (removed ones included), it
+ * becomes the user's own.
+ */
+export function editFact(bank: Bank, id: string, input: FactInput): EditResult {
+  const known = bank.facts.find((fact) => fact.id === id);
+  if (!known) return fail('not-found', 'This fact is no longer in your bank.');
+  const checked = checkFact(bank, input);
+  if ('kind' in checked) return checked;
+  const numbers = numbersOf(checked.text);
+  const from = sameSet(numbers, numbersOf(known.text)) ? known.from : { kind: 'self' as const, ref: 'typed in the app' };
+  const { proof: _oldProof, ...rest } = known;
+  const fact: Fact = {
+    ...rest,
+    text: checked.text,
+    skills: checked.names,
+    numbers,
+    from,
+    ...(input.proof?.trim() ? { proof: input.proof.trim() } : {}),
+    flags: { ...(input.notForCv ? { notForCv: true } : {}), ...(input.alwaysShow ? { alwaysShow: true } : {}) },
+  };
+  return done(syncSkills({ ...bank, facts: bank.facts.map((item) => (item.id === id ? fact : item)) }), id);
+}
+
+/** What removing a fact takes with it: summaries left with no facts behind them. */
+export function factReach(bank: Bank, id: string): { emptiedSummaries: number } {
+  return { emptiedSummaries: emptied(bank, new Set([id])) };
+}
+
+export function removeFact(bank: Bank, id: string): EditResult {
+  if (!bank.facts.some((fact) => fact.id === id)) return fail('not-found', 'This fact is no longer in your bank.');
+  return done(withoutFacts(bank, new Set([id])));
+}
+
+/** Moves a fact one place up or down among its parent's facts, numbering their order again. */
+export function moveFact(bank: Bank, id: string, way: 'up' | 'down'): EditResult {
+  const fact = bank.facts.find((item) => item.id === id);
+  if (!fact) return fail('not-found', 'This fact is no longer in your bank.');
+  const siblings = bank.facts.filter((item) => item.parent === fact.parent).sort((a, b) => a.order - b.order);
+  const at = siblings.findIndex((item) => item.id === id);
+  const to = way === 'up' ? at - 1 : at + 1;
+  if (to < 0 || to >= siblings.length) return done(bank, id);
+  const ordered = [...siblings];
+  [ordered[at], ordered[to]] = [ordered[to] as Fact, ordered[at] as Fact];
+  const order = new Map(ordered.map((item, index) => [item.id, index]));
+  return done({ ...bank, facts: bank.facts.map((item) => (order.has(item.id) ? { ...item, order: order.get(item.id) ?? item.order } : item)) }, id);
+}

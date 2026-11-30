@@ -12,7 +12,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { ChipField, ChoicePills, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Banner, Button, Card, cx, Eyebrow, EmptyState, IconTile, Reason } from '@/components/ui';
-import { ROLE_KINDS, type Bank as FactBank, type Fact, type RoleKind } from '@/core/bank';
+import { emptyBank, ROLE_KINDS, type Bank as FactBank, type Fact, type RoleKind } from '@/core/bank';
 import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
 import type { FactDecision } from '@/core/bank-import';
 import { webAddress } from '@/core/web-address';
@@ -31,6 +31,7 @@ import {
   type TargetForm,
 } from '../bank-screen';
 import { setLeaveGuard } from '../router';
+import { EditableEntries, PersonForm } from './BankEdit';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -38,7 +39,7 @@ const t = strings.bank;
 const e = t.entries;
 const im = t.import;
 
-type Tab = 'entries' | 'import';
+type Tab = 'entries' | 'person' | 'import';
 type Decision = FactDecision['kind'];
 
 interface Pending {
@@ -120,23 +121,28 @@ export function Bank() {
   };
 
   const panels: Record<Tab, ReactNode> = {
-    entries: bank && bank.roles.length + bank.projects.length > 0 ? (
-      <Entries bank={bank} />
-    ) : (
-      <EmptyState
-        title={t.empty.title}
-        body={t.empty.body}
-        action={
-          <Button
-            variant="primary"
-            onClick={() => {
-              setTab('import');
-              // The button goes with the panel: focus moves to the tab now shown, not to the page.
-              requestAnimationFrame(() => document.getElementById(`${tabsId}-import`)?.focus());
-            }}
-          >
-            {t.empty.action}
-          </Button>
+    person: <PersonForm bank={bank} />,
+    entries: (
+      <EditableEntries
+        bank={bank ?? emptyBank()}
+        renderFact={(fact) => <FactBody fact={fact} />}
+        empty={
+          <EmptyState
+            title={t.empty.title}
+            body={t.empty.body}
+            action={
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setTab('import');
+                  // The button goes with the panel: focus moves to the tab now shown, not to the page.
+                  requestAnimationFrame(() => document.getElementById(`${tabsId}-import`)?.focus());
+                }}
+              >
+                {t.empty.action}
+              </Button>
+            }
+          />
         }
       />
     ),
@@ -199,7 +205,7 @@ export function Bank() {
     ),
   };
 
-  const order: Tab[] = ['entries', 'import'];
+  const order: Tab[] = ['entries', 'person', 'import'];
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
@@ -284,107 +290,31 @@ function SourceBadge({ fact }: { fact: Fact }) {
   );
 }
 
-function Entries({ bank }: { bank: FactBank }) {
-  const items = [
-    ...bank.roles.map((role) => ({ id: role.id, kind: 'role' as const, name: `${role.title}, ${role.employer}` })),
-    ...bank.projects.map((project) => ({ id: project.id, kind: 'project' as const, name: project.name })),
-  ];
-  const [selected, setSelected] = useState(items[0]?.id ?? '');
-  // An entry another tab removed falls back to the first one.
-  const current = items.find((item) => item.id === selected) ?? items[0];
-  if (!current) return null;
-  const facts = bank.facts.filter((fact) => fact.parent === current.id).sort((a, b) => a.order - b.order);
-  const role = bank.roles.find((known) => known.id === current.id);
-  const project = bank.projects.find((known) => known.id === current.id);
-  const count = (id: string) => bank.facts.filter((fact) => fact.parent === id).length;
-
-  const fields: [string, string][] = role
-    ? [
-        [e.fields.dates, e.dates(role.start, role.end)],
-        [e.fields.kind, e.kinds[role.kind]],
-        [e.fields.stack, role.stack.join(', ') || e.none],
-        ...(role.link ? [[e.fields.link, role.link] as [string, string]] : []),
-      ]
-    : project
-      ? [
-          ...(project.tagline ? [[e.fields.tagline, project.tagline] as [string, string]] : []),
-          ...(project.date ? [[e.fields.date, project.date] as [string, string]] : []),
-          [e.fields.stack, project.stack.join(', ') || e.none],
-          ...(project.link ? [[e.fields.link, project.link] as [string, string]] : []),
-        ]
-      : [];
-
+/** A fact's card body: its words, its source, skills, flags and proof. */
+function FactBody({ fact }: { fact: Fact }) {
   return (
-    <div className="grid gap-gutter lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-      <section aria-label={e.listLabel}>
-        <ul className="flex flex-col gap-2">
-          {items.map((item) => {
-            const active = item.id === current.id;
-            return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  aria-current={active ? 'true' : undefined}
-                  onClick={() => setSelected(item.id)}
-                  className={cx('flex w-full cursor-pointer flex-col items-start gap-1 rounded-card p-4 text-left', active ? 'on-inverse' : 'bg-card hover:brightness-95')}
-                >
-                  <span className="text-ink-2 type-eyebrow">{item.kind === 'role' ? e.role : e.project}</span>
-                  <span className="type-body-strong">{item.name}</span>
-                  <span className="text-ink-2 type-readout tabular">{e.facts(count(item.id))}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-      <div className="flex min-w-0 flex-col gap-3">
-        <Card className="flex flex-col gap-3">
-          <Eyebrow>{current.kind === 'role' ? e.role : e.project}</Eyebrow>
-          <h2 className="type-card-title">{current.name}</h2>
-          <dl className="grid gap-x-4 gap-y-2 sm:grid-cols-[max-content_minmax(0,1fr)]">
-            {fields.map(([name, value]) => (
-              <div key={name} className="contents">
-                <dt className="text-ink-2 type-small">{name}</dt>
-                <dd className="min-w-0 break-words type-body">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="max-w-[68ch] text-ink-2 type-small">{e.editLater}</p>
-        </Card>
-        {facts.length === 0 ? (
-          <p className="px-2 text-ink-2 type-body">{e.noFacts}</p>
-        ) : (
-          <ol className="flex flex-col gap-3">
-            {facts.map((fact) => (
-              <li key={fact.id}>
-                <Card as="article" className="flex flex-col gap-2">
-                  <p className="type-body">
-                    <FactText text={fact.text} numbers={fact.numbers} />
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <SourceBadge fact={fact} />
-                    {fact.skills.map((skill) => (
-                      <span key={skill} className="inline-flex h-7 items-center rounded-pill bg-card-nested px-3 type-small">
-                        {skill}
-                      </span>
-                    ))}
-                    {fact.flags.notForCv && <span className="text-ink-2 type-small">{e.notForCv}</span>}
-                    {fact.flags.alwaysShow && <span className="text-ink-2 type-small">{e.alwaysShow}</span>}
-                  </div>
-                  {fact.proof ? (
-                    <p className="min-w-0 break-words type-small">
-                      {e.proof}: <ProofLink proof={fact.proof} />
-                    </p>
-                  ) : (
-                    <p className="text-ink-2 type-small">{e.noProof}</p>
-                  )}
-                </Card>
-              </li>
-            ))}
-          </ol>
-        )}
+    <>
+      <p className="type-body">
+        <FactText text={fact.text} numbers={fact.numbers} />
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <SourceBadge fact={fact} />
+        {fact.skills.map((skill) => (
+          <span key={skill} className="inline-flex h-7 items-center rounded-pill bg-card-nested px-3 type-small">
+            {skill}
+          </span>
+        ))}
+        {fact.flags.notForCv && <span className="text-ink-2 type-small">{e.notForCv}</span>}
+        {fact.flags.alwaysShow && <span className="text-ink-2 type-small">{e.alwaysShow}</span>}
       </div>
-    </div>
+      {fact.proof ? (
+        <p className="min-w-0 break-words type-small">
+          {e.proof}: <ProofLink proof={fact.proof} />
+        </p>
+      ) : (
+        <p className="text-ink-2 type-small">{e.noProof}</p>
+      )}
+    </>
   );
 }
 
