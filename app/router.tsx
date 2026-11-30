@@ -2,6 +2,10 @@
 // static files with one redirect rule, so a routing library would add nothing.
 
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
+import { mayLeave } from './leave-guards';
+
+// The guards live in their own module (one entry per guard, the newest asked), so a test can reach them.
+export { setLeaveGuard, unsavedScreen } from './leave-guards';
 
 export type Route = 'today' | 'board' | 'drafts' | 'history' | 'applications' | 'bank' | 'profile' | 'data' | 'settings';
 
@@ -23,29 +27,6 @@ function routeOf(pathname: string): Route {
   return match ?? 'today';
 }
 
-/**
- * A screen with unsaved changes sets a guard. It returns true when it is fine
- * to leave, for example after asking the user. One guard at a time.
- */
-type LeaveGuard = () => boolean;
-let leaveGuard: LeaveGuard | null = null;
-let guardedBy: Route | null = null;
-
-/** The screen that has unsaved changes right now (it set a leave guard), or `null`. */
-export function unsavedScreen(): Route | null {
-  return leaveGuard ? guardedBy : null;
-}
-
-export function setLeaveGuard(guard: LeaveGuard, screen: Route): () => void {
-  leaveGuard = guard;
-  guardedBy = screen;
-  return () => {
-    if (leaveGuard !== guard) return;
-    leaveGuard = null;
-    guardedBy = null;
-  };
-}
-
 // The browser's Back and Forward buttons can't be stopped, only undone. This
 // listener is added before any screen subscribes, so it runs first: if the
 // guard says stay, it puts the old address back and hides the change.
@@ -53,7 +34,7 @@ let shownPath = window.location.pathname;
 let moving = false;
 window.addEventListener('popstate', (event) => {
   if (moving) return;
-  if (leaveGuard && routeOf(window.location.pathname) !== routeOf(shownPath) && !leaveGuard()) {
+  if (routeOf(window.location.pathname) !== routeOf(shownPath) && !mayLeave()) {
     window.history.pushState(null, '', shownPath);
     event.stopImmediatePropagation();
     return;
@@ -68,7 +49,7 @@ function subscribe(onChange: () => void): () => void {
 
 export function navigate(route: Route): void {
   if (routeOf(window.location.pathname) === route) return;
-  if (leaveGuard && !leaveGuard()) return;
+  if (!mayLeave()) return;
   window.history.pushState(null, '', PATHS[route]);
   shownPath = PATHS[route];
   moving = true;
