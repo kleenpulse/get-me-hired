@@ -133,9 +133,9 @@ describe('planning a save to a linked folder (FR-9.3)', () => {
     expect(plan.writes.map((file) => file.name).sort()).toEqual(['get-me-hired.json', 'leads.csv', 'profile.md']);
   });
 
-  it('leaves the fact bank out of a folder, at format version 1, until the folder reads it back (FRD D24)', () => {
+  it('leaves the fact bank and the applications out of a folder, at format version 1, until the folder reads them back (FRD D24)', () => {
     const plain = planFolderWrite([], appData());
-    const withBank = planFolderWrite([], { ...appData(), bank: sampleBank() });
+    const withBank = planFolderWrite([], { ...appData(), bank: sampleBank(), applications: [{ row: { folder: '2026-11-30-acme-x' } as never, extraFields: [], needsReview: [] }] });
     expect(withBank.writes.map((file) => file.name)).toEqual(plain.writes.map((file) => file.name));
     expect(new Map(withBank.writes.map((file) => [file.name, dec(file.data)]))).toEqual(new Map(plain.writes.map((file) => [file.name, dec(file.data)])));
     const json = JSON.parse(dec(withBank.writes.find((file) => file.name === 'get-me-hired.json')?.data) ?? '{}') as { format_version: number };

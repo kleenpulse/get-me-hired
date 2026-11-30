@@ -173,14 +173,16 @@ function ImportConfirm({
   const { data, actions } = useApp();
   const [replaceProfile, setReplaceProfile] = useState(false);
   const [replaceBank, setReplaceBank] = useState(false);
+  const [replaceApplications, setReplaceApplications] = useState(false);
 
   const bringIn = async () => {
     if (!pending) return;
-    const summary = await actions.importBackup(pending, replaceProfile, replaceBank);
+    const summary = await actions.importBackup(pending, replaceProfile, replaceBank, replaceApplications);
     ref.current?.close();
+    if (!summary.saved) return onDone({ tone: 'failure', text: b.notSaved });
     onDone({
       tone: 'info',
-      text: [b.done(summary.added, summary.alreadyHere, summary.runsAdded), b.profileDone[summary.profile], b.bankDone[summary.bank], summary.needsReview > 0 ? b.reviewDone(summary.needsReview) : '']
+      text: [b.done(summary.added, summary.alreadyHere, summary.runsAdded), b.profileDone[summary.profile], b.bankDone[summary.bank], b.applicationsDone(summary.applications), summary.needsReview > 0 ? b.reviewDone(summary.needsReview) : '']
         .filter(Boolean)
         .join(' '),
     });
@@ -193,6 +195,7 @@ function ImportConfirm({
       onClose={() => {
         setReplaceProfile(false);
         setReplaceBank(false);
+        setReplaceApplications(false);
         onClose();
       }}
       className="on-float m-auto w-[min(480px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
@@ -235,6 +238,18 @@ function ImportConfirm({
             </label>
           )}
           {pending.bankProblem && <p className="max-w-[68ch] type-small">{b.bankRefused[pending.bankProblem]}</p>}
+          {/* Asked only when both sides hold applications. Keeping yours is the default (FRD D24). */}
+          {(pending.applications.length > 0 || pending.postings.length > 0) && (data.applications?.length ?? 0) > 0 && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
+              <input
+                type="checkbox"
+                checked={replaceApplications}
+                onChange={(event) => setReplaceApplications(event.target.checked)}
+                className="size-5 cursor-pointer accent-[var(--foreground)]"
+              />
+              {b.replaceApplications}
+            </label>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => ref.current?.close()}>{b.cancel}</Button>
             <Button type="submit" variant="primary">
@@ -325,7 +340,9 @@ function FolderCard() {
       const result = await writeFolder(folder as unknown as WritableFolder, data, today);
       if (!result.ok) return setMessage({ tone: 'failure', text: f.writeProblems[result.problem] });
       // What the folder held comes into this browser too, by the same merge as Read.
-      if (result.incoming) await actions.importBackup(result.incoming, false, false);
+      const merged = result.incoming ? await actions.importBackup(result.incoming, false, false) : null;
+      // The folder was written, but what it held didn't come into this browser: say so, not "saved".
+      if (merged && !merged.saved) return setMessage({ tone: 'failure', text: f.mergeNotSaved });
       setMessage({
         tone: 'info',
         text:

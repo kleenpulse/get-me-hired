@@ -79,7 +79,11 @@ export type ApplicationReview =
   | 'unknown-touch'
   | 'unknown-outcome'
   | 'bad-date'
-  | 'bad-count';
+  | 'bad-count'
+  /** The folder isn't a name the app makes (isApplicationFolder), so no files are read or kept for it. */
+  | 'bad-folder'
+  /** An earlier row in the file names the same folder. */
+  | 'shared-folder';
 
 export interface ImportedApplication {
   row: ApplicationRow;
@@ -149,12 +153,27 @@ export function writeApplicationsCsv(rows: readonly { row: ApplicationRow; extra
  * slug can't spell, which all become "entry"), "-2", "-3" and so on are added,
  * as runs/ does, so two applications never share a folder.
  */
-export function applicationFolder(createdOn: string, company: string, role: string, taken: readonly string[] = []): string {
+export function applicationFolder(createdOn: string, company: string, role: string, taken: Iterable<string> = []): string {
   const base = `${createdOn}-${slug(company)}-${slug(role)}`;
   const used = new Set(taken);
   let name = base;
   for (let n = 2; used.has(name); n++) name = `${base}-${n}`;
   return name;
+}
+
+/** The longest folder name kept: a date, two slugs of at most 40 characters each, and room for "-N". */
+export const MAX_FOLDER_LENGTH = 120;
+const FOLDER = /^(\d{4}-\d{2}-\d{2})-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * True for a folder name the app makes (applicationFolder): a real date, then
+ * lower-case letters, digits and single dashes, and not too long. Nothing else
+ * becomes a storage key, a ZIP entry or a directory name, so a name from a file
+ * can't hold a slash, a backslash or "..".
+ */
+export function isApplicationFolder(name: string): boolean {
+  const match = FOLDER.exec(name);
+  return match !== null && name.length <= MAX_FOLDER_LENGTH && isDay(match[1] ?? '');
 }
 
 export type MoveResult = { kind: 'ok'; row: ApplicationRow } | { kind: 'refused'; reason: string };

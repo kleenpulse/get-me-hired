@@ -16,6 +16,11 @@
 //   the person.
 
 import { companyDomain } from '@/core/block';
+import { foldName, namesPerson } from '@/core/name-match';
+import { scrubPosting, scrubRow } from '@/core/application-scrub';
+import { applicationLeadKey } from '@/core/applications';
+import type { Posting } from '@/core/posting';
+import type { ApplicationRecord } from './storage';
 import type { Hook, Lead, Person } from '@/core/lead';
 import type { AppData, RunRecord } from './data';
 import { strings } from './strings';
@@ -30,33 +35,9 @@ function one(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
-/** Lower case, accents and extra spaces taken off, for comparing names. */
-function fold(text: string): string {
-  return text
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-const WORD = /[\p{L}\p{N}]/u;
-
-/**
- * True when `text` holds the whole name: "Ana Lima" is in "Thanks, Ana Lima!",
- * but "Ana" is not in "Banana". Case and accents don't matter.
- */
-export function namesPerson(text: string, name: string): boolean {
-  const wanted = fold(name);
-  if (wanted.length < 2) return false;
-  const haystack = fold(text);
-  for (let at = haystack.indexOf(wanted); at !== -1; at = haystack.indexOf(wanted, at + 1)) {
-    const before = haystack[at - 1];
-    const after = haystack[at + wanted.length];
-    if ((!before || !WORD.test(before)) && (!after || !WORD.test(after))) return true;
-  }
-  return false;
-}
+// Names are folded and matched in core (name-match.ts), the one rule the CV half's erasure uses too.
+const fold = foldName;
+export { namesPerson };
 
 /**
  * True when the name can't be told apart from the company: Hacker News names a
@@ -163,5 +144,28 @@ export function deletePerson(data: AppData, key: string, index: number, name: st
     ...data,
     leads: data.leads.map((entry) => (entry.key === key ? erased.lead : entry)),
     runs,
+    // Their addresses come out of every application row too (FRD D24). A row's company and role stay: they are the company's.
+    applications: (data.applications ?? []).map((application) => scrubRow(application, addressesOf(person)).application),
+  };
+}
+
+/**
+ * What deleting the person does to each stored job post (FRD D24), for the
+ * storage to apply to every application record in the save's own transaction.
+ * Read from the data before the deletion. Addresses come out of every post; the
+ * name only out of a post whose application is tied to this lead
+ * (lead_source_url), and never when the name is the company's. Null when the
+ * person isn't at that place.
+ */
+export function postingErasure(data: AppData, key: string, index: number, name: string, today: string): ((record: ApplicationRecord) => Posting | null) | null {
+  const lead = data.leads.find((entry) => entry.key === key);
+  const person = lead?.people[index];
+  if (!lead || !person || person.name !== name) return null;
+  const tied = new Set((data.applications ?? []).filter((application) => applicationLeadKey(application.row) === lead.key).map((application) => application.row.folder));
+  const byName = !nameIsCompany(person.name, lead);
+  const scrubbed = { name: person.name, addresses: addressesOf(person) };
+  return (record) => {
+    const next = scrubPosting(record.posting, scrubbed, byName && tied.has(record.folder), today);
+    return next === record.posting ? null : next;
   };
 }

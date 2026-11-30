@@ -10,7 +10,10 @@ import type { HuntProblem } from '@/core/hunt';
 import type { CheckResult, KeyProblem, ProviderChecks, ProviderId } from '@/core/providers';
 import type { NewGroup, TodayGroup } from '@/core/ranking';
 import type { FactSource, RoleKind } from '@/core/bank';
+import type { ApplicationRow, ApplicationStatus } from '@/core/applications';
 import type { SkippedFile, TargetProblem } from './bank-screen';
+
+type FoundVia = Exclude<ApplicationRow['found_via'], ''>;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -48,6 +51,7 @@ export const strings = {
     board: 'Board',
     drafts: 'Draft checker',
     history: 'History',
+    applications: 'Applications',
     bank: 'Bank',
     profile: 'Profile',
     data: 'Data',
@@ -586,6 +590,7 @@ export const strings = {
     peopleRemoved: 'The people on this lead were removed after it ended, as set in Settings → Keeping data.',
     deleted: (name: string) => `${name} was deleted.`,
     deletedAndBlocked: (name: string) => `${name} was deleted and added to your do-not-contact list.`,
+    notDeleted: (name: string) => `${name} was not deleted: another tab saved changes at the same moment. Try again.`,
     markFollowup: (number: number) => `Mark follow-up ${number} as sent`,
     emailedOn: (date: string) => `Emailed ${date}`,
     followupSentOn: (number: number, date: string) => `Follow-up ${number} sent ${date}`,
@@ -1033,6 +1038,7 @@ export const strings = {
       saving: 'Saving to the folder…',
       writeDenied: 'The browser didn’t allow saving to this folder, so nothing was saved.',
       nothingToSave: 'Your folder already has everything here. Nothing was changed.',
+      mergeNotSaved: 'Your folder was saved, but what it held couldn’t be brought into this browser: another tab saved at the same moment. Read the folder again.',
       saved: (files: number, backupDay: string | null, kept: number, blocked: number, added: number, heldPeople: number) =>
         [
           `Saved ${plural(files, 'file', 'files')} to your folder.`,
@@ -1089,6 +1095,18 @@ export const strings = {
         `Added ${plural(added, 'lead', 'leads')} and ${plural(runs, 'report', 'reports')}. ${here > 0 ? `${plural(here, 'lead was', 'leads were')} already here, and yours were kept.` : ''}`.trim(),
       profileDone: { added: 'The profile was added.', replaced: 'Your profile was replaced.', kept: 'Your profile was kept.', none: '' },
       replaceBank: 'Replace my fact bank with the one in the backup',
+      replaceApplications: 'Where an application in the backup differs from mine, use the backup’s',
+      notSaved: 'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Open the backup again.',
+      applicationsDone: (a: { added: number; same: number; kept: number; replaced: number; orphans: number; refused: number }) =>
+        [
+          a.added > 0 ? `${plural(a.added, 'application was', 'applications were')} added.` : '',
+          a.replaced > 0 ? `${plural(a.replaced, 'application was', 'applications were')} replaced by the backup’s.` : '',
+          a.kept > 0 ? `${plural(a.kept, 'application in the backup differs', 'applications in the backup differ')} from yours and ${a.kept === 1 ? 'was' : 'were'} not brought in: yours ${a.kept === 1 ? 'was' : 'were'} kept.` : '',
+          a.orphans > 0 ? `${plural(a.orphans, 'job post with no application was', 'job posts with no application were')} brought in.` : '',
+          a.refused > 0 ? `${plural(a.refused, 'application file couldn’t be read and was', 'application files couldn’t be read and were')} left out.` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       bankRefused: {
         newer: 'Its fact bank is from a newer version of Get Me Hired, so it won’t be brought in. The rest will.',
         damaged: 'Its fact bank is damaged, so it won’t be brought in. The rest will.',
@@ -1137,6 +1155,95 @@ export const strings = {
     browsers: { chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox', safari: 'Safari', other: 'this browser' },
   },
 
+  applications: {
+    title: 'Applications',
+    intro: 'Every job you apply to, with the post as you pasted it. You move each one along yourself: the app never marks one as sent.',
+    newAction: 'New application',
+    empty: { title: 'No applications yet', body: 'Paste a job post to start one. It works with no key and no connection.' },
+    filterLabel: 'Show',
+    all: 'All',
+    searchLabel: 'Search by company or role',
+    searchPlaceholder: 'Company or role',
+    noMatch: 'No application matches.',
+    count: (shown: number, total: number) => (shown === total ? plural(total, 'application', 'applications') : `${shown} of ${total} applications`),
+    statuses: {
+      draft: 'Draft',
+      ready: 'Ready',
+      applied: 'Applied',
+      reply: 'Reply',
+      interview: 'Interview',
+      offer: 'Offer',
+      rejected: 'Rejected',
+      'no-reply': 'No reply',
+      withdrawn: 'Withdrawn',
+      skipped: 'Skipped',
+    } satisfies Record<ApplicationStatus, string>,
+    moves: {
+      draft: 'Back to draft',
+      ready: 'Ready: my CV is done',
+      applied: 'I sent it',
+      reply: 'They replied',
+      interview: 'I have an interview',
+      offer: 'I got an offer',
+      rejected: 'Rejected',
+      'no-reply': 'No reply',
+      withdrawn: 'I withdrew',
+      skipped: 'Skip this job',
+    } satisfies Record<ApplicationStatus, string>,
+    movesLabel: 'Move it to',
+    readyNote: 'Ready is your word that your CV for this job is done. The app has checked nothing yet.',
+    started: (date: string) => `Started ${date}`,
+    appliedOn: (date: string) => `Sent ${date}`,
+    outcome: (outcome: string, date: string) => `${outcome} on ${date}`,
+    outcomes: { reply: 'Reply', interview: 'Interview', offer: 'Offer' } as Record<string, string>,
+    needsReview: 'Needs a look: this row came from a file and something in it is odd.',
+    noReply: {
+      title: (count: number) => `${plural(count, 'application has', 'applications have')} had no reply for 21 days or more.`,
+      body: 'Mark the ones that are over. You decide: nothing moves on its own.',
+      action: 'Mark no reply',
+    },
+    foundVia: { google: 'Google', wellfound: 'Wellfound', linkedin: 'LinkedIn', 'get-me-hired': 'Get Me Hired', referral: 'A referral', other: 'Somewhere else' } satisfies Record<FoundVia, string>,
+    form: {
+      title: 'New application',
+      body: 'Paste the job post as it is. It is kept word for word, so you can read it later even if the post is taken down. Reading a link directly comes in a later version.',
+      company: 'Company',
+      role: 'Role',
+      link: 'Link to the post',
+      linkHelp: 'Optional. A full web address, like https://example.com/jobs/123.',
+      foundVia: 'Where you found it',
+      text: 'The job post',
+      textHelp: 'Paste the whole post. Nothing is sent anywhere.',
+      required: 'Fill this in.',
+      badLink: 'Use a full web address that starts with https://.',
+      start: 'Start application',
+      cancel: 'Cancel',
+      leave: 'Leave this form? What you typed will be lost.',
+      duplicates: {
+        title: 'You may have this one already',
+        sameLink: (count: number) => `${plural(count, 'application has', 'applications have')} the same link.`,
+        sameRole: (count: number) => `${plural(count, 'application is', 'applications are')} for the same company and role.`,
+        toCompany: (count: number) => `You have sent ${plural(count, 'application', 'applications')} to this company. A third or later one is worth a second thought.`,
+        note: 'This is only a warning. You can still start it.',
+      },
+    },
+    open: {
+      back: 'All applications',
+      number: (n: number) => `Application ${String(n).padStart(3, '0')}`,
+      post: 'The job post',
+      source: { paste: 'Pasted', greenhouse: 'From Greenhouse', ashby: 'From Ashby', lever: 'From Lever' } as Record<string, string>,
+      received: (when: string) => `Received ${when}`,
+      asReceived: 'Kept word for word, as you pasted it.',
+      changed: (count: number, date: string) =>
+        `Changed ${count === 1 ? 'once' : `${count} times`}, last on ${date}, to delete a person's details. It is no longer exactly as received.`,
+      noLink: 'No link',
+      noPost: 'The post for this application isn’t stored here.',
+      loading: 'Loading the post…',
+    },
+    created: (company: string) => `Started an application for ${company}.`,
+    moved: (status: string) => `Moved to ${status}.`,
+    gone: 'This application is no longer here.',
+    notSaved: 'Nothing was saved: another tab saved changes at the same moment. Try again.',
+  },
   bank: {
     title: 'Fact bank',
     intro: 'Every true thing a CV may say about you. Each line on a CV needs a fact here behind it, and nothing gets in without your say.',

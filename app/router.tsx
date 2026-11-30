@@ -3,13 +3,14 @@
 
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
 
-export type Route = 'today' | 'board' | 'drafts' | 'history' | 'bank' | 'profile' | 'data' | 'settings';
+export type Route = 'today' | 'board' | 'drafts' | 'history' | 'applications' | 'bank' | 'profile' | 'data' | 'settings';
 
 export const PATHS: Record<Route, string> = {
   today: '/',
   board: '/board',
   drafts: '/drafts',
   history: '/history',
+  applications: '/applications',
   bank: '/bank',
   profile: '/profile',
   settings: '/settings',

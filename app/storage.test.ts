@@ -3,9 +3,11 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sampleBank } from '@/fixtures/bank';
+import { fakeIndexedDb } from '@/fixtures/idb';
+import type { Posting } from '@/core/posting';
 import { emptyData, FORMAT_VERSION, type AppData } from './data';
 import { newPassphrase, sealKeys } from '@/core/key-crypto';
-import { loadData, loadKeyRecord, loadKeys, NewerDataError, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
+import { loadApplicationRecord, loadApplicationRecords, loadData, loadSavedState, loadKeyRecord, loadKeys, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
 
 /** A stand-in for `indexedDB.open` that fails the way a blocking browser does. */
 function failingOpen(error: DOMException): Pick<IDBFactory, 'open'> {
@@ -110,51 +112,9 @@ describe('saved display settings', () => {
  * transaction that reads, writes and can be aborted, like IndexedDB's.
  */
 function memoryDatabase(initial: unknown): { factory: Pick<IDBFactory, 'open'>; record: () => unknown } {
-  let record = initial;
-  const database = {
-    transaction: () => {
-      let aborted = false;
-      let pending: { value: unknown } | null = null;
-      const transaction = {
-        abort: () => {
-          aborted = true;
-          queueMicrotask(() => transaction.onabort?.(new Event('abort')));
-        },
-        objectStore: () => ({
-          get: () => {
-            const request = {} as { result: unknown; onsuccess?: () => void };
-            queueMicrotask(() => {
-              request.result = record;
-              request.onsuccess?.();
-              // The transaction ends once its requests are done: it commits unless aborted.
-              queueMicrotask(() => {
-                if (aborted) return;
-                if (pending) record = pending.value;
-                transaction.oncomplete?.(new Event('complete'));
-              });
-            });
-            return request;
-          },
-          put: (value: unknown) => {
-            pending = { value };
-            return {};
-          },
-        }),
-      } as unknown as IDBTransaction & { onabort: ((event: Event) => void) | null; oncomplete: ((event: Event) => void) | null };
-      return transaction;
-    },
-    close: () => {},
-  };
-  return {
-    factory: {
-      open: () => {
-        const request = { result: database } as unknown as IDBOpenDBRequest;
-        queueMicrotask(() => request.onsuccess?.(new Event('success')));
-        return request;
-      },
-    },
-    record: () => record,
-  };
+  const idb = fakeIndexedDb(initial === undefined ? {} : { data: initial });
+  vi.stubGlobal('IDBKeyRange', idb.keyRange);
+  return { factory: idb.factory as unknown as Pick<IDBFactory, 'open'>, record: () => idb.records.get('data') };
 }
 
 describe('saving over another tab (NFR-7)', () => {
@@ -245,5 +205,77 @@ describe('the format version each save is stamped with (FRD §11.4, D24)', () =>
   it('reads data saved before the bank as having none', async () => {
     vi.stubGlobal('indexedDB', openWith({ formatVersion: 1, leads: [], settings: {}, runs: [] }));
     expect((await loadData())?.bank).toBeNull();
+  });
+});
+
+describe('application records, saved with the data (FRD D24)', () => {
+  const posting = (text: string): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text });
+  const setUp = (initial: Record<string, unknown> = { data: { ...emptyData(), revision: 1 } }) => {
+    const idb = fakeIndexedDb(initial);
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    return idb;
+  };
+
+  it('writes a new record and its row in one transaction, at format version 2', async () => {
+    const idb = setUp();
+    const row = { row: { folder: '2026-11-30-acme-engineer' }, extraFields: [], needsReview: [] } as never;
+    expect(await saveData({ ...emptyData(), applications: [row] }, 1, { create: [{ folder: '2026-11-30-acme-engineer', posting: posting('One') }] })).toBe(2);
+    expect(idb.records.get(recordKey('2026-11-30-acme-engineer'))).toEqual({ folder: '2026-11-30-acme-engineer', posting: posting('One'), writtenAt: 1 });
+    expect(idb.records.get('data')).toMatchObject({ formatVersion: 2, revision: 2 });
+    expect(await loadApplicationRecord('2026-11-30-acme-engineer')).toEqual({ revision: 2, record: { folder: '2026-11-30-acme-engineer', posting: posting('One'), writtenAt: 1 } });
+  });
+
+  it('refuses the whole save, row and record, when the data is stale', async () => {
+    const idb = setUp({ data: { ...emptyData(), revision: 3 } });
+    await expect(saveData(emptyData(), 2, { create: [{ folder: 'f', posting: posting('One') }] })).rejects.toBeInstanceOf(StaleDataError);
+    expect(idb.records.has(recordKey('f'))).toBe(false);
+    expect(idb.records.get('data')).toMatchObject({ revision: 3 });
+  });
+
+  it('refuses the whole save when the key of a new record is taken, even by a record with no row', async () => {
+    const idb = setUp({ data: { ...emptyData(), revision: 1 }, [recordKey('f')]: { folder: 'f', posting: posting('Theirs'), writtenAt: 4 } });
+    await expect(saveData({ ...emptyData(), bank: sampleBank() }, 1, { create: [{ folder: 'f', posting: posting('Mine') }] })).rejects.toBeInstanceOf(StaleDataError);
+    expect(idb.records.get(recordKey('f'))).toMatchObject({ posting: { text: 'Theirs' }, writtenAt: 4 });
+    expect(idb.records.get('data')).toMatchObject({ revision: 1 });
+  });
+
+  it('changes every record in the transaction, counting writtenAt up only where something changed', async () => {
+    const idb = setUp({
+      data: { ...emptyData(), revision: 1 },
+      [recordKey('a')]: { folder: 'a', posting: posting('Jane'), writtenAt: 2 },
+      [recordKey('b')]: { folder: 'b', posting: posting('Other'), writtenAt: 5 },
+    });
+    await saveData(emptyData(), 1, { each: (record) => (record.posting.text === 'Jane' ? posting('(removed)') : null) });
+    expect(idb.records.get(recordKey('a'))).toMatchObject({ posting: { text: '(removed)' }, writtenAt: 3 });
+    expect(idb.records.get(recordKey('b'))).toMatchObject({ posting: { text: 'Other' }, writtenAt: 5 });
+  });
+
+  it('stamps version 2 for a record with no row, and 1 with no CV data at all', async () => {
+    const idb = setUp({ data: { ...emptyData(), revision: 1 }, [recordKey('a')]: { folder: 'a', posting: posting('Orphan'), writtenAt: 1 } });
+    await saveData({ ...emptyData(), formatVersion: 1 }, 1);
+    expect(idb.records.get('data')).toMatchObject({ formatVersion: 2 });
+    idb.records.delete(recordKey('a'));
+    await saveData({ ...emptyData(), formatVersion: 2 }, 2);
+    expect(idb.records.get('data')).toMatchObject({ formatVersion: 1 });
+  });
+
+  it('replaces a record as asked, counting writtenAt up, and reads every record back', async () => {
+    setUp({ data: { ...emptyData(), revision: 1 }, [recordKey('a')]: { folder: 'a', posting: posting('Mine'), writtenAt: 2 } });
+    await saveData(emptyData(), 1, { replace: [{ folder: 'a', posting: posting('Backup') }] });
+    expect(await loadApplicationRecords()).toEqual([{ folder: 'a', posting: posting('Backup'), writtenAt: 3 }]);
+  });
+});
+
+describe('reading what is saved for a backup (one read)', () => {
+  it('gives the data and every record from the same read, and refuses data from a newer app', async () => {
+    const idb = fakeIndexedDb({ data: { ...emptyData(), revision: 4, formatVersion: 2 }, [recordKey('a')]: { folder: 'a', posting: { link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text: 'One' }, writtenAt: 1 } });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    const saved = await loadSavedState();
+    expect(saved.data).toMatchObject({ revision: 4 });
+    expect(saved.records.map((record) => record.folder)).toEqual(['a']);
+    idb.records.set('data', { ...emptyData(), formatVersion: FORMAT_VERSION + 1 });
+    await expect(loadSavedState()).rejects.toBeInstanceOf(NewerDataError);
   });
 });

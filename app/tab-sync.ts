@@ -16,12 +16,12 @@
 //   shows, and from then on writes nothing.
 
 import { emptyData, type AppData } from './data';
-import { NewerDataError, revisionOf, StaleDataError } from './storage';
+import { NewerDataError, revisionOf, StaleDataError, type RecordChange } from './storage';
 
 export interface SyncStorage {
   load: () => Promise<AppData | null>;
-  /** Writes over revision `base` and resolves with the new revision, or rejects with `StaleDataError`. */
-  save: (data: AppData, base: number) => Promise<number>;
+  /** Writes over revision `base`, with any records in the same transaction, and resolves with the new revision, or rejects with `StaleDataError`. */
+  save: (data: AppData, base: number, change?: RecordChange) => Promise<number>;
 }
 
 export interface SyncEvents {
@@ -68,6 +68,11 @@ export class TabSync {
     private readonly events: SyncEvents,
   ) {}
 
+  /** The revision this tab last read or wrote. */
+  currentRevision(): number {
+    return this.revision;
+  }
+
   /** Marks data as built in this tab's current generation. */
   stamp(data: AppData): AppData {
     return { ...data, tabGeneration: this.generation };
@@ -92,7 +97,7 @@ export class TabSync {
   }
 
   /** Writes a copy of the data. Never over another tab's newer save, and never a copy built before a reload. */
-  write(data: AppData): Promise<WriteOutcome> {
+  write(data: AppData, change?: RecordChange): Promise<WriteOutcome> {
     return this.run(async (): Promise<WriteOutcome> => {
       if (this.outdated) return 'newer';
       if ((data.tabGeneration ?? 0) !== this.generation) {
@@ -101,7 +106,7 @@ export class TabSync {
       }
       const { tabGeneration: _, ...stored } = data;
       try {
-        this.revision = await this.storage.save(stored, this.revision);
+        this.revision = await this.storage.save(stored, this.revision, change);
         return 'saved';
       } catch (error) {
         if (!(error instanceof StaleDataError)) return 'failed';

@@ -1,8 +1,13 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { fakeIndexedDb } from '@/fixtures/idb';
 import { BOMB_ZIP, BY_HAND_ZIP, NEWER_ZIP } from '@/fixtures/backup-zips';
 import { sampleBank } from '@/fixtures/bank';
 import { BANK_VERSION, writeBank } from '@/core/bank';
+import { APPLICATIONS_CSV_HEADER, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
+import { writePostingMd, type Posting } from '@/core/posting';
+import type { AppApplication } from './data';
+import { saveData, type ApplicationRecord } from './storage';
 import { LEADS_CSV_HEADER } from '@/core/leads-csv';
 import { NOTES_MAX } from '@/core/lead';
 import { emptyProfile, type Profile } from '@/core/profile';
@@ -68,7 +73,7 @@ describe('the backup (FR-9.2, AC-9.2)', () => {
     expect(restored.leads).toEqual(data.leads.filter((lead) => !lead.sample));
     expect(restored.profile).toEqual(data.profile);
     expect(restored.runs).toEqual(data.runs.filter((run) => !run.sample));
-    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0, bank: 'none' });
+    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0, bank: 'none', applications: { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0 } });
   });
 
   it("writes the skill's files, with the leads.csv header exactly as FRD §11.2 says", async () => {
@@ -471,5 +476,144 @@ describe('a backup whose bank.json holds a non-web address', () => {
     const { data } = mergeBackup(emptyData(), read.incoming, false);
     expect(data.bank).toBeNull();
     expect(data.leads.length).toBe(realData().leads.length - 1);
+  });
+});
+
+describe('the applications in the backup (FR-9.8, AC-16.3, FRD D24)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const row = (change: Partial<ApplicationRow> = {}): ApplicationRow => ({
+    ...(Object.fromEntries(APPLICATIONS_CSV_HEADER.map((name) => [name, ''])) as ApplicationRow),
+    created_on: '2026-11-30',
+    company: 'Acme',
+    role: 'Frontend engineer',
+    status: 'draft',
+    folder: FOLDER,
+    ...change,
+  });
+  const app = (change: Partial<ApplicationRow> = {}): AppApplication => ({ row: row(change), extraFields: [], needsReview: [] });
+  const posting = (text = 'We are hiring a frontend engineer to build our checkout and our design system.'): Posting => ({
+    link: '',
+    source: 'paste',
+    receivedAt: '2026-11-30T09:00:00.000Z',
+    text,
+  });
+  const record = (folder = FOLDER, text?: string): ApplicationRecord => ({ folder, posting: posting(text), writtenAt: 1 });
+  const names = (files: { name: string }[]) => files.map((file) => file.name);
+
+  it('writes applications.csv and each post, at format version 2, before get-me-hired.json', () => {
+    const files = backupFiles({ ...emptyData(), applications: [app()] }, [record()]);
+    expect(names(files)).toEqual(['leads.csv', 'applications.csv', `applications/${FOLDER}/posting.md`, 'get-me-hired.json']);
+    expect(dec.decode(files.find((file) => file.name === `applications/${FOLDER}/posting.md`)?.data)).toBe(writePostingMd(posting()));
+    expect(extrasOf(files).format_version).toBe(2);
+  });
+
+  it('writes a post with no row, and calls that version 2 (FIX 4)', () => {
+    const files = backupFiles(emptyData(), [record('2026-11-29-orphan-co-role')]);
+    expect(names(files)).toContain('applications/2026-11-29-orphan-co-role/posting.md');
+    expect(names(files)).not.toContain('applications.csv');
+    expect(extrasOf(files).format_version).toBe(2);
+  });
+
+  it('restores every application and its post into a fresh browser (AC-16.3)', async () => {
+    const read = await readBackup(backupZip({ ...emptyData(), applications: [app()] }, NOW, [record()]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const merged = mergeBackup(emptyData(), read.incoming, false);
+    expect(merged.data.applications).toEqual([app()]);
+    expect(merged.records).toEqual({ create: [{ folder: FOLDER, posting: posting() }], replace: [] });
+    expect(merged.summary.applications).toMatchObject({ added: 1, refused: 0 });
+  });
+
+  it('never uses a folder name the app does not make, and never reads a post outside one', async () => {
+    const csv = writeApplicationsCsv([app({ folder: '../escape' }), app(), app({ role: 'Same folder again' })]);
+    const zip = writeZip(
+      [
+        { name: 'applications.csv', data: enc.encode(csv) },
+        { name: `applications/${FOLDER}/posting.md`, data: enc.encode(writePostingMd(posting())) },
+        { name: 'applications/../posting.md', data: enc.encode(writePostingMd(posting('Outside'))) },
+        { name: 'applications/2026-11-30-Bad_Name/posting.md', data: enc.encode(writePostingMd(posting('Bad name'))) },
+      ],
+      NOW,
+    );
+    const read = await readBackup(zip, inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    expect(read.incoming.applications.map((entry) => entry.needsReview)).toEqual([['bad-folder'], [], ['shared-folder']]);
+    expect(read.incoming.postings.map((entry) => entry.folder)).toEqual([FOLDER]);
+    expect(read.incoming.postingsRefused).toBe(2);
+    const merged = mergeBackup(emptyData(), read.incoming, false);
+    // All three rows come in; only the good folder gets its post.
+    expect(merged.data.applications).toHaveLength(3);
+    expect(merged.records.create).toEqual([{ folder: FOLDER, posting: posting() }]);
+  });
+
+  it('refuses a broken applications.csv alone: the leads come in, and the applications here stay', async () => {
+    const files = backupFiles(realData()).map((file) => ({ name: file.name, data: file.data }));
+    const read = await readBackup(writeZip([...files, { name: 'applications.csv', data: enc.encode('not,the,header\n') }], NOW), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    expect(read.incoming.applicationsDamaged).toBe(true);
+    const merged = mergeBackup({ ...emptyData(), applications: [app()] }, read.incoming, false, false, { records: [record()], replace: false });
+    expect(merged.data.applications).toEqual([app()]);
+    expect(merged.summary.applications.refused).toBe(1);
+    expect(merged.data.leads.length).toBe(realData().leads.length - 1);
+  });
+
+  it('keeps yours when the backup differs, unless you choose the backup copy, and calls the same bytes "same"', async () => {
+    const theirsZip = backupZip({ ...emptyData(), applications: [app({ status: 'applied', applied_on: '2026-11-30' })] }, NOW, [
+      record(FOLDER, 'Their copy of the post, which differs from mine in its words here.'),
+    ]);
+    const read = await readBackup(theirsZip, inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const mine = { ...emptyData(), applications: [app()] };
+
+    const kept = mergeBackup(mine, read.incoming, false, false, { records: [record()], replace: false });
+    expect(kept.data.applications).toEqual([app()]);
+    expect(kept.records).toEqual({ create: [], replace: [] });
+    expect(kept.summary.applications).toMatchObject({ kept: 1, replaced: 0 });
+
+    const replaced = mergeBackup(mine, read.incoming, false, false, { records: [record()], replace: true });
+    expect(replaced.data.applications).toEqual([app({ status: 'applied', applied_on: '2026-11-30' })]);
+    expect(replaced.records.replace).toHaveLength(1);
+    expect(replaced.summary.applications).toMatchObject({ replaced: 1 });
+
+    const sameRead = await readBackup(backupZip(mine, NOW, [record()]), inflateRaw);
+    if (!sameRead.ok) throw new Error('unreadable');
+    expect(mergeBackup(mine, sameRead.incoming, false, false, { records: [record()], replace: true }).summary.applications).toMatchObject({ same: 1, replaced: 0, added: 0 });
+  });
+
+  it('brings in a post with no row as an orphan, and never drops one held here', async () => {
+    const read = await readBackup(backupZip(emptyData(), NOW, [record('2026-11-29-orphan-co-role')]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const merged = mergeBackup({ ...emptyData(), applications: [app()] }, read.incoming, false, false, { records: [record()], replace: false });
+    expect(merged.records.create).toEqual([{ folder: '2026-11-29-orphan-co-role', posting: posting() }]);
+    expect(merged.summary.applications.orphans).toBe(1);
+    expect(merged.data.applications).toEqual([app()]);
+  });
+});
+
+describe('a backup that names one post twice (FIX 2)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const post = (text: string): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text });
+
+  it('reads the first post for a folder, counts the second as refused, and the save lands', async () => {
+    const zip = writeZip(
+      [
+        { name: `applications/${FOLDER}/posting.md`, data: enc.encode(writePostingMd(post('First copy of the post.'))) },
+        { name: `applications/${FOLDER}/posting.md`, data: enc.encode(writePostingMd(post('Second copy of the post.'))) },
+      ],
+      NOW,
+    );
+    const read = await readBackup(zip, inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    expect(read.incoming.postings).toEqual([{ folder: FOLDER, posting: post('First copy of the post.') }]);
+    expect(read.incoming.postingsRefused).toBe(1);
+    const merged = mergeBackup(emptyData(), read.incoming, false);
+    expect(merged.records.create).toEqual([{ folder: FOLDER, posting: post('First copy of the post.') }]);
+    expect(merged.summary.applications).toMatchObject({ orphans: 1, refused: 1 });
+
+    const idb = fakeIndexedDb({ data: { ...emptyData(), revision: 1 } });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    await expect(saveData(merged.data, 1, merged.records)).resolves.toBe(2);
+    expect(idb.records.get(`application/${FOLDER}`)).toMatchObject({ posting: { text: 'First copy of the post.' } });
+    vi.unstubAllGlobals();
   });
 });

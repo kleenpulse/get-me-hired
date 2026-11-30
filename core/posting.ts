@@ -11,7 +11,7 @@
 // characters a link can't hold encoded): the address the user gave, made safe
 // to show as a link. Reading a file checks its link by the same rule.
 
-import { webAddress } from './profile-draft';
+import { webAddress } from './web-address';
 import { readFrontmatter } from './write-ups';
 
 export const POSTING_SOURCES = ['greenhouse', 'ashby', 'lever', 'paste'] as const;
@@ -25,6 +25,12 @@ export interface Posting {
   receivedAt: string;
   /** The job's text, exactly as received. */
   text: string;
+  /**
+   * Set when the app changed the text or the link to delete a person (FR-9.5):
+   * how many times, and the last date (YYYY-MM-DD). A posting with it is no
+   * longer "as received", and a screen says so.
+   */
+  changed?: { count: number; on: string };
 }
 
 export type PostingRead = { kind: 'ok'; posting: Posting } | { kind: 'invalid'; problem: string };
@@ -36,7 +42,9 @@ const oneLine = (value: string) => !/[\r\n]/.test(value);
 export function writePostingMd(posting: Posting): string {
   if (!oneLine(posting.link) || !oneLine(posting.receivedAt)) throw new Error('A posting link or time must be one line.');
   // The link is quoted, so a ":" or a "#" in it can't be read as part of the header.
-  return `---\nlink: "${posting.link.replace(/"/g, '%22')}"\nsource: ${posting.source}\nreceived_at: ${posting.receivedAt}\n---\n\n${posting.text}`;
+  // Written only when set, so a posting the app never changed is byte for byte what it was.
+  const changed = posting.changed ? `changed_count: ${posting.changed.count}\nchanged_on: ${posting.changed.on}\n` : '';
+  return `---\nlink: "${posting.link.replace(/"/g, '%22')}"\nsource: ${posting.source}\nreceived_at: ${posting.receivedAt}\n${changed}---\n\n${posting.text}`;
 }
 
 /** Reads posting.md. The text is everything after the header and its one blank line, as written. */
@@ -54,7 +62,13 @@ export function readPostingMd(file: string): PostingRead {
     return { kind: 'invalid', problem: link ? `"${link}" is not an http or https address.` : 'A post read from an ATS needs its link.' };
   }
   const text = body.startsWith('\r\n') ? body.slice(2) : body.startsWith('\n') ? body.slice(1) : body;
-  return { kind: 'ok', posting: { link, source: source as PostingSource, receivedAt, text } };
+  const count = value('changed_count');
+  const on = value('changed_on');
+  if (!count && !on) return { kind: 'ok', posting: { link, source: source as PostingSource, receivedAt, text } };
+  if (!/^[1-9]\d{0,5}$/.test(count) || !/^\d{4}-\d{2}-\d{2}$/.test(on)) {
+    return { kind: 'invalid', problem: 'posting.md says it was changed, but not how many times or when.' };
+  }
+  return { kind: 'ok', posting: { link, source: source as PostingSource, receivedAt, text, changed: { count: Number(count), on } } };
 }
 
 /** The longest post kept: far past any real job post, short of a pasted book. */

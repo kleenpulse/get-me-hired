@@ -3,6 +3,7 @@
 
 import { isDamagedSealedKeys, isSealedKeys, type SealedKeys } from '@/core/key-crypto';
 import { isKeyId, type KeyId } from '@/core/providers';
+import type { Posting } from '@/core/posting';
 import { FORMAT_VERSION, formatVersionFor, withDefaults, type AppData } from './data';
 
 const DATABASE = 'get-me-hired';
@@ -91,13 +92,47 @@ export function revisionOf(saved: unknown): number {
   return typeof revision === 'number' && Number.isInteger(revision) && revision >= 0 ? revision : 0;
 }
 
+/** An application's files (FRD §11.1, D24), in a record of their own: `application/<folder>`. */
+export interface ApplicationRecord {
+  folder: string;
+  posting: Posting;
+  /** Counts the writes of this record, so a copy read before a later write can be told apart. */
+  writtenAt: number;
+}
+
+const RECORD_PREFIX = 'application/';
+export const recordKey = (folder: string) => `${RECORD_PREFIX}${folder}`;
+// Every key that starts with the prefix: "￿" sorts after any character a folder name can hold.
+const recordRange = () => IDBKeyRange.bound(RECORD_PREFIX, `${RECORD_PREFIX}￿`);
+
+export function isApplicationRecord(value: unknown): value is ApplicationRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Partial<ApplicationRecord>;
+  return typeof record.folder === 'string' && typeof record.writtenAt === 'number' && typeof record.posting === 'object' && record.posting !== null;
+}
+
+/** Records written together with the data, in its transaction (FRD D24). */
+export interface RecordChange {
+  /** New records. The whole save is refused when a key is already used. */
+  create?: { folder: string; posting: Posting }[];
+  /** Records written over, as the user chose (a backup's copy). */
+  replace?: { folder: string; posting: Posting }[];
+  /** A change to every stored record, made inside the transaction (erasure). Null leaves a record as it is. */
+  each?: (record: ApplicationRecord) => Posting | null;
+}
+
 /**
- * Saves the data over revision `base`, the one this tab last read or wrote,
- * stamped with `formatVersionFor(data)`, and resolves with the new revision. The check and the write are one
- * transaction, so no other tab can save in between. When the stored revision
- * isn't `base`, nothing is written and it rejects with `StaleDataError`.
+ * Saves the data over revision `base`, the one this tab last read or wrote, and
+ * resolves with the new revision. The check and the writes are one transaction,
+ * so no other tab can save in between, and a closed tab never leaves half a
+ * save. When the stored revision isn't `base`, or a new record's key is taken,
+ * nothing is written and it rejects with `StaleDataError`.
+ *
+ * Records in `change` are written in the same transaction, each counting its
+ * `writtenAt` up. The data is written last, stamped with the format version its
+ * contents need, records included (FRD D24).
  */
-export async function saveData(data: AppData, base: number): Promise<number> {
+export async function saveData(data: AppData, base: number, change: RecordChange = {}): Promise<number> {
   const database = await open();
   try {
     return await new Promise<number>((resolve, reject) => {
@@ -105,19 +140,110 @@ export async function saveData(data: AppData, base: number): Promise<number> {
       const store = transaction.objectStore(STORE);
       const next = base + 1;
       let stale = false;
+      const refuse = () => {
+        stale = true;
+        transaction.abort();
+      };
+      // Each step runs when the one before it is done, so the last one sees every record written.
+      const steps: ((done: () => void) => void)[] = [];
+      for (const { folder, posting } of change.create ?? []) {
+        steps.push((done) => {
+          const found = store.count(recordKey(folder));
+          found.onsuccess = () => {
+            if (found.result > 0) return refuse();
+            store.put({ folder, posting, writtenAt: 1 } satisfies ApplicationRecord, recordKey(folder));
+            done();
+          };
+        });
+      }
+      for (const { folder, posting } of change.replace ?? []) {
+        steps.push((done) => {
+          const old = store.get(recordKey(folder));
+          old.onsuccess = () => {
+            const writtenAt = isApplicationRecord(old.result) ? old.result.writtenAt + 1 : 1;
+            store.put({ folder, posting, writtenAt } satisfies ApplicationRecord, recordKey(folder));
+            done();
+          };
+        });
+      }
+      const each = change.each;
+      if (each) {
+        steps.push((done) => {
+          const all = store.getAll(recordRange());
+          all.onsuccess = () => {
+            for (const record of all.result) {
+              if (!isApplicationRecord(record)) continue;
+              const posting = each(record);
+              if (posting) store.put({ ...record, posting, writtenAt: record.writtenAt + 1 } satisfies ApplicationRecord, recordKey(record.folder));
+            }
+            done();
+          };
+        });
+      }
+      steps.push(() => {
+        const records = store.count(recordRange());
+        records.onsuccess = () => {
+          // Stamped with the version its contents need, so an older app refuses data it would be blind to (FRD D24).
+          store.put({ ...data, formatVersion: formatVersionFor(data, records.result > 0), revision: next }, RECORD);
+        };
+      });
+      const run = (index: number) => steps[index]?.(() => run(index + 1));
+
       const read = store.get(RECORD);
       read.onsuccess = () => {
-        if (revisionOf(read.result) !== base) {
-          stale = true;
-          transaction.abort();
-          return;
-        }
-        // Stamped with the version its contents need, so an older app refuses data it would be blind to (FRD D24).
-        store.put({ ...data, formatVersion: formatVersionFor(data), revision: next }, RECORD);
+        if (revisionOf(read.result) !== base) return refuse();
+        run(0);
       };
       transaction.oncomplete = () => resolve(next);
       transaction.onerror = () => reject(transaction.error ?? new Error('The save failed'));
       transaction.onabort = () => reject(stale ? new StaleDataError() : (transaction.error ?? new Error('The save was stopped')));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+/** One application's record, with the revision of the data it was read with, in one read (FRD D24). */
+export async function loadApplicationRecord(folder: string): Promise<{ revision: number; record: ApplicationRecord | null }> {
+  const database = await open();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE, 'readonly');
+      const store = transaction.objectStore(STORE);
+      const data = store.get(RECORD);
+      const record = store.get(recordKey(folder));
+      transaction.oncomplete = () => resolve({ revision: revisionOf(data.result), record: isApplicationRecord(record.result) ? record.result : null });
+      transaction.onerror = () => reject(transaction.error ?? new Error('The read failed'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+/** Every application record. */
+export async function loadApplicationRecords(): Promise<ApplicationRecord[]> {
+  return (await loadSavedState()).records;
+}
+
+/**
+ * The saved data and every application record, in one read, so a backup holds
+ * one save and never rows from one with posts from another. Data from a newer
+ * version is refused, as by loadData.
+ */
+export async function loadSavedState(): Promise<{ data: AppData | null; records: ApplicationRecord[] }> {
+  const database = await open();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE, 'readonly');
+      const store = transaction.objectStore(STORE);
+      const data = store.get(RECORD);
+      const all = store.getAll(recordRange());
+      transaction.oncomplete = () => {
+        const saved = data.result as AppData | undefined;
+        if (saved && saved.formatVersion > FORMAT_VERSION) return reject(new NewerDataError());
+        resolve({ data: saved ? withDefaults(saved) : null, records: (all.result as unknown[]).filter(isApplicationRecord) });
+      };
+      transaction.onerror = () => reject(transaction.error ?? new Error('The read failed'));
     });
   } finally {
     database.close();

@@ -15,7 +15,7 @@ import { Banner, Button, Card, cx, Eyebrow, EmptyState, IconTile, Reason } from 
 import { ROLE_KINDS, type Bank as FactBank, type Fact, type RoleKind } from '@/core/bank';
 import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
 import type { FactDecision } from '@/core/bank-import';
-import { webAddress } from '@/core/profile-draft';
+import { webAddress } from '@/core/web-address';
 import type { SuggestedEntry, WriteUpFile } from '@/core/write-ups';
 import {
   bankCounts,

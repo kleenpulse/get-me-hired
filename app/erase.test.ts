@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { HuntStep } from '@/core/hunt';
 import type { Lead, Person } from '@/core/lead';
 import { DEFAULT_CADENCE, setStatus, undoStatus } from '@/core/lifecycle';
-import { emptyData, type AppData } from './data';
-import { deletePerson, erasePerson, nameIsCompany, namesPerson, scrubReport } from './erase';
+import { APPLICATIONS_CSV_HEADER, applicationLeadKey, type ApplicationRow } from '@/core/applications';
+import { emptyData, type AppApplication, type AppData } from './data';
+import type { ApplicationRecord } from './storage';
+import { deletePerson, erasePerson, nameIsCompany, namesPerson, postingErasure, scrubReport } from './erase';
 import { writeRunReport } from './run-report';
 
 // Invented companies, people and addresses. "Ana" is also inside "Banana",
@@ -254,5 +256,65 @@ describe('a person whose name is the company', () => {
     expect(scrubbed).toBe(expected);
     expect(scrubbed).toContain('- Fit: Quillstack uses React');
     expect(scrubbed).toContain('- Hook: Quillstack shipped a new editor last week.');
+  });
+});
+
+describe('deleting a person from the applications (FR-9.5, AC-9.5, FRD D24)', () => {
+  const blank = Object.fromEntries(APPLICATIONS_CSV_HEADER.map((column) => [column, ''])) as ApplicationRow;
+  const application = (company: string, folder: string, change: Partial<ApplicationRow> = {}): AppApplication => ({
+    row: { ...blank, created_on: '2026-11-30', company, role: 'Engineer', status: 'draft', folder, ...change },
+    extraFields: [],
+    needsReview: [],
+  });
+  const record = (folder: string, text: string, link = ''): ApplicationRecord => ({
+    folder,
+    posting: { link, source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text },
+    writtenAt: 1,
+  });
+  // A row restored from a backup that names the lead's source: the tie a user can reach today (applicationLeadKey).
+  const tied = application('Banana Labs', '2026-11-30-banana-labs-engineer', {
+    lead_source_url: 'https://news.ycombinator.com/item?id=1',
+    posting_url: 'https://jobs.example/apply?ref=ana@bananalabs.example',
+  });
+  const unrelated = application('Other Co', '2026-11-30-other-co-engineer');
+  const data: AppData = { ...emptyData(), leads: [BANANA], applications: [tied, unrelated] };
+
+  it('ties an application to the lead by its source link and company', () => {
+    expect(applicationLeadKey(tied.row)).toBe(BANANA.key);
+    expect(applicationLeadKey(unrelated.row)).toBeNull();
+  });
+
+  it('takes the name and the address out of the tied post, and only the address out of the others', () => {
+    const each = postingErasure(data, BANANA.key, 0, 'Ana', '2026-12-01');
+    expect(each).not.toBeNull();
+    const mine = each!(record(tied.row.folder, 'Write to Ana at ana@bananalabs.example. Banana Labs ships weekly.'));
+    expect(mine?.text).toBe('Write to (removed) at (removed). Banana Labs ships weekly.');
+    expect(mine?.changed).toEqual({ count: 1, on: '2026-12-01' });
+    const theirs = each!(record(unrelated.row.folder, 'Ana runs Other Co. Mail ana@bananalabs.example.'));
+    expect(theirs?.text).toBe('Ana runs Other Co. Mail (removed).');
+    expect(each!(record(unrelated.row.folder, 'Nothing about her here at all.'))).toBeNull();
+  });
+
+  it('takes the address out of every row, with the post link and posting_url scrubbed alike', () => {
+    const erased = deletePerson(data, BANANA.key, 0, 'Ana')!;
+    expect(erased.applications?.[0]?.row.posting_url).toBe('https://jobs.example/apply?ref=(removed)');
+    const each = postingErasure(data, BANANA.key, 0, 'Ana', '2026-12-01')!;
+    const post = each(record(tied.row.folder, 'A post with a link.', tied.row.posting_url));
+    expect(post?.link).toBe(erased.applications?.[0]?.row.posting_url);
+    expect(JSON.stringify(erased.applications)).not.toContain('ana@bananalabs.example');
+  });
+
+  it('never cuts out a name that is the company’s, and only takes out the address', () => {
+    const quill = lead('Quillstack', 9, [person('quillstack', 'jobs@quillstack.example')]);
+    const quillApp = application('Quillstack', '2026-11-30-quillstack-engineer', { lead_source_url: 'https://news.ycombinator.com/item?id=9' });
+    const withQuill: AppData = { ...emptyData(), leads: [quill], applications: [quillApp] };
+    const each = postingErasure(withQuill, quill.key, 0, 'quillstack', '2026-12-01')!;
+    expect(each(record(quillApp.row.folder, 'quillstack is hiring. Write to jobs@quillstack.example.'))?.text).toBe('quillstack is hiring. Write to (removed).');
+    expect(each(record(quillApp.row.folder, 'quillstack is hiring.'))).toBeNull();
+  });
+
+  it('does nothing when the person at that place has changed', () => {
+    expect(postingErasure(data, BANANA.key, 0, 'Bo Chen', '2026-12-01')).toBeNull();
+    expect(postingErasure(data, 'no such lead', 0, 'Ana', '2026-12-01')).toBeNull();
   });
 });

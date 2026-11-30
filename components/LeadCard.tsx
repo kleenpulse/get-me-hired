@@ -15,7 +15,7 @@ import { createNotesSaver, type NotesSaver } from '@/app/notes-saver';
 import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
 import { ContactLabelPill, LeadTile, TierChip } from './lead-parts';
-import { Button, Card, cx, IconButton, StatPill, Tag, UnverifiedTag } from './ui';
+import { Button, Card, cx, IconButton, Reason, StatPill, Tag, UnverifiedTag } from './ui';
 
 const t = strings.lead;
 
@@ -133,7 +133,8 @@ function PersonBlock({
   person: Person;
   index: number;
   /** Called after a delete, with what to tell screen readers. */
-  onDeleted: (message: string) => void;
+  /** `failed`: nothing was deleted, and the message says why. */
+  onDeleted: (message: string, failed?: boolean) => void;
 }) {
   const { actions, data, today } = useApp();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -146,10 +147,12 @@ function PersonBlock({
   const step = lead.status === 'emailed' ? nextStepFor(person, data.settings.cadence) : null;
   const followupDue = step?.kind === 'followup' && step.dueOn <= today ? step : null;
   const blockThem = personEntry(person.name, lead, today);
-  const remove = (block: boolean) => {
+  const remove = async (block: boolean) => {
     dialog.current?.close();
-    const done = actions.deletePerson(lead.key, index, person.name, block ? blockThem : null);
-    if (done) onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name));
+    const outcome = await actions.deletePerson(lead.key, index, person.name, block ? blockThem : null);
+    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name));
+    // Another tab saved first: nothing was deleted, and the user is told so in those words.
+    else if (outcome === 'not-saved') onDeleted(t.notDeleted(person.name), true);
   };
 
   return (
@@ -377,6 +380,8 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
   const total = scrubbed ? 0 : lead.people.length;
   const titleId = useId();
   const [deleted, setDeleted] = useState('');
+  // Shown, not only read out: the person is still on screen, so the user must see why.
+  const [notDeleted, setNotDeleted] = useState('');
   const people = useRef<HTMLDivElement>(null);
   const readBy = lead.sources.find((source) => source.readBy)?.readBy;
 
@@ -444,6 +449,7 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
         <p role="status" className="sr-only">
           {deleted}
         </p>
+        {notDeleted && <Reason alert>{notDeleted}</Reason>}
         <SectionLabel aside={total > 0 ? t.peopleProgress(emailedCount(lead), total) : undefined}>
           {t.peopleLabel}
         </SectionLabel>
@@ -459,8 +465,9 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
                 lead={lead}
                 person={person}
                 index={index}
-                onDeleted={(message) => {
-                  setDeleted(message);
+                onDeleted={(message, failed) => {
+                  setDeleted(failed ? '' : message);
+                  setNotDeleted(failed ? message : '');
                   // The person's block is gone, so focus moves to the section it was in.
                   people.current?.focus();
                 }}

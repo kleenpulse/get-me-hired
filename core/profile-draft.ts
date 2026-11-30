@@ -22,6 +22,7 @@
 //     nothing is stored before "Save profile" (FR-3.2, AC-3.2).
 
 import type { ZodType } from 'zod';
+import { bareAddress, webAddress } from './web-address';
 import { knownPromptBound, type CallBound } from './budget';
 import type { DocumentText } from './docx';
 import { addUsage, NO_USAGE, type Usage } from './prices';
@@ -109,30 +110,8 @@ export function holdsPhrase(plainHaystack: string, phrase: string): boolean {
   return false;
 }
 
-/** An address as `https://…`, or `null` when it isn't a web address. One with no scheme is read as https. */
-export function webAddress(value: string): string | null {
-  const text = value.trim();
-  if (!text || /\s/.test(text)) return null;
-  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
-  let url: URL;
-  try {
-    url = new URL(withScheme);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  if (!url.hostname.includes('.') || url.username || url.password) return null;
-  return url.href;
-}
-
-/** An address with its scheme, `www.` and trailing slash taken off, to compare two ways of writing it. */
-export function bareAddress(href: string): string {
-  return href
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/\/+$/, '');
-}
+// Kept in web-address.ts, so code that only checks a link doesn't load the drafting code.
+export { bareAddress, webAddress } from './web-address';
 
 /** A host whose last part is a name, not a number: "2.2" and "1.5" in a CV are not addresses. */
 const NAMED_HOST = /\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/;

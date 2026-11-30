@@ -122,7 +122,7 @@ Get Me Hired is opened once a day to answer one question: "who do I write to now
 
 | In the reference | In the hunt half (built) | In the CV half (not built) |
 |---|---|---|
-| Black rail with labelled icons, more items pinned to its foot | The rail: Today, Board, Draft checker, History, Bank, then Profile, Data and Settings at the foot. On the bottom bar, History and Bank sit under More | Applications joins it |
+| Black rail with labelled icons, more items pinned to its foot | The rail: Today, Board, Draft checker, History, Applications, Bank, then Profile, Data and Settings at the foot. On the bottom bar, History, Applications and Bank sit under More | |
 | A black feature card ("Your own education way") and the black "Your success" card with pale cards inside | The Day card: the day's count, its groups, and the one main action | The job card: company, role and coverage counts |
 | Pale class cards with a darker icon tile | Banners, check rows and hunt steps, tinted only by their meaning | Requirement cards, tinted by how well they are backed |
 | Pill tabs (Forum, To-do, Members) | Choice pills, the Day card's groups | Steps, inspector tabs |
