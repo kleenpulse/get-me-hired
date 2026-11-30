@@ -213,3 +213,19 @@ export function resolveConflict(bank: Bank, conflict: Conflict, picked: number, 
   if (check.kind !== 'ok') return { kind: 'invalid', problem: check.kind === 'invalid' ? check.problems.join('; ') : 'The bank could not be read back.' };
   return { kind: 'ok', bank: next, id: target.id };
 }
+
+export type PickedDates = { kind: 'ok'; start: string; end: string } | { kind: 'invalid'; problem: string };
+
+/**
+ * The months a pick gives a role the bank doesn't hold yet, for the role target
+ * of acceptSuggestion. A pick with only years is refused, as in resolveConflict:
+ * a month is never filled in.
+ */
+export function pickedDates(conflict: Conflict, picked: number): PickedDates {
+  const option = conflict.options[picked];
+  if (!option) return { kind: 'invalid', problem: `Pick one of the ${conflict.options.length} values shown.` };
+  if (option.value.field !== 'dates') return { kind: 'invalid', problem: 'This conflict is not about dates.' };
+  const { start, end } = option.value;
+  if (!MONTH.test(start) || !(MONTH.test(end) || end === 'present')) return { kind: 'invalid', problem: 'This value has no months. Type the months instead.' };
+  return { kind: 'ok', start, end };
+}
