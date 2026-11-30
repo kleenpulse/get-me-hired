@@ -1142,6 +1142,8 @@ export const strings = {
       done: (added: number, here: number, runs: number) =>
         `Added ${plural(added, 'lead', 'leads')} and ${plural(runs, 'report', 'reports')}. ${here > 0 ? `${plural(here, 'lead was', 'leads were')} already here, and yours were kept.` : ''}`.trim(),
       profileDone: { added: 'The profile was added.', replaced: 'Your profile was replaced.', kept: 'Your profile was kept.', none: '' },
+      keptAway: (names: readonly string[]) =>
+        `${plural(names.length, 'report file was', 'report files were')} left out, because a report with that name was deleted here (${names.join(', ')}). The app matches by file name, so check it isn’t another report. ${names.length === 1 ? 'The file itself is not changed.' : 'The files themselves are not changed.'}`,
       replaceBank: 'Replace my fact bank with the one in the backup',
       replaceApplications: 'Where an application in the backup differs from mine, use the backup’s',
       notSaved: 'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Open the backup again.',

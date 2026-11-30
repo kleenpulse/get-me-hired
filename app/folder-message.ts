@@ -40,6 +40,16 @@ export function judgedChanged(summary: Pick<MergeSummary, 'applications'>): bool
   return summary.applications.reset + summary.applications.marked > 0;
 }
 
+/** Whether the message after bringing files in is a "check first" one: the user's judgement changed, or report files were left out. */
+export function checkFirst(summary: Pick<MergeSummary, 'applications' | 'reportsKeptAway'>): boolean {
+  return judgedChanged(summary) || summary.reportsKeptAway.length > 0;
+}
+
+/** The sentence on report files left out because a deleted report here keeps their name, whenever there are any. */
+function keptAwayMessage(summary: Pick<MergeSummary, 'reportsKeptAway'>): string {
+  return summary.reportsKeptAway.length > 0 ? b.keptAway(summary.reportsKeptAway) : '';
+}
+
 /** The sentence on strengths set back and quotes marked, whenever either count is above 0: the user is always told. */
 export function judgedChangedMessage(applications: Pick<ApplicationsMerge, 'reset' | 'marked'>): string {
   return b.judgedChanged(applications.reset, applications.marked);
@@ -49,6 +59,7 @@ export function judgedChangedMessage(applications: Pick<ApplicationsMerge, 'rese
 export function importMessage(summary: MergeSummary): string {
   return [
     b.done(summary.added, summary.alreadyHere, summary.runsAdded),
+    keptAwayMessage(summary),
     b.profileDone[summary.profile],
     b.bankDone[summary.bank],
     b.applicationsDone(summary.applications),
@@ -60,6 +71,6 @@ export function importMessage(summary: MergeSummary): string {
 }
 
 /** The words after a Save to the folder, with what bringing the folder in changed here, when it did. */
-export function folderSaveWithMerge(outcome: SaveOutcome, today: string, merged: Pick<MergeSummary, 'applications'> | null): string {
-  return [folderSaveMessage(outcome, today), merged ? judgedChangedMessage(merged.applications) : ''].filter(Boolean).join(' ');
+export function folderSaveWithMerge(outcome: SaveOutcome, today: string, merged: Pick<MergeSummary, 'applications' | 'reportsKeptAway'> | null): string {
+  return [folderSaveMessage(outcome, today), merged ? keptAwayMessage(merged) : '', merged ? judgedChangedMessage(merged.applications) : ''].filter(Boolean).join(' ');
 }

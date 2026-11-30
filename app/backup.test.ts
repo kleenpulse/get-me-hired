@@ -75,7 +75,7 @@ describe('the backup (FR-9.2, AC-9.2)', () => {
     expect(restored.leads).toEqual(data.leads.filter((lead) => !lead.sample));
     expect(restored.profile).toEqual(data.profile);
     expect(restored.runs).toEqual(data.runs.filter((run) => !run.sample));
-    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0, bank: 'none', applications: { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, marked: 0, reset: 0 } });
+    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, reportsKeptAway: [], needsReview: 0, blocked: 0, bank: 'none', applications: { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, marked: 0, reset: 0 } });
   });
 
   it("writes the skill's files, with the leads.csv header exactly as FRD §11.2 says", async () => {

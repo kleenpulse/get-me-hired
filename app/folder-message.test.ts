@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderSaveMessage, folderSaveWithMerge, importMessage, judgedChanged, judgedChangedMessage, type SaveOutcome } from './folder-message';
+import { checkFirst, folderSaveMessage, folderSaveWithMerge, importMessage, judgedChanged, judgedChangedMessage, type SaveOutcome } from './folder-message';
 import type { MergeSummary } from './backup';
 
 const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, added: 0, copied: 0, ...change });
@@ -38,7 +38,7 @@ describe('the words after a Save to the folder (FIX 1)', () => {
 
 describe('what bringing files in changed in your own judgement (FRD D24)', () => {
   const apps = (reset: number, marked: number) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset, marked });
-  const summary = (reset: number, marked: number): MergeSummary => ({ added: 0, alreadyHere: 0, profile: 'none', runsAdded: 0, needsReview: 0, blocked: 0, bank: 'same', applications: apps(reset, marked) });
+  const summary = (reset: number, marked: number, reportsKeptAway: string[] = []): MergeSummary => ({ added: 0, alreadyHere: 0, profile: 'none', runsAdded: 0, reportsKeptAway, needsReview: 0, blocked: 0, bank: 'same', applications: apps(reset, marked) });
   const ONE_RESET = 'How well a fact backs a requirement went back to “not decided” in 1 place: the fact is gone, its words changed, or the files came without a fact bank. Check it in Applications.';
   const TWO_RESET = 'How well a fact backs a requirement went back to “not decided” in 2 places: the fact is gone, its words changed, or the files came without a fact bank. Check them in Applications.';
   const ONE_MARKED = '1 quote no longer matches its job post and is marked for you to check.';
@@ -66,8 +66,22 @@ describe('what bringing files in changed in your own judgement (FRD D24)', () =>
   });
 
   it('a folder Save says it after its own words, even when the folder had nothing to change', () => {
-    expect(folderSaveWithMerge(outcome({}), '2026-11-30', { applications: apps(2, 0) })).toBe(`Your folder already has everything here. Nothing was changed. ${TWO_RESET}`);
-    expect(folderSaveWithMerge(outcome({ wrote: 1 }), '2026-11-30', { applications: apps(0, 1) })).toMatch(new RegExp(`^Saved 1 file to your folder\..* ${ONE_MARKED}$`));
+    expect(folderSaveWithMerge(outcome({}), '2026-11-30', { applications: apps(2, 0), reportsKeptAway: [] })).toBe(`Your folder already has everything here. Nothing was changed. ${TWO_RESET}`);
+    expect(folderSaveWithMerge(outcome({ wrote: 1 }), '2026-11-30', { applications: apps(0, 1), reportsKeptAway: [] })).toMatch(new RegExp(`^Saved 1 file to your folder\..* ${ONE_MARKED}$`));
     expect(folderSaveWithMerge(outcome({}), '2026-11-30', null)).toBe('Your folder already has everything here. Nothing was changed.');
+  });
+
+  // A report file left out because a deleted report here keeps its name (FRD D24): matched by name, so always said.
+  const ONE_AWAY = '1 report file was left out, because a report with that name was deleted here (2026-05-01.md). The app matches by file name, so check it isn’t another report. The file itself is not changed.';
+  const TWO_AWAY = '2 report files were left out, because a report with that name was deleted here (2026-05-01.md, 2026-05-02.md). The app matches by file name, so check it isn’t another report. The files themselves are not changed.';
+
+  it('says which report files were left out, after a Read and after a Save, and asks for a check', () => {
+    expect(checkFirst(summary(0, 0))).toBe(false);
+    expect(checkFirst(summary(0, 0, ['2026-05-01.md']))).toBe(true);
+    expect(importMessage(summary(0, 0, ['2026-05-01.md']))).toBe(`Added 0 leads and 0 reports. ${ONE_AWAY}`);
+    expect(importMessage(summary(1, 0, ['2026-05-01.md', '2026-05-02.md']))).toBe(`Added 0 leads and 0 reports. ${TWO_AWAY} ${ONE_RESET}`);
+    const saved = folderSaveWithMerge(outcome({ wrote: 1 }), '2026-11-30', { applications: apps(0, 0), reportsKeptAway: ['2026-05-01.md'] });
+    expect(saved.startsWith('Saved 1 file to your folder.')).toBe(true);
+    expect(saved.endsWith(` ${ONE_AWAY}`)).toBe(true);
   });
 });

@@ -21,11 +21,14 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  *   1: the hunt's data.
  *   2: also the CV half's data: the fact bank (FR-9.8, FRD D24).
  *   3: a fact bank that holds retired ids (FRD D24). An app that reads only 2 would hand them out again.
- *   4: a run whose report the user deleted (FR-9.5, FRD D24). An app that reads only 3 would save it
- *      without its report's name, and the folder's copy of the report would come back.
+ *   4: a run whose report was deleted, by the user (FR-9.5) or by retention (FR-9.7), keeping its name
+ *      (FRD D24). An app that reads only 3 would save it without its report's name, and the folder's copy
+ *      of the report would come back.
  * A backup's format_version stays at most 2: its bank.json carries its own version (FRD §11.4).
  */
 export const FORMAT_VERSION = 4;
+/** A report's file name in `runs/`: `YYYY-MM-DD.md`, or `-2`, `-3` for later hunts that day (FRD §11.1). */
+export const REPORT_FILE_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 export const DEFAULT_DAILY_TARGET = 20;
 /**
  * The monthly spending cap a new user starts with, in US dollars at the list
@@ -106,9 +109,10 @@ export interface RunRecord {
   /** True once the report was deleted under retention (FR-9.7). The counts stay. */
   reportExpired?: boolean;
   /**
-   * True once the user deleted the report after deleting a person it still named (FR-9.5, FRD D24). The
-   * run keeps `reportName` and has no `report`: the name keeps the folder's copy of the file from coming
-   * back as a report of its own, and is never handed to a new report. The counts stay.
+   * True once the report was deleted and its name kept (FRD D24): by the user, after deleting a person it
+   * still named (FR-9.5), or by retention, with `reportExpired` beside it (FR-9.7). The run keeps
+   * `reportName` and has no `report`: the name keeps the folder's copy of the file from coming back as a
+   * report of its own, and is never handed to a new report. The counts stay.
    */
   reportDeleted?: true;
   /** The run report (FR-8.1) as Markdown, and its file name in `runs/`. Hunts from before reports have none. */

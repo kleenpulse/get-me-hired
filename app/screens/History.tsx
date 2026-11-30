@@ -6,7 +6,7 @@ import { useId, useState } from 'react';
 import { Button, Card, EmptyState, StatusPill, Tag } from '@/components/ui';
 import type { RunRecord } from '../data';
 import { downloadText } from '../download';
-import { clockTime, shortDate } from '../format';
+import { clockTime, reportNote, shortDate } from '../format';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -48,7 +48,7 @@ function RunCard({ run }: { run: RunRecord }) {
           </pre>
         </>
       ) : (
-        <p className="text-ink-2 type-small">{run.reportDeleted ? t.reportDeleted : run.reportExpired ? t.reportExpired(retentionDays) : t.noReport}</p>
+        <p className="text-ink-2 type-small">{reportNote(run, retentionDays)}</p>
       )}
     </Card>
   );

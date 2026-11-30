@@ -32,7 +32,7 @@ import { isApplicationFolder, parseApplicationsCsv, writeApplicationsCsv } from 
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief, type Brief } from '@/core/brief';
 import { bankRepair, repairedRecord } from './evidence-repair';
-import { FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
+import { FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
 
@@ -45,7 +45,8 @@ const BANK_PATH = 'bank.json';
 const APPLICATIONS_PATH = 'applications.csv';
 const POSTING_PATH = /^applications\/([^/]+)\/posting\.md$/;
 const BRIEF_PATH = /^applications\/([^/]+)\/brief\.json$/;
-const RUN_PATH = /^runs\/(\d{4}-\d{2}-\d{2}(?:-\d+)?\.md)$/;
+// Built from the one file-name pattern (data.ts), so the two can't drift apart.
+const RUN_PATH = new RegExp(`^runs/(${REPORT_FILE_NAME.source.slice(1, -1)})$`);
 
 /** The only paths a backup is read from. Everything else in the ZIP is skipped unread. */
 function isBackupPath(name: string): boolean {
@@ -87,7 +88,7 @@ interface RunExtras {
   report_name: string | null;
   /** True when the report was deleted under retention (FR-9.7). */
   report_expired?: boolean;
-  /** True when the user deleted the report (FR-9.5, FRD D24). report_name stays, and no file is written. */
+  /** True when the report was deleted, by the user or by retention (FRD D24). report_name stays, and no file is written. */
   report_deleted?: boolean;
   /** The run's cost at the list price in US dollars, for the monthly cap. `null` when the model's price isn't known. */
   list_cost?: number | null;
@@ -216,6 +217,8 @@ export interface Incoming {
   briefs: { folder: string; brief: Brief }[];
   /** brief.json files left out: newer, damaged, repeated, or under a folder name the app doesn't make. */
   briefsRefused: number;
+  /** The names of report files no entry named, which came in as runs of their own ("loose", written by the skill). */
+  looseReports?: string[];
 }
 
 export type ReadResult = { ok: true; incoming: Incoming } | { ok: false; problem: ImportProblem };
@@ -295,7 +298,7 @@ function isRunCost(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MONTHLY_CAP_RANGE.max;
 }
 
-/** A run whose report the user deleted, with a name a report file can have; its name is what keeps the file away. */
+/** A run whose report was deleted (by the user or by retention), with a name a report file can have; its name is what keeps the file away. */
 function deletedReport(run: RunRecord): run is RunRecord & { reportName: string } {
   return run.reportDeleted === true && !run.report && typeof run.reportName === 'string' && RUN_PATH.test(`runs/${run.reportName}`);
 }
@@ -305,7 +308,8 @@ function readRun(value: unknown, reports: Map<string, string>): RunRecord | null
   const status = value.status === 'completed' || value.status === 'cancelled' || value.status === 'failed' ? value.status : null;
   if (!status) return null;
   const reportName = isString(value.report_name) ? value.report_name : null;
-  // A report the user deleted stays deleted, even with its file there: the name is kept, the file is never read.
+  // A deleted report stays deleted, even with its file there: the name is kept, the file is never read. Retention's
+  // mark carries report_expired beside it, so History says which.
   const deleted = value.report_deleted === true && reportName !== null && RUN_PATH.test(`runs/${reportName}`);
   const report = reportName && !deleted ? reports.get(reportName) : undefined;
   const provider = isProviderId(value.provider) ? value.provider : null;
@@ -328,7 +332,7 @@ function readRun(value: unknown, reports: Map<string, string>): RunRecord | null
     // can cost more than the highest cap, so a bigger figure is not believed either.
     ...(value.list_cost === undefined ? {} : { listCost: isRunCost(value.list_cost) ? value.list_cost : null }),
     ...(Number.isInteger(value.unreported) && (value.unreported as number) >= 0 ? { unreported: value.unreported as number } : {}),
-    ...(deleted ? { reportName, reportDeleted: true as const } : report && reportName ? { report, reportName } : value.report_expired === true ? { reportExpired: true } : {}),
+    ...(deleted ? { reportName, reportDeleted: true as const, ...(value.report_expired === true ? { reportExpired: true } : {}) } : report && reportName ? { report, reportName } : value.report_expired === true ? { reportExpired: true } : {}),
   };
 }
 
@@ -455,6 +459,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
       profile: profileText !== null && looksLikeProfileMd(profileText) ? readProfileMd(profileText) : null,
       leads,
       runs: [...listed, ...loose].sort((a, b) => a.at.localeCompare(b.at)),
+      looseReports: loose.flatMap((run) => (run.reportName ? [run.reportName] : [])),
       settings: readSettings(extras.settings),
       needsReview,
       doNotContact: Array.isArray(extras.do_not_contact) ? extras.do_not_contact.flatMap((line) => readBlockLine(line, '') ?? []) : [],
@@ -695,8 +700,13 @@ export interface MergeSummary {
   /** Leads already here. This browser's status, marks and notes were kept. */
   alreadyHere: number;
   profile: 'added' | 'replaced' | 'kept' | 'none';
-  /** Runs added; a run whose report the user deleted elsewhere is not counted as a report added. */
+  /** Runs added; a run whose report was deleted elsewhere (by the user or by retention) is not counted as a report added. */
   runsAdded: number;
+  /**
+   * Report files no entry named that were left out because a deleted report here keeps their name (FRD D24), by
+   * name, sorted. Matched by file name only, so another report under that name is left out too: the user is told.
+   */
+  reportsKeptAway: string[];
   needsReview: number;
   /** Leads left out because the do-not-contact list blocks their domain. */
   blocked: number;
@@ -766,7 +776,13 @@ export function mergeBackup(
   });
 
   const knownRuns = new Set(current.runs.map((run) => run.at));
-  const newRuns = incoming.runs.filter((run) => !knownRuns.has(run.at));
+  // A file no entry names, under a name a deleted report here keeps, is that report coming back: it stays out. This
+  // happens on the first Save after a delete, when the folder's get-me-hired.json doesn't name the file yet (FRD D24).
+  const keptAway = new Set(current.runs.flatMap((run) => (run.reportDeleted && run.reportName ? [run.reportName] : [])));
+  const loose = new Set(incoming.looseReports ?? []);
+  const isKeptAway = (run: RunRecord) => !knownRuns.has(run.at) && run.reportName !== undefined && loose.has(run.reportName) && keptAway.has(run.reportName);
+  const reportsKeptAway = [...new Set(incoming.runs.filter(isKeptAway).flatMap((run) => (run.reportName ? [run.reportName] : [])))].sort();
+  const newRuns = incoming.runs.filter((run) => !knownRuns.has(run.at) && !isKeptAway(run));
   const fresh = current.leads.length === 0 && current.profile === null && current.runs.length === 0;
   const profile =
     incoming.profile === null ? 'none' : current.profile === null ? 'added' : replaceProfile ? 'replaced' : 'kept';
@@ -815,7 +831,7 @@ export function mergeBackup(
       // Settings come in only to a fresh browser, so a backup never quietly changes them.
       settings: fresh && incoming.settings ? { ...current.settings, ...incoming.settings } : current.settings,
     },
-    summary: { added, alreadyHere, profile, runsAdded: newRuns.filter((run) => !run.reportDeleted).length, needsReview: incoming.needsReview, blocked, bank, applications: apps.summary },
+    summary: { added, alreadyHere, profile, runsAdded: newRuns.filter((run) => !run.reportDeleted).length, reportsKeptAway, needsReview: incoming.needsReview, blocked, bank, applications: apps.summary },
   };
 }
 
