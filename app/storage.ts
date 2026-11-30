@@ -3,6 +3,7 @@
 
 import { isDamagedSealedKeys, isSealedKeys, type SealedKeys } from '@/core/key-crypto';
 import { isKeyId, type KeyId } from '@/core/providers';
+import type { Brief } from '@/core/brief';
 import type { Posting } from '@/core/posting';
 import { FORMAT_VERSION, formatVersionFor, withDefaults, type AppData } from './data';
 
@@ -97,6 +98,8 @@ export function revisionOf(saved: unknown): number {
 export interface ApplicationRecord {
   folder: string;
   posting: Posting;
+  /** The brief the user marked by hand (FR-12.5), when there is one. */
+  brief?: Brief;
   /** Counts the writes of this record, so a copy read before a later write can be told apart. */
   writtenAt: number;
 }
@@ -112,14 +115,84 @@ export function isApplicationRecord(value: unknown): value is ApplicationRecord 
   return typeof record.folder === 'string' && typeof record.writtenAt === 'number' && typeof record.posting === 'object' && record.posting !== null;
 }
 
+/** What a change to every record may set on one: its post, its brief, or both. */
+export type RecordPatch = Partial<Pick<ApplicationRecord, 'posting' | 'brief'>>;
+
+/** Thrown when a record changed, or went, since this tab read it: nothing was written. */
+export class StaleRecordError extends Error {
+  constructor() {
+    super('The application changed in another tab');
+    this.name = 'StaleRecordError';
+  }
+}
+
+/** A change to one record on its own, over the copy this tab read (`readAt`, its writtenAt then). */
+export interface RecordEdit {
+  folder: string;
+  readAt: number;
+  brief: Brief;
+}
+
+/**
+ * Saves records on their own, with no write to the data, so another tab's
+ * saves (a hunt's, say) never stand in the way (FRD D24). Guarded as tightly
+ * as a data save, in one transaction:
+ * - each record must still be the copy this tab read (its writtenAt), else
+ *   StaleRecordError, and nothing is written;
+ * - a record that is gone (Delete everything in another tab) is a refusal, never
+ *   brought back;
+ * - the data record is read, never written: when another tab saved it in a newer
+ *   format, NewerDataError, and nothing is written.
+ */
+export async function saveRecordEdits(edits: readonly RecordEdit[]): Promise<void> {
+  const database = await open();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE, 'readwrite');
+      const store = transaction.objectStore(STORE);
+      let refusal: Error | null = null;
+      const refuse = (error: Error) => {
+        refusal = error;
+        transaction.abort();
+      };
+      const run = (index: number) => {
+        const edit = edits[index];
+        if (!edit) return;
+        const found = store.get(recordKey(edit.folder));
+        found.onsuccess = () => {
+          if (!isApplicationRecord(found.result) || found.result.writtenAt !== edit.readAt) return refuse(new StaleRecordError());
+          store.put({ ...found.result, brief: edit.brief, writtenAt: found.result.writtenAt + 1 } satisfies ApplicationRecord, recordKey(edit.folder));
+          run(index + 1);
+        };
+      };
+      const data = store.get(RECORD);
+      data.onsuccess = () => {
+        const saved = data.result as { formatVersion?: number } | undefined;
+        if (!saved) return refuse(new StaleRecordError());
+        if ((saved.formatVersion ?? 0) > FORMAT_VERSION) return refuse(new NewerDataError());
+        run(0);
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('The save failed'));
+      transaction.onabort = () => reject(refusal ?? transaction.error ?? new Error('The save was stopped'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
 /** Records written together with the data, in its transaction (FRD D24). */
 export interface RecordChange {
   /** New records. The whole save is refused when a key is already used. */
-  create?: { folder: string; posting: Posting }[];
-  /** Records written over, as the user chose (a backup's copy). */
-  replace?: { folder: string; posting: Posting }[];
+  create?: { folder: string; posting: Posting; brief?: Brief }[];
+  /**
+   * Records written over, as the user chose (a backup's copy). `writtenAt` is the
+   * count of the copy the change was built from: the whole save is refused when
+   * the stored record has moved since (a brief saved on its own in another tab).
+   */
+  replace?: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number }[];
   /** A change to every stored record, made inside the transaction (erasure). Null leaves a record as it is. */
-  each?: (record: ApplicationRecord) => Posting | null;
+  each?: (record: ApplicationRecord) => RecordPatch | null;
 }
 
 /**
@@ -147,22 +220,24 @@ export async function saveData(data: AppData, base: number, change: RecordChange
       };
       // Each step runs when the one before it is done, so the last one sees every record written.
       const steps: ((done: () => void) => void)[] = [];
-      for (const { folder, posting } of change.create ?? []) {
+      for (const { folder, posting, brief } of change.create ?? []) {
         steps.push((done) => {
           const found = store.count(recordKey(folder));
           found.onsuccess = () => {
             if (found.result > 0) return refuse();
-            store.put({ folder, posting, writtenAt: 1 } satisfies ApplicationRecord, recordKey(folder));
+            store.put({ folder, posting, ...(brief ? { brief } : {}), writtenAt: 1 } satisfies ApplicationRecord, recordKey(folder));
             done();
           };
         });
       }
-      for (const { folder, posting } of change.replace ?? []) {
+      for (const { folder, posting, brief, writtenAt: builtOn } of change.replace ?? []) {
         steps.push((done) => {
           const old = store.get(recordKey(folder));
           old.onsuccess = () => {
-            const writtenAt = isApplicationRecord(old.result) ? old.result.writtenAt + 1 : 1;
-            store.put({ folder, posting, writtenAt } satisfies ApplicationRecord, recordKey(folder));
+            const held = isApplicationRecord(old.result) ? old.result.writtenAt : undefined;
+            if (builtOn !== undefined && held !== builtOn) return refuse();
+            const writtenAt = held !== undefined ? held + 1 : 1;
+            store.put({ folder, posting, ...(brief ? { brief } : {}), writtenAt } satisfies ApplicationRecord, recordKey(folder));
             done();
           };
         });
@@ -174,8 +249,8 @@ export async function saveData(data: AppData, base: number, change: RecordChange
           all.onsuccess = () => {
             for (const record of all.result) {
               if (!isApplicationRecord(record)) continue;
-              const posting = each(record);
-              if (posting) store.put({ ...record, posting, writtenAt: record.writtenAt + 1 } satisfies ApplicationRecord, recordKey(record.folder));
+              const patch = each(record);
+              if (patch) store.put({ ...record, ...patch, writtenAt: record.writtenAt + 1 } satisfies ApplicationRecord, recordKey(record.folder));
             }
             done();
           };

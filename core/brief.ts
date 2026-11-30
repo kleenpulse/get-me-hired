@@ -44,11 +44,20 @@ export interface Requirement {
   quote: string;
   /** Skill names from the bank that the quote names. */
   skills: string[];
+  /**
+   * Set when the post no longer holds the quote (after a person was deleted from
+   * it, or in a brief read from a file): the quote is not shown as checked, and
+   * such a requirement never counts as covered (FR-13). The user clears it by
+   * removing it and marking the words again.
+   */
+  needsReview?: boolean;
 }
 
 export interface Knockout {
   kind: KnockoutKind;
   quote: string;
+  /** As on a requirement. */
+  needsReview?: boolean;
 }
 
 export interface Brief {
@@ -118,16 +127,17 @@ export function skillsIn(text: string, bank: Pick<Bank, 'skills'>): string[] {
   return bank.skills.filter((skill) => [skill.name, ...skill.aliases].some((name) => name.trim() && holdsPhrase(plain, name))).map((skill) => skill.name);
 }
 
-export type BriefChange = { kind: 'ok'; brief: Brief } | { kind: 'invalid'; problem: string };
+/** `code` names the reason, so a screen can word it without comparing sentences. */
+export type BriefChange = { kind: 'ok'; brief: Brief } | { kind: 'invalid'; problem: string; code?: 'not-in-post' | 'too-long' | 'kind' };
 
 const TOO_LONG = `A quote can be ${MAX_QUOTE_CHARS.toLocaleString('en')} characters at most. Mark a shorter part of the post.`;
 
 /** The brief with one more requirement, marked by the user from the post (FR-12.5). Its quote must be in the post. */
 export function addRequirement(brief: Brief, post: string, bank: Pick<Bank, 'skills'>, input: { kind: RequirementKind; quote: string; label?: string }): BriefChange {
-  if (!(REQUIREMENT_KINDS as readonly string[]).includes(input.kind)) return { kind: 'invalid', problem: `"${input.kind}" is not a kind of requirement.` };
-  if (input.quote.length > MAX_QUOTE_CHARS) return { kind: 'invalid', problem: TOO_LONG };
+  if (!(REQUIREMENT_KINDS as readonly string[]).includes(input.kind)) return { kind: 'invalid', problem: `"${input.kind}" is not a kind of requirement.`, code: 'kind' };
+  if (input.quote.length > MAX_QUOTE_CHARS) return { kind: 'invalid', problem: TOO_LONG, code: 'too-long' };
   const quote = quoteInPost(post, input.quote);
-  if (!quote) return { kind: 'invalid', problem: 'These words are not in the post.' };
+  if (!quote) return { kind: 'invalid', problem: 'These words are not in the post.', code: 'not-in-post' };
   const taken = new Set(brief.requirements.map((requirement) => requirement.id));
   let n = brief.requirements.length + 1;
   while (taken.has(`q${n}`)) n++;
@@ -137,10 +147,10 @@ export function addRequirement(brief: Brief, post: string, bank: Pick<Bank, 'ski
 
 /** The brief with one more knockout, marked from the post (FR-12.7). Its quote must be in the post. */
 export function addKnockout(brief: Brief, post: string, input: { kind: KnockoutKind; quote: string }): BriefChange {
-  if (!(KNOCKOUT_KINDS as readonly string[]).includes(input.kind)) return { kind: 'invalid', problem: `"${input.kind}" is not a kind of knockout.` };
-  if (input.quote.length > MAX_QUOTE_CHARS) return { kind: 'invalid', problem: TOO_LONG };
+  if (!(KNOCKOUT_KINDS as readonly string[]).includes(input.kind)) return { kind: 'invalid', problem: `"${input.kind}" is not a kind of knockout.`, code: 'kind' };
+  if (input.quote.length > MAX_QUOTE_CHARS) return { kind: 'invalid', problem: TOO_LONG, code: 'too-long' };
   const quote = quoteInPost(post, input.quote);
-  if (!quote) return { kind: 'invalid', problem: 'These words are not in the post.' };
+  if (!quote) return { kind: 'invalid', problem: 'These words are not in the post.', code: 'not-in-post' };
   return { kind: 'ok', brief: { ...brief, knockouts: [...brief.knockouts, { kind: input.kind, quote }] } };
 }
 
@@ -178,6 +188,39 @@ export function confirmBrief(
     else couldNotConfirm.knockouts.push(knockout);
   }
   return { brief: { requirements, knockouts }, couldNotConfirm };
+}
+
+/**
+ * A brief checked against its post, marking rather than dropping (a brief read
+ * from a file, or one whose post changed to delete a person): an item whose
+ * quote the post doesn't hold is kept, marked needsReview, with no skills, so
+ * the user sees it and decides; one the post holds takes the post's own words,
+ * its skills found again from the bank, a label holding a number the quote
+ * doesn't replaced, and any old mark cleared, since it is checked now. A brief
+ * that already agrees with its post comes back unchanged.
+ */
+export function checkBrief(brief: Brief, post: string, bank: Pick<Bank, 'skills'>): { brief: Brief; marked: number } {
+  let marked = 0;
+  const requirements = brief.requirements.map((requirement): Requirement => {
+    const { needsReview: _was, ...rest } = requirement;
+    const quote = quoteInPost(post, requirement.quote);
+    if (!quote) {
+      marked += 1;
+      return { ...rest, skills: [], needsReview: true };
+    }
+    const labelTrue = findNumbers(requirement.label).every((number) => holdsNumber(quote, number.value));
+    return { ...rest, quote, label: requirement.label.trim() && labelTrue ? requirement.label : quote.replace(/\s+/g, ' '), skills: skillsIn(quote, bank) };
+  });
+  const knockouts = brief.knockouts.map((knockout): Knockout => {
+    const { needsReview: _was, ...rest } = knockout;
+    const quote = quoteInPost(post, knockout.quote);
+    if (!quote) {
+      marked += 1;
+      return { ...rest, needsReview: true };
+    }
+    return { ...rest, quote };
+  });
+  return { brief: { ...brief, requirements, knockouts }, marked };
 }
 
 /**
@@ -265,8 +308,12 @@ export type BriefRead =
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
-const REQUIREMENT_FIELDS = ['id', 'kind', 'label', 'quote', 'skills'] as const;
-const KNOCKOUT_FIELDS = ['kind', 'quote'] as const;
+const REQUIREMENT_FIELDS = ['id', 'kind', 'label', 'quote', 'skills', 'needsReview'] as const;
+const KNOCKOUT_FIELDS = ['kind', 'quote', 'needsReview'] as const;
+/** The most requirements, and the most knockouts, a brief.json may hold: far past any post, short of a pasted book. */
+export const MAX_BRIEF_ITEMS = 500;
+/** The longest text a brief.json field may hold: well past any label or quote (MAX_QUOTE_CHARS), short of a page. */
+export const MAX_BRIEF_TEXT = 10_000;
 
 /** Reads brief.json (§11.1), by the rules bank.json follows (§11.4): a newer version is refused, an unknown field kept and listed. */
 export function readBrief(text: string): BriefRead {
@@ -286,6 +333,8 @@ export function readBrief(text: string): BriefRead {
   const list = (name: 'requirements' | 'knockouts', fields: readonly string[], check: (item: Json, path: string) => void) => {
     const items = value[name];
     if (!Array.isArray(items)) return problems.push(`brief.${name}: must be a list`);
+    // Checked before anything in them is read or searched.
+    if (items.length > MAX_BRIEF_ITEMS) return problems.push(`brief.${name}: holds more than ${MAX_BRIEF_ITEMS}`);
     items.forEach((item, index) => {
       const path = `brief.${name}[${index}]`;
       if (!isObject(item)) return problems.push(`${path}: must be an object`);
@@ -295,15 +344,24 @@ export function readBrief(text: string): BriefRead {
   };
   const text_ = (item: Json, key: string, path: string) => {
     if (typeof item[key] !== 'string') problems.push(`${path}.${key}: must be text`);
+    else if ((item[key] as string).length > MAX_BRIEF_TEXT) problems.push(`${path}.${key}: is longer than ${MAX_BRIEF_TEXT} characters`);
   };
+  const ids = new Set<string>();
   list('requirements', REQUIREMENT_FIELDS, (item, path) => {
     for (const key of ['id', 'label', 'quote']) text_(item, key, path);
+    // Each requirement is found by its id, so two with one id would be one on screen.
+    if (typeof item.id === 'string') {
+      if (ids.has(item.id)) problems.push(`${path}.id: "${item.id}" is used twice`);
+      ids.add(item.id);
+    }
     if (!(REQUIREMENT_KINDS as readonly unknown[]).includes(item.kind)) problems.push(`${path}.kind: must be one of ${REQUIREMENT_KINDS.join(', ')}`);
     if (!Array.isArray(item.skills) || item.skills.some((skill) => typeof skill !== 'string')) problems.push(`${path}.skills: must be a list of text`);
+    if (item.needsReview !== undefined && typeof item.needsReview !== 'boolean') problems.push(`${path}.needsReview: must be true or false`);
   });
   list('knockouts', KNOCKOUT_FIELDS, (item, path) => {
     text_(item, 'quote', path);
     if (!(KNOCKOUT_KINDS as readonly unknown[]).includes(item.kind)) problems.push(`${path}.kind: must be one of ${KNOCKOUT_KINDS.join(', ')}`);
+    if (item.needsReview !== undefined && typeof item.needsReview !== 'boolean') problems.push(`${path}.needsReview: must be true or false`);
   });
   if (problems.length > 0) return { kind: 'invalid', problems };
   const { version: _version, ...brief } = value;

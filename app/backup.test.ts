@@ -6,6 +6,7 @@ import { sampleBank } from '@/fixtures/bank';
 import { BANK_VERSION, writeBank } from '@/core/bank';
 import { APPLICATIONS_CSV_HEADER, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
 import { writePostingMd, type Posting } from '@/core/posting';
+import { writeBrief, type Brief } from '@/core/brief';
 import type { AppApplication } from './data';
 import { saveData, type ApplicationRecord } from './storage';
 import { LEADS_CSV_HEADER } from '@/core/leads-csv';
@@ -73,7 +74,7 @@ describe('the backup (FR-9.2, AC-9.2)', () => {
     expect(restored.leads).toEqual(data.leads.filter((lead) => !lead.sample));
     expect(restored.profile).toEqual(data.profile);
     expect(restored.runs).toEqual(data.runs.filter((run) => !run.sample));
-    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0, bank: 'none', applications: { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0 } });
+    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0, bank: 'none', applications: { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, marked: 0 } });
   });
 
   it("writes the skill's files, with the leads.csv header exactly as FRD §11.2 says", async () => {
@@ -615,5 +616,82 @@ describe('a backup that names one post twice (FIX 2)', () => {
     await expect(saveData(merged.data, 1, merged.records)).resolves.toBe(2);
     expect(idb.records.get(`application/${FOLDER}`)).toMatchObject({ posting: { text: 'First copy of the post.' } });
     vi.unstubAllGlobals();
+  });
+});
+
+describe('briefs in the backup (FR-9.8, FRD D24)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const blank = Object.fromEntries(APPLICATIONS_CSV_HEADER.map((name) => [name, ''])) as ApplicationRow;
+  const app: AppApplication = { row: { ...blank, created_on: '2026-11-30', company: 'Acme', role: 'Frontend engineer', status: 'draft', folder: FOLDER }, extraFields: [], needsReview: [] };
+  const post = (text: string): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text });
+  const POST = post('We need 3+ years of React and strong TypeScript. Must overlap 4 hours with Pacific Time.');
+  const clean: Brief = {
+    requirements: [{ id: 'q1', kind: 'must', label: '3+ years of React', quote: '3+ years of React', skills: ['React'] }],
+    knockouts: [{ kind: 'hours', quote: 'Must overlap 4 hours with Pacific Time.' }],
+  };
+  const withReact = { ...emptyData(), bank: { ...sampleBank(), skills: [{ name: 'React', aliases: [], group: 'framework' as const, factIds: [] }], facts: [], summaries: [] } };
+  const zipOf = (files: { name: string; text: string }[]) => writeZip(files.map(({ name, text }) => ({ name, data: enc.encode(text) })), NOW);
+
+  it('round-trips a clean brief byte for byte', async () => {
+    const read = await readBackup(backupZip({ ...emptyData(), applications: [app] }, NOW, [{ folder: FOLDER, posting: POST, brief: clean, writtenAt: 1 }]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const merged = mergeBackup(withReact, read.incoming, false);
+    expect(writeBrief(merged.records.create?.[0]?.brief ?? { requirements: [], knockouts: [] })).toBe(writeBrief(clean));
+    expect(merged.summary.applications.marked).toBe(0);
+  });
+
+  it('never trusts a brief as written: a quote the post lacks is marked, skills are the bank\'s, an untrue label is replaced, and the summary counts it (FIX 2)', async () => {
+    const forged: Brief = {
+      requirements: [
+        { id: 'q1', kind: 'must', label: '10+ years of React', quote: '3+ years of React', skills: ['React', 'Cobol'] },
+        { id: 'q2', kind: 'must', label: 'Rust', quote: '5 years of Rust', skills: ['Rust'] },
+      ],
+      knockouts: [],
+    };
+    const read = await readBackup(zipOf([
+      { name: `applications/${FOLDER}/posting.md`, text: writePostingMd(POST) },
+      { name: `applications/${FOLDER}/brief.json`, text: writeBrief(forged) },
+    ]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const merged = mergeBackup(withReact, read.incoming, false);
+    const brief = merged.records.create?.[0]?.brief;
+    expect(brief?.requirements[0]).toEqual({ id: 'q1', kind: 'must', label: '3+ years of React', quote: '3+ years of React', skills: ['React'] });
+    expect(brief?.requirements[1]).toMatchObject({ quote: '5 years of Rust', skills: [], needsReview: true });
+    expect(merged.summary.applications.marked).toBe(1);
+  });
+
+  it('calls a backup with no brief.json "same", and keeps the brief held here (FIX 3)', async () => {
+    const read = await readBackup(backupZip({ ...emptyData(), applications: [app] }, NOW, [{ folder: FOLDER, posting: POST, writtenAt: 1 }]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const held = [{ folder: FOLDER, posting: POST, brief: clean, writtenAt: 3 }];
+    const merged = mergeBackup({ ...withReact, applications: [app] }, read.incoming, false, false, { records: held, replace: true });
+    expect(merged.summary.applications).toMatchObject({ same: 1, replaced: 0, kept: 0 });
+    expect(merged.records).toEqual({ create: [], replace: [] });
+  });
+
+  it('on a replace with a new post and no brief.json, keeps the held brief and checks it against the new post (FIX 3)', async () => {
+    const newPost = post('We need 3+ years of React. Fully remote.');
+    const read = await readBackup(backupZip({ ...emptyData(), applications: [app] }, NOW, [{ folder: FOLDER, posting: newPost, writtenAt: 1 }]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const held = [{ folder: FOLDER, posting: POST, brief: clean, writtenAt: 3 }];
+    const merged = mergeBackup({ ...withReact, applications: [app] }, read.incoming, false, false, { records: held, replace: true });
+    const record = merged.records.replace?.[0];
+    expect(record?.posting).toEqual(newPost);
+    expect(record?.brief?.requirements[0]?.needsReview).toBeUndefined();
+    expect(record?.brief?.knockouts[0]).toMatchObject({ quote: 'Must overlap 4 hours with Pacific Time.', needsReview: true });
+    expect(merged.summary.applications.marked).toBe(1);
+  });
+
+  it('refuses a brief with no post anywhere, and a newer brief.json, each alone', async () => {
+    const read = await readBackup(zipOf([
+      { name: `applications/${FOLDER}/brief.json`, text: writeBrief(clean) },
+      { name: 'applications/2026-11-29-other-co-role/posting.md', text: writePostingMd(POST) },
+      { name: 'applications/2026-11-29-other-co-role/brief.json', text: JSON.stringify({ version: 99 }) },
+    ]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    expect(read.incoming.briefsRefused).toBe(1);
+    const merged = mergeBackup(withReact, read.incoming, false);
+    expect(merged.records.create?.map((record) => [record.folder, record.brief])).toEqual([['2026-11-29-other-co-role', undefined]]);
+    expect(merged.summary.applications.refused).toBe(2);
   });
 });

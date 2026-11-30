@@ -30,6 +30,7 @@ import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/
 import { readBank, writeBank, type Bank } from '@/core/bank';
 import { isApplicationFolder, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
+import { checkBrief, readBrief, writeBrief, type Brief } from '@/core/brief';
 import { FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
@@ -42,6 +43,7 @@ const EXTRAS_PATH = 'get-me-hired.json';
 const BANK_PATH = 'bank.json';
 const APPLICATIONS_PATH = 'applications.csv';
 const POSTING_PATH = /^applications\/([^/]+)\/posting\.md$/;
+const BRIEF_PATH = /^applications\/([^/]+)\/brief\.json$/;
 const RUN_PATH = /^runs\/(\d{4}-\d{2}-\d{2}(?:-\d+)?\.md)$/;
 
 /** The only paths a backup is read from. Everything else in the ZIP is skipped unread. */
@@ -53,7 +55,8 @@ function isBackupPath(name: string): boolean {
     name === BANK_PATH ||
     name === APPLICATIONS_PATH ||
     RUN_PATH.test(name) ||
-    POSTING_PATH.test(name)
+    POSTING_PATH.test(name) ||
+    BRIEF_PATH.test(name)
   );
 }
 
@@ -161,7 +164,10 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
   }
   if (data.bank) files.push({ name: BANK_PATH, data: encoder.encode(writeBank(data.bank)) });
   if (applications.length > 0) files.push({ name: APPLICATIONS_PATH, data: encoder.encode(writeApplicationsCsv(applications)) });
-  for (const record of postings) files.push({ name: `applications/${record.folder}/posting.md`, data: encoder.encode(writePostingMd(record.posting)) });
+  for (const record of postings) {
+    files.push({ name: `applications/${record.folder}/posting.md`, data: encoder.encode(writePostingMd(record.posting)) });
+    if (record.brief) files.push({ name: `applications/${record.folder}/brief.json`, data: encoder.encode(writeBrief(record.brief)) });
+  }
   files.push({ name: EXTRAS_PATH, data: encoder.encode(`${JSON.stringify(extras, null, 2)}\n`) });
   return files;
 }
@@ -201,6 +207,10 @@ export interface Incoming {
   applicationsDamaged: boolean;
   /** posting.md files left out because they couldn't be read, or sit under a folder name the app doesn't make. */
   postingsRefused: number;
+  /** The backup's brief.json files, by folder, each read through readBrief (not yet checked against a post). */
+  briefs: { folder: string; brief: Brief }[];
+  /** brief.json files left out: newer, damaged, repeated, or under a folder name the app doesn't make. */
+  briefsRefused: number;
 }
 
 export type ReadResult = { ok: true; incoming: Incoming } | { ok: false; problem: ImportProblem };
@@ -372,6 +382,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
   const bankText = text(BANK_PATH);
   const applicationsText = text(APPLICATIONS_PATH);
   const postingFiles = files.filter((file) => POSTING_PATH.test(file.name));
+  const briefFiles = files.filter((file) => BRIEF_PATH.test(file.name));
   if (leadsText === null && profileText === null && extrasText === null && bankText === null && applicationsText === null && postingFiles.length === 0) {
     return { ok: false, problem: 'not-backup' };
   }
@@ -437,7 +448,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
       doNotContact: Array.isArray(extras.do_not_contact) ? extras.do_not_contact.flatMap((line) => readBlockLine(line, '') ?? []) : [],
       bank,
       bankProblem,
-      ...readApplications(applicationsText, postingFiles),
+      ...readApplications(applicationsText, postingFiles, briefFiles),
     },
   };
 }
@@ -446,7 +457,8 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
 function readApplications(
   csv: string | null,
   postingFiles: readonly ZipFile[],
-): Pick<Incoming, 'applications' | 'postings' | 'applicationsDamaged' | 'postingsRefused'> {
+  briefFiles: readonly ZipFile[] = [],
+): Pick<Incoming, 'applications' | 'postings' | 'applicationsDamaged' | 'postingsRefused' | 'briefs' | 'briefsRefused'> {
   const applications: AppApplication[] = [];
   let applicationsDamaged = false;
   if (csv !== null) {
@@ -476,7 +488,19 @@ function readApplications(
       posted.add(folder);
     } else postingsRefused += 1;
   }
-  return { applications, postings, applicationsDamaged, postingsRefused };
+  // Briefs are read here, capped by readBrief; they are checked against their posts in the merge.
+  const briefs: Incoming['briefs'] = [];
+  let briefsRefused = 0;
+  const briefed = new Set<string>();
+  for (const file of briefFiles) {
+    const folder = file.name.match(BRIEF_PATH)?.[1] ?? '';
+    const read = isApplicationFolder(folder) && !briefed.has(folder) ? readBrief(decoder.decode(file.data)) : null;
+    if (read?.kind === 'ok') {
+      briefs.push({ folder, brief: read.brief });
+      briefed.add(folder);
+    } else briefsRefused += 1;
+  }
+  return { applications, postings, applicationsDamaged, postingsRefused, briefs, briefsRefused };
 }
 
 export interface ApplicationsMerge {
@@ -490,42 +514,89 @@ export interface ApplicationsMerge {
   replaced: number;
   /** Job posts with no row in the backup that were brought in all the same. */
   orphans: number;
-  /** Rows and files left out because they couldn't be read. */
+  /** Rows and files left out because they couldn't be read, and briefs with no post to check them against. */
   refused: number;
+  /** Brief items brought in whose quote the post doesn't hold: marked for review, never shown as checked. */
+  marked: number;
 }
 
 const rowBytes = (application: Pick<AppApplication, 'row' | 'extraFields'>) => writeApplicationsCsv([application]);
 const postingBytes = (posting: Posting | undefined) => (posting ? writePostingMd(posting) : null);
+const reviewCount = (brief: Brief | undefined) => (brief ? [...brief.requirements, ...brief.knockouts].filter((item) => item.needsReview).length : 0);
+
+type RecordState =
+  | { state: 'none' | 'same' | 'refused' }
+  | { state: 'new' | 'differ'; record: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number } };
 
 /**
  * The backup's applications brought in by folder (FRD D24). A folder this
- * browser doesn't hold comes in with its post. A folder it holds is "same" when
- * the row and the post are the same bytes; otherwise this browser's is kept
- * unless the user chose the backup's. Rows whose folder can't be used, or that
- * share one, come in as they are, marked for review, with no post. Nothing this
+ * browser doesn't hold comes in with its post and brief. A folder it holds is
+ * "same" when the row, the post and the brief are the same bytes, and a backup
+ * with no brief.json for it is no difference; otherwise this browser's is kept
+ * unless the user chose the backup's. Every brief brought in, and every brief
+ * kept under a post that changed, is checked against its post (checkBrief):
+ * a quote the post doesn't hold is marked, never shown as checked. A brief with
+ * no post anywhere is refused. Rows whose folder can't be used, or that share
+ * one, come in as they are, marked for review, with no files. Nothing this
  * browser holds is dropped.
  */
 export function mergeApplications(
   current: readonly AppApplication[],
   held: readonly ApplicationRecord[],
-  incoming: Pick<Incoming, 'applications' | 'postings' | 'applicationsDamaged' | 'postingsRefused'>,
+  incoming: Pick<Incoming, 'applications' | 'postings' | 'briefs' | 'applicationsDamaged' | 'postingsRefused' | 'briefsRefused'>,
   replace: boolean,
+  /** The bank as merged: a brief's skills are found again from it. */
+  skills: Pick<Bank, 'skills'> = { skills: [] },
 ): { applications: AppApplication[]; change: RecordChange; summary: ApplicationsMerge } {
   const applications = [...current];
-  const summary: ApplicationsMerge = { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: incoming.postingsRefused + (incoming.applicationsDamaged ? 1 : 0) };
-  const create: { folder: string; posting: Posting }[] = [];
-  const replaceRecords: { folder: string; posting: Posting }[] = [];
-  const heldPosting = new Map(held.map((record) => [record.folder, record.posting]));
+  const summary: ApplicationsMerge = {
+    added: 0,
+    same: 0,
+    kept: 0,
+    replaced: 0,
+    orphans: 0,
+    refused: incoming.postingsRefused + incoming.briefsRefused + (incoming.applicationsDamaged ? 1 : 0),
+    marked: 0,
+  };
+  const create: NonNullable<RecordChange['create']> = [];
+  const replaceRecords: NonNullable<RecordChange['replace']> = [];
+  const heldRecord = new Map(held.map((record) => [record.folder, record]));
   const theirPosting = new Map(incoming.postings.map(({ folder, posting }) => [folder, posting]));
-  const rowFolders = new Set<string>();
+  const theirBrief = new Map(incoming.briefs.map(({ folder, brief }) => [folder, brief]));
+  const check = (brief: Brief, post: string) => checkBrief(brief, post, skills).brief;
 
+  /** What the backup's post and brief for a folder do to the record held here. */
+  const recordFor = (folder: string): RecordState => {
+    const posting = theirPosting.get(folder);
+    const brief = theirBrief.get(folder);
+    const mine = heldRecord.get(folder);
+    if (!posting && !brief) return { state: 'none' };
+    if (!mine) {
+      // A brief is checked against its post, so one with no post anywhere can't be kept.
+      if (!posting) return { state: 'refused' };
+      return { state: 'new', record: { folder, posting, ...(brief ? { brief: check(brief, posting.text) } : {}) } };
+    }
+    const post = posting ?? mine.posting;
+    const theirs = brief ? check(brief, post.text) : undefined;
+    const samePost = !posting || postingBytes(posting) === postingBytes(mine.posting);
+    // No brief.json in the backup is no difference: the brief held here is never taken away.
+    const sameBrief = !theirs || (mine.brief !== undefined && writeBrief(theirs) === writeBrief(mine.brief));
+    if (samePost && sameBrief) return { state: 'same' };
+    const kept = theirs ?? (mine.brief ? check(mine.brief, post.text) : undefined);
+    // Built from this copy: the save refuses it if the record moved since (a brief saved in another tab).
+    return { state: 'differ', record: { folder, posting: post, ...(kept ? { brief: kept } : {}), writtenAt: mine.writtenAt } };
+  };
+  const take = (into: typeof create, record: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number }) => {
+    into.push(record);
+    summary.marked += reviewCount(record.brief);
+  };
+
+  const rowFolders = new Set<string>();
   for (const theirs of incoming.applications) {
     const folder = theirs.row.folder;
     const usable = !theirs.needsReview.includes('bad-folder') && !theirs.needsReview.includes('shared-folder');
-    if (usable) rowFolders.add(folder);
-    const mineIndex = usable ? applications.findIndex((mine) => mine.row.folder === folder) : -1;
     if (!usable) {
-      // Kept as it came, with no post, unless the same row is already here.
+      // Kept as it came, with no files, unless the same row is already here.
       if (applications.some((mine) => rowBytes(mine) === rowBytes(theirs))) summary.same += 1;
       else {
         applications.push(theirs);
@@ -533,38 +604,45 @@ export function mergeApplications(
       }
       continue;
     }
-    const posting = theirPosting.get(folder);
-    if (mineIndex === -1 && !heldPosting.has(folder)) {
+    rowFolders.add(folder);
+    const mineIndex = applications.findIndex((mine) => mine.row.folder === folder);
+    const record = recordFor(folder);
+    if (record.state === 'refused') summary.refused += 1;
+    if (mineIndex === -1 && !heldRecord.has(folder)) {
       applications.push(theirs);
-      if (posting) create.push({ folder, posting });
+      if (record.state === 'new') take(create, record.record);
       summary.added += 1;
       continue;
     }
     const mine = applications[mineIndex];
     const sameRow = mine !== undefined && rowBytes(mine) === rowBytes(theirs);
-    const samePost = posting === undefined || postingBytes(posting) === postingBytes(heldPosting.get(folder));
-    if (sameRow && samePost) summary.same += 1;
+    const sameRecord = record.state === 'none' || record.state === 'same' || record.state === 'refused';
+    if (sameRow && sameRecord) summary.same += 1;
     else if (!replace) summary.kept += 1;
     else {
       if (mineIndex === -1) applications.push(theirs);
       else applications[mineIndex] = theirs;
-      if (posting) (heldPosting.has(folder) ? replaceRecords : create).push({ folder, posting });
+      if (record.state === 'differ') take(replaceRecords, record.record);
+      else if (record.state === 'new') take(create, record.record);
       summary.replaced += 1;
     }
   }
 
-  // Posts with no row in the backup: kept too, since stored data is never left out (FRD D24).
-  for (const { folder, posting } of incoming.postings) {
+  // Posts and briefs with no row in the backup: kept too, since stored data is never left out (FRD D24).
+  for (const folder of new Set([...theirPosting.keys(), ...theirBrief.keys()])) {
     if (rowFolders.has(folder)) continue;
-    const mine = heldPosting.get(folder);
-    if (!mine) {
-      create.push({ folder, posting });
+    const record = recordFor(folder);
+    if (record.state === 'refused') summary.refused += 1;
+    else if (record.state === 'new') {
+      take(create, record.record);
       summary.orphans += 1;
-    } else if (postingBytes(mine) === postingBytes(posting)) summary.same += 1;
-    else if (!replace) summary.kept += 1;
-    else {
-      replaceRecords.push({ folder, posting });
-      summary.replaced += 1;
+    } else if (record.state === 'same') summary.same += 1;
+    else if (record.state === 'differ') {
+      if (!replace) summary.kept += 1;
+      else {
+        take(replaceRecords, record.record);
+        summary.replaced += 1;
+      }
     }
   }
   return { applications, change: { create, replace: replaceRecords }, summary };
@@ -656,7 +734,8 @@ export function mergeBackup(
             ? 'replaced'
             : 'kept');
 
-  const apps = mergeApplications(current.applications ?? [], applicationsHeld.records, incoming, applicationsHeld.replace);
+  const mergedBank = bank === 'added' || bank === 'replaced' ? incoming.bank : mine;
+  const apps = mergeApplications(current.applications ?? [], applicationsHeld.records, incoming, applicationsHeld.replace, { skills: mergedBank?.skills ?? [] });
 
   return {
     records: apps.change,

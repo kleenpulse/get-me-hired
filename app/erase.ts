@@ -17,10 +17,10 @@
 
 import { companyDomain } from '@/core/block';
 import { foldName, namesPerson } from '@/core/name-match';
-import { scrubPosting, scrubRow } from '@/core/application-scrub';
+import { scrubBrief, scrubPosting, scrubRow } from '@/core/application-scrub';
+import { writeBrief } from '@/core/brief';
 import { applicationLeadKey } from '@/core/applications';
-import type { Posting } from '@/core/posting';
-import type { ApplicationRecord } from './storage';
+import type { ApplicationRecord, RecordPatch } from './storage';
 import type { Hook, Lead, Person } from '@/core/lead';
 import type { AppData, RunRecord } from './data';
 import { strings } from './strings';
@@ -157,15 +157,21 @@ export function deletePerson(data: AppData, key: string, index: number, name: st
  * (lead_source_url), and never when the name is the company's. Null when the
  * person isn't at that place.
  */
-export function postingErasure(data: AppData, key: string, index: number, name: string, today: string): ((record: ApplicationRecord) => Posting | null) | null {
+export function postingErasure(data: AppData, key: string, index: number, name: string, today: string): ((record: ApplicationRecord) => RecordPatch | null) | null {
   const lead = data.leads.find((entry) => entry.key === key);
   const person = lead?.people[index];
   if (!lead || !person || person.name !== name) return null;
   const tied = new Set((data.applications ?? []).filter((application) => applicationLeadKey(application.row) === lead.key).map((application) => application.row.folder));
   const byName = !nameIsCompany(person.name, lead);
   const scrubbed = { name: person.name, addresses: addressesOf(person) };
+  const skills = data.bank?.skills ?? [];
   return (record) => {
-    const next = scrubPosting(record.posting, scrubbed, byName && tied.has(record.folder), today);
-    return next === record.posting ? null : next;
+    const named = byName && tied.has(record.folder);
+    const posting = scrubPosting(record.posting, scrubbed, named, today);
+    // The brief loses the person the same way, and every quote is checked against the post as it is now.
+    const brief = record.brief ? scrubBrief(record.brief, scrubbed, named, posting.text, { skills }) : undefined;
+    const briefChanged = record.brief !== undefined && brief !== undefined && writeBrief(brief) !== writeBrief(record.brief);
+    if (posting === record.posting && !briefChanged) return null;
+    return { ...(posting !== record.posting ? { posting } : {}), ...(briefChanged ? { brief } : {}) };
   };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { APPLICATIONS_CSV_HEADER, applicationFolder, isApplicationFolder, MAX_FOLDER_LENGTH, type ApplicationRow } from './applications';
-import { holdsAddress, REMOVED, scrubApplication, scrubLink, scrubPosting, withoutAddresses, withoutName } from './application-scrub';
+import { holdsAddress, REMOVED, scrubApplication, scrubBrief, scrubLink, scrubPosting, withoutAddresses, withoutName } from './application-scrub';
+import { quoteInPost, readBrief, writeBrief, type Brief } from './brief';
 import { nameSpans, namesPerson } from './name-match';
 import { newPosting, readPostingMd, writePostingMd, type Posting } from './posting';
 
@@ -232,6 +233,148 @@ describe('a stand-in that would spell the other (nit 1)', () => {
       const out = scrubPosting(post(text), { name, addresses }, true, '2026-12-01');
       expect(holdsAddress(out.text, addresses), `run ${run}: ${JSON.stringify(text)} / ${name} / ${addresses.join(',')}`).toBe(false);
       expect(namesPerson(out.text, name), `run ${run}: ${JSON.stringify(text)} / ${name} / ${addresses.join(',')}`).toBe(false);
+    }
+  });
+});
+
+describe('a brief loses the person too, and every quote is checked again (FRD D24)', () => {
+  const person = { name: 'Jane Doe', addresses: ['jane@acme.example'] };
+  const raw = (text: string): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text });
+
+  it('leaves no quote or label naming the person or holding an address, and each quote matches the post or is marked, for 2,000 seeded briefs', () => {
+    const next = random(424242);
+    const PIECES = ['Jane Doe', 'jane@acme.example', 'React', '3+ years', 'Contact', 'Banana', ' ', 'line\nbreak', '(removed)', 'removed'];
+    for (let run = 0; run < 2000; run++) {
+      let text = '';
+      for (let i = 0; i < 1 + Math.floor(next() * 10); i++) text += `${PIECES[Math.floor(next() * PIECES.length)]} `;
+      const words = text.trim().split(/\s+/);
+      const from = Math.floor(next() * words.length);
+      const quote = words.slice(from, from + 1 + Math.floor(next() * 3)).join(' ');
+      const brief: Brief = {
+        requirements: [{ id: 'q1', kind: 'must', label: `Need ${quote}`, quote, skills: [] }],
+        knockouts: [{ kind: 'place', quote }],
+      };
+      const byName = next() < 0.5;
+      const post = scrubPosting(raw(text), person, byName, '2026-12-01');
+      const out = scrubBrief(brief, person, byName, post.text, { skills: [] });
+      for (const item of [...out.requirements, ...out.knockouts]) {
+        const texts = 'label' in item ? [item.quote, item.label] : [item.quote];
+        for (const value of texts) {
+          expect(holdsAddress(value, person.addresses), `run ${run}: ${value}`).toBe(false);
+          if (byName) expect(namesPerson(value, person.name), `run ${run}: ${value}`).toBe(false);
+        }
+        expect(item.needsReview === true || quoteInPost(post.text, item.quote) !== null, `run ${run}: ${JSON.stringify(text)} / ${item.quote}`).toBe(true);
+      }
+    }
+  });
+
+  it('marks a quote that no longer matches, and never drops it', () => {
+    const post = scrubPosting(raw('Write to Jane Doe about React.'), person, true, '2026-12-01');
+    const out = scrubBrief({ requirements: [{ id: 'q1', kind: 'must', label: 'React', quote: 'Jane Doe about React', skills: [] }], knockouts: [] }, person, true, post.text, { skills: [] });
+    expect(out.requirements).toHaveLength(1);
+    expect(out.requirements[0]?.quote).toBe('(removed) about React');
+    expect(out.requirements[0]?.needsReview).toBeUndefined();
+    const lost = scrubBrief({ requirements: [{ id: 'q1', kind: 'must', label: 'x', quote: 'Write to Jane', skills: [] }], knockouts: [] }, person, true, post.text, { skills: [] });
+    expect(lost.requirements[0]).toMatchObject({ quote: 'Write to Jane', needsReview: true });
+  });
+});
+
+describe('every string a brief stores loses the person, fields this app does not know included (FIX 1)', () => {
+  const person = { name: 'Jane Doe', addresses: ['jane@acme.example'] };
+  const raw = (text: string): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text });
+
+  it('scrubs unknown fields at any depth, and leaves the known ones as before', () => {
+    const post = scrubPosting(raw('We need 3+ years of React. Must overlap 4 hours with Pacific Time.'), person, true, '2026-12-01');
+    const known: Brief = {
+      requirements: [{ id: 'q1', kind: 'must', label: '3+ years of React', quote: '3+ years of React', skills: [] }],
+      knockouts: [{ kind: 'hours', quote: 'Must overlap 4 hours with Pacific Time.' }],
+    };
+    const withExtras = {
+      ...known,
+      recruiter: 'Jane Doe <jane@acme.example>',
+      requirements: [{ ...known.requirements[0]!, note: 'ask jane@acme.example (Jane Doe)', nested: { list: ['JANE@ACME.EXAMPLE'] } }],
+      knockouts: [{ ...known.knockouts[0]!, contact: 'Jane Doe' }],
+    } as unknown as Brief;
+    const out = scrubBrief(withExtras, person, true, post.text, { skills: [] });
+    const written = writeBrief(out);
+    expect(holdsAddress(written, person.addresses)).toBe(false);
+    expect(namesPerson(written, person.name)).toBe(false);
+    expect(out.requirements[0]).toMatchObject(known.requirements[0]!);
+    expect(out.knockouts[0]).toMatchObject(known.knockouts[0]!);
+  });
+
+  it('leaves nothing of the person in the whole written brief, for 2,000 seeded briefs with unknown fields', () => {
+    const next = random(77);
+    const PIECES = ['Jane Doe', 'jane@acme.example', 'JANE@ACME.EXAMPLE', 'React', 'Contact', ' ', '(removed)', 'x'];
+    const pick = () => PIECES[Math.floor(next() * PIECES.length)] ?? '';
+    for (let run = 0; run < 2000; run++) {
+      let text = '';
+      for (let i = 0; i < 1 + Math.floor(next() * 8); i++) text += `${pick()} `;
+      const brief = {
+        requirements: [{ id: 'q1', kind: 'must', label: `${pick()} ${pick()}`, quote: text.trim().split(/\s+/).slice(0, 2).join(' '), skills: [], [pick() || 'k']: `${pick()} ${pick()}` }],
+        knockouts: [{ kind: 'place', quote: pick() || 'x', extra: [pick(), { deep: pick() }] }],
+        note: `${pick()} ${pick()}`,
+      } as unknown as Brief;
+      const post = scrubPosting(raw(text), person, true, '2026-12-01');
+      const written = writeBrief(scrubBrief(brief, person, true, post.text, { skills: [] }));
+      expect(holdsAddress(written, person.addresses), `run ${run}`).toBe(false);
+      expect(namesPerson(written, person.name), `run ${run}: ${written}`).toBe(false);
+    }
+  });
+});
+
+describe('a person named like the fields or values of a brief (FIX)', () => {
+  const raw = (text: string): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text });
+  const brief = {
+    requirements: [{ id: 'q1', kind: 'must', label: 'React', quote: '3 years of React', skills: ['React'] }],
+    knockouts: [{ kind: 'hours', quote: 'overlap 4 hours' }],
+    note: 'Reach the quote owner',
+  } as unknown as Brief;
+  const NAMES = ['quote', 'label', 'requirements', 'knockouts', 'kind', 'id', 'must', 'hours', 'q1', 'skills', 'React', 'version', 'needsReview', 'note'];
+
+  for (const name of NAMES) {
+    it(`never throws, reads back, and keeps ids and kinds, for a person named "${name}"`, () => {
+      const person = { name, addresses: [] };
+      const post = scrubPosting(raw('We need 3 years of React and overlap 4 hours.'), person, true, '2026-12-01');
+      const out = scrubBrief(brief, person, true, post.text, { skills: [{ name: 'React', aliases: [], group: 'framework', factIds: [] }] });
+      const read = readBrief(writeBrief(out));
+      expect(read.kind, writeBrief(out)).toBe('ok');
+      expect(out.requirements[0]?.id).toBe('q1');
+      expect(out.requirements[0]?.kind).toBe('must');
+      expect(out.knockouts[0]?.kind).toBe('hours');
+      expect(Object.keys(out.requirements[0] ?? {}).filter((key) => key.startsWith('('))).toEqual([]);
+    });
+  }
+
+  it('reads back ok and holds nothing of the person, for 3,000 seeded briefs over field names and values as names', () => {
+    const next = random(99);
+    const NAMES_TOO = ['quote', 'label', 'kind', 'id', 'must', 'nice', 'hours', 'place', 'q1', 'skills', 'requirements', 'knockouts', 'Jane Doe', 'removed'];
+    const PIECES = [...NAMES_TOO, 'jane@acme.example', 'React', ' ', 'x'];
+    const pick = () => PIECES[Math.floor(next() * PIECES.length)] ?? 'x';
+    for (let run = 0; run < 3000; run++) {
+      const name = NAMES_TOO[Math.floor(next() * NAMES_TOO.length)] ?? 'Jane Doe';
+      const person = { name, addresses: ['jane@acme.example'] };
+      let text = '';
+      for (let i = 0; i < 1 + Math.floor(next() * 8); i++) text += `${pick()} `;
+      const input = {
+        requirements: [{ id: 'q1', kind: 'must', label: `${pick()} ${pick()}`, quote: text.trim().split(/\s+/).slice(0, 2).join(' '), skills: [], [pick()]: `${pick()} ${pick()}` }],
+        knockouts: [{ kind: 'place', quote: pick(), [pick()]: [pick(), { [pick()]: pick() }] }],
+        [pick()]: `${pick()} ${pick()}`,
+      } as unknown as Brief;
+      // A field this app knows, set by the random key, must still hold a value of its own type for the input to be a brief.
+      const valid = readBrief(JSON.stringify({ ...input, version: 1 })).kind === 'ok';
+      if (!valid) continue;
+      const post = scrubPosting(raw(text), person, true, '2026-12-01');
+      const out = scrubBrief(input, person, true, post.text, { skills: [] });
+      const written = writeBrief(out);
+      expect(readBrief(written).kind, `run ${run}: ${name}: ${written}`).toBe('ok');
+      expect(holdsAddress(written, person.addresses), `run ${run}`).toBe(false);
+      for (const requirement of out.requirements) {
+        expect(namesPerson(requirement.quote, name), `run ${run}: ${name}`).toBe(false);
+        expect(namesPerson(requirement.label, name), `run ${run}: ${name}`).toBe(false);
+      }
+      // A knockout has no label of its own: a field named so is one this app doesn't know.
+      for (const knockout of out.knockouts) expect(namesPerson(knockout.quote, name), `run ${run}: ${name}`).toBe(false);
     }
   });
 });

@@ -64,10 +64,10 @@ import { applyRetention } from './retention';
 import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntSources } from './sources';
-import { needsRekey, TabSync, type WriteOutcome } from './tab-sync';
-import { applyInMemory } from './memory-records';
+import { needsRekey, TabSync, type RecordOutcome, type WriteOutcome } from './tab-sync';
+import { applyInMemory, editInMemory } from './memory-records';
 import { postingErasure } from './erase';
-import { loadApplicationRecord, loadApplicationRecords, loadSavedState, type ApplicationRecord, type RecordChange } from './storage';
+import { loadApplicationRecord, loadApplicationRecords, loadSavedState, saveRecordEdits, type ApplicationRecord, type RecordChange } from './storage';
 import {
   APPLICATIONS_CSV_HEADER,
   applicationFolder,
@@ -77,6 +77,7 @@ import {
   type MoveResult,
 } from '@/core/applications';
 import { newPosting } from '@/core/posting';
+import type { Brief } from '@/core/brief';
 
 /** What a commit did: written, kept in memory (saving is off), or not saved. */
 type CommitOutcome = WriteOutcome | 'memory';
@@ -171,6 +172,12 @@ interface Actions {
   moveApplication: (folder: string, to: ApplicationStatus) => Promise<MoveResult>;
   /** What is saved, rows and posts from one read, for a save to the linked folder (FRD D24). With saving off, what is in memory. */
   savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[] }>;
+  /**
+   * Saves an application's brief on its own (FR-12.5), over the copy read (`readAt`, its writtenAt then).
+   * `stale` when the record changed or went since; `newer` when the data is in a newer format. Nothing is
+   * written then. On `saved`, `writtenAt` is the record's new count.
+   */
+  saveBrief: (folder: string, readAt: number, brief: Brief) => Promise<{ outcome: RecordOutcome; writtenAt: number }>;
   /** An application's record (its post), read with the data it belongs to. Null when it has none. */
   readApplication: (folder: string) => Promise<ApplicationRecord | null>;
   /**
@@ -254,6 +261,8 @@ export interface AppState {
    * otherwise. Settle it with actions.settleInterrupted.
    */
   interruptedHunt: HuntCheckpoint | null;
+  /** Counts records other tabs saved on their own: an open application reads its record again when it moves. */
+  recordsTick: number;
   /**
    * The Board's search and filters (FR-6.6). Kept here, above the screens, so another
    * tab's save doesn't clear a search. In memory only: never saved, gone on reload.
@@ -383,13 +392,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [boardFilter, setBoardFilter] = useState<BoardFilter>(NO_FILTER);
   const online = useOnline();
   const [interruptedHunt, setInterruptedHunt] = useState<HuntCheckpoint | null>(null);
+  // Counts records saved on their own in other tabs, so an open application reads its record again.
+  const [recordsTick, setRecordsTick] = useState(0);
 
   // Keeps this tab in step with the others: ordered writes over the right revision, and
   // never a copy built before another tab's data was read in (tab-sync.ts).
   const sync = useRef<TabSync | null>(null);
   if (!sync.current) {
     sync.current = new TabSync(
-      { load: loadData, save: saveData },
+      { load: loadData, save: saveData, saveRecords: saveRecordEdits },
       {
         replace: (next) => {
           // Only another tab's hunt progress changed: take it in, but don't make the screens start over.
@@ -523,7 +534,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const onShow = () => document.visibilityState === 'visible' && again();
     document.addEventListener('visibilitychange', onShow);
     const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('get-me-hired');
-    if (tabs) tabs.onmessage = again;
+    // A record saved on its own moves no data revision: an open application reads its record again instead.
+    if (tabs) tabs.onmessage = (event: MessageEvent) => (event.data === 'records' ? setRecordsTick((tick) => tick + 1) : again());
     channel.current = tabs;
     return () => {
       document.removeEventListener('visibilitychange', onShow);
@@ -1109,6 +1121,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { data: saved.data ?? latest.current, records: saved.records };
       },
 
+      saveBrief: async (folder, readAt, brief) => {
+        const edits = [{ folder, readAt, brief }];
+        if (savingOffRef.current) {
+          const ok = editInMemory(memoryRecords.current, edits);
+          return { outcome: ok ? 'saved' : 'stale', writtenAt: ok ? readAt + 1 : readAt };
+        }
+        const outcome = await tabSync.writeRecords(edits);
+        if (outcome === 'saved') channel.current?.postMessage('records');
+        return { outcome, writtenAt: outcome === 'saved' ? readAt + 1 : readAt };
+      },
+
       readApplication: async (folder) => {
         if (savingOffRef.current) return memoryRecords.current.get(folder) ?? null;
         // The record and the data are read together. When another tab saved since this tab last read, read
@@ -1256,8 +1279,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [startHunt, tabSync, takeKeys, commit]);
 
   const state = useMemo<AppState>(
-    () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, keyProviders, readerKey, hunt, actions }),
-    [ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, keyProviders, readerKey, hunt, actions],
+    () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions }),
+    [ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions],
   );
 
   return <AppContext.Provider value={state}>{children}</AppContext.Provider>;

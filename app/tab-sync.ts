@@ -16,13 +16,18 @@
 //   shows, and from then on writes nothing.
 
 import { emptyData, type AppData } from './data';
-import { NewerDataError, revisionOf, StaleDataError, type RecordChange } from './storage';
+import { NewerDataError, revisionOf, StaleDataError, StaleRecordError, type RecordChange, type RecordEdit } from './storage';
 
 export interface SyncStorage {
   load: () => Promise<AppData | null>;
   /** Writes over revision `base`, with any records in the same transaction, and resolves with the new revision, or rejects with `StaleDataError`. */
   save: (data: AppData, base: number, change?: RecordChange) => Promise<number>;
+  /** Saves records on their own, over the copies read (storage.ts, saveRecordEdits). */
+  saveRecords?: (edits: readonly RecordEdit[]) => Promise<void>;
 }
+
+/** `stale`: a record changed or went since it was read; nothing was written. */
+export type RecordOutcome = 'saved' | 'stale' | 'newer' | 'failed';
 
 export interface SyncEvents {
   /** Another tab's data was read in: show it. */
@@ -114,6 +119,31 @@ export class TabSync {
         if (this.outdated) return 'newer';
         this.events.dropped();
         return 'dropped';
+      }
+    });
+  }
+
+  /**
+   * Saves record edits on their own, in this tab's queue. Refused when this tab
+   * already knows the data is in a newer format; a newer format found by the
+   * save itself is said once, as for a data save.
+   */
+  writeRecords(edits: readonly RecordEdit[]): Promise<RecordOutcome> {
+    return this.run(async (): Promise<RecordOutcome> => {
+      if (this.outdated) return 'newer';
+      if (!this.storage.saveRecords) return 'failed';
+      try {
+        await this.storage.saveRecords(edits);
+        return 'saved';
+      } catch (error) {
+        if (error instanceof NewerDataError) {
+          if (!this.outdated) {
+            this.outdated = true;
+            this.events.newer();
+          }
+          return 'newer';
+        }
+        return error instanceof StaleRecordError ? 'stale' : 'failed';
       }
     });
   }

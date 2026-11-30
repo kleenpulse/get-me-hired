@@ -21,6 +21,8 @@
 // name like "removed"; and it always ends.
 
 import { APPLICATIONS_CSV_HEADER, type ApplicationRow } from './applications';
+import type { Bank } from './bank';
+import { checkBrief, readBrief, writeBrief, type Brief } from './brief';
 import { nameSpans, namesPerson } from './name-match';
 import type { Posting } from './posting';
 import { webAddress } from './web-address';
@@ -215,6 +217,98 @@ export function scrubPosting(posting: Posting, person: ScrubbedPerson, byName: b
   const link = scrubLink(posting.link, addresses);
   if (text === posting.text && link === posting.link) return posting;
   return { ...posting, text, link, changed: { count: (posting.changed?.count ?? 0) + 1, on: today } };
+}
+
+/**
+ * A brief with the person taken out of every quote and label (the same rule as
+ * the post: addresses always, the name when `byName`), then checked against the
+ * post as it is now: a quote the post no longer holds is marked needsReview,
+ * never kept as checked and never dropped (FRD D24).
+ */
+export function scrubBrief(brief: Brief, person: ScrubbedPerson, byName: boolean, post: string, bank: Pick<Bank, 'skills'>): Brief {
+  const addresses = lowered(person.addresses);
+  const clean = (text: string) => (byName ? withoutBoth(text, addresses, person.name) : withoutAddresses(text, addresses));
+  // The brief's own structure is never touched: its field names, its ids and its kinds stay as they are, whatever
+  // the person is called ("quote", "kind", "must", "q1"...). Its words are cleaned: each quote and label, and every
+  // string in a field this app doesn't know (from a file, or a later version), at any depth, keys included.
+  const text = (value: unknown) => (typeof value === 'string' ? clean(value) : value);
+  const item = (value: object, known: ReadonlySet<string>, own: (out: Record<string, unknown>) => void) => {
+    const out = scrubUnknown(value, known, clean);
+    own(out);
+    return out;
+  };
+  // An id is the app's own word, so it is never cleaned into "(removed)"; but one read from a file can hold
+  // anything, and one that holds the person's details is given the next free "q<n>" instead.
+  const ids = new Set(brief.requirements.map((requirement) => requirement.id));
+  const idFor = (id: string) => {
+    // "q1" is the app's own shape: never the person's details, even for a person named "q1".
+    if (/^q\d+$/.test(id) || clean(id) === id) return id;
+    let n = ids.size + 1;
+    while (ids.has(`q${n}`)) n++;
+    ids.add(`q${n}`);
+    return `q${n}`;
+  };
+  const scrubbed = item(brief, BRIEF_FIELDS, (out) => {
+    out.requirements = brief.requirements.map((requirement) =>
+      item(requirement, REQUIREMENT_FIELDS, (inner) => {
+        Object.assign(inner, { id: idFor(requirement.id), kind: requirement.kind, label: text(requirement.label), quote: text(requirement.quote), skills: requirement.skills });
+        if (requirement.needsReview !== undefined) inner.needsReview = requirement.needsReview;
+      }),
+    );
+    out.knockouts = brief.knockouts.map((knockout) =>
+      item(knockout, KNOCKOUT_FIELDS, (inner) => {
+        Object.assign(inner, { kind: knockout.kind, quote: text(knockout.quote) });
+        if (knockout.needsReview !== undefined) inner.needsReview = knockout.needsReview;
+      }),
+    );
+  }) as unknown as Brief;
+  const checked = checkBrief(scrubbed, post, bank).brief;
+  if (readBrief(writeBrief(checked)).kind === 'ok') return checked;
+  // Never expected, but an erasure must finish: the fields this app doesn't know are dropped from this brief,
+  // so what is kept is only what the app can read and has cleaned (FRD D24).
+  return checkBrief(
+    {
+      requirements: scrubbed.requirements.map(({ id, kind, label, quote, skills, needsReview }) => ({ id, kind, label, quote, skills, ...(needsReview !== undefined ? { needsReview } : {}) })),
+      knockouts: scrubbed.knockouts.map(({ kind, quote, needsReview }) => ({ kind, quote, ...(needsReview !== undefined ? { needsReview } : {}) })),
+    },
+    post,
+    bank,
+  ).brief;
+}
+
+/** The field names a brief, a requirement and a knockout use. Never renamed, and never taken by a renamed one. */
+const BRIEF_FIELDS = new Set(['version', 'requirements', 'knockouts']);
+const REQUIREMENT_FIELDS = new Set(['id', 'kind', 'label', 'quote', 'skills', 'needsReview']);
+const KNOCKOUT_FIELDS = new Set(['kind', 'quote', 'needsReview']);
+
+/**
+ * The fields of an object this app doesn't know, cleaned at any depth, in a
+ * new object with no prototype; the known ones are left for the caller. A key
+ * that names the person is cleaned too, but never onto a known name or a key
+ * already there: then it takes the next free "-2", "-3".
+ */
+function scrubUnknown(value: object, known: ReadonlySet<string>, clean: (text: string) => string): Record<string, unknown> {
+  const out = Object.create(null) as Record<string, unknown>;
+  const entries = Object.entries(value).filter(([key]) => !known.has(key));
+  const taken = new Set([...known, ...entries.map(([key]) => key)]);
+  for (const [key, item] of entries) {
+    let name = clean(key);
+    if (name !== key) {
+      const base = name;
+      for (let n = 2; taken.has(name) || name in out; n++) name = `${base}-${n}`;
+      taken.add(name);
+    }
+    out[name] = scrubValue(item, clean);
+  }
+  return out;
+}
+
+/** A value of a field this app doesn't know: every string cleaned, at any depth, keys included. */
+function scrubValue(value: unknown, clean: (text: string) => string): unknown {
+  if (typeof value === 'string') return clean(value);
+  if (Array.isArray(value)) return value.map((item) => scrubValue(item, clean));
+  if (typeof value === 'object' && value !== null) return scrubUnknown(value, new Set(), clean);
+  return value;
 }
 
 /** One application, its row and its posting, with the person taken out (see scrubRow and scrubPosting). */
