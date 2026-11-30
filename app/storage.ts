@@ -11,6 +11,7 @@ const STORE = 'app';
 const RECORD = 'data';
 const KEYS_RECORD = 'keys';
 const FOLDER_RECORD = 'folder';
+const FOLDER_SYNC_RECORD = 'folder-sync';
 
 /**
  * The browser won't let the app store anything: there is no IndexedDB, or
@@ -279,12 +280,48 @@ export async function loadFolderHandle(): Promise<unknown> {
   return transact<unknown>('readonly', (store) => store.get(FOLDER_RECORD));
 }
 
+/** What this browser last settled with its linked folder (see folder-sync.ts). Kept here, so loading it loads nothing else. */
+export interface FolderBase {
+  /** bank.json. */
+  bank: string | null;
+  /** Each applications.csv row, by its folder name. */
+  rows: Record<string, string>;
+  /** Each posting.md, by its folder name. */
+  posts: Record<string, string>;
+}
+
+export const emptyBase = (): FolderBase => ({ bank: null, rows: {}, posts: {} });
+
+export function isFolderBase(value: unknown): value is FolderBase {
+  if (typeof value !== 'object' || value === null) return false;
+  const base = value as Partial<FolderBase>;
+  const isMap = (map: unknown) => typeof map === 'object' && map !== null && Object.values(map).every((hash) => typeof hash === 'string');
+  return (base.bank === null || typeof base.bank === 'string') && isMap(base.rows) && isMap(base.posts);
+}
+
+/** What this browser last settled with the linked folder (folder-sync.ts). Never in a backup. */
+export async function loadFolderBase(): Promise<FolderBase> {
+  const saved = await transact<unknown>('readonly', (store) => store.get(FOLDER_SYNC_RECORD));
+  return isFolderBase(saved) ? saved : emptyBase();
+}
+
+/** Drops what was settled with a folder, for a newly linked one. */
+export async function clearFolderBase(): Promise<void> {
+  await transact('readwrite', (store) => store.delete(FOLDER_SYNC_RECORD));
+}
+
+export async function saveFolderBase(base: FolderBase): Promise<void> {
+  await transact('readwrite', (store) => store.put(base, FOLDER_SYNC_RECORD));
+}
+
 export async function saveFolderHandle(handle: unknown): Promise<void> {
   await transact('readwrite', (store) => store.put(handle, FOLDER_RECORD));
 }
 
 /** Unlink: drops the app's handle. The folder and its files are left as they are. */
 export async function clearFolderHandle(): Promise<void> {
+  // The settled copies belong to that folder: they go with its link (folder-sync.ts).
+  await transact('readwrite', (store) => store.delete(FOLDER_SYNC_RECORD));
   await transact('readwrite', (store) => store.delete(FOLDER_RECORD));
 }
 

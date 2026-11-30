@@ -169,6 +169,8 @@ interface Actions {
   >;
   /** Moves an application by §8.4's rules, on the user's word only (§8.5). */
   moveApplication: (folder: string, to: ApplicationStatus) => Promise<MoveResult>;
+  /** What is saved, rows and posts from one read, for a save to the linked folder (FRD D24). With saving off, what is in memory. */
+  savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[] }>;
   /** An application's record (its post), read with the data it belongs to. Null when it has none. */
   readApplication: (folder: string) => Promise<ApplicationRecord | null>;
   /**
@@ -1099,6 +1101,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
         if (holder.result.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory') return { kind: 'refused', reason: strings.applications.notSaved };
         return holder.result;
+      },
+
+      savedSnapshot: async () => {
+        if (savingOffRef.current) return { data: latest.current, records: [...memoryRecords.current.values()] };
+        const saved = await loadSavedState();
+        return { data: saved.data ?? latest.current, records: saved.records };
       },
 
       readApplication: async (folder) => {

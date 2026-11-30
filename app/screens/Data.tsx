@@ -11,7 +11,9 @@ import { Banner, Button, Card, IconButton } from '@/components/ui';
 import type { Incoming } from '../backup';
 import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFolder } from '../folder';
 import type { WritableFolder } from '../folder-write';
-import { clearFolderHandle, loadFolderHandle, saveFolderHandle } from '../storage';
+import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, saveFolderBase, saveFolderHandle } from '../storage';
+import { baseAfterRead } from '../folder-sync';
+import { folderSaveMessage } from '../folder-message';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -162,13 +164,16 @@ function ImportConfirm({
   words,
   onClose,
   onDone,
+  afterSaved,
 }: {
   ref: React.RefObject<HTMLDialogElement | null>;
   pending: Incoming | null;
   /** The title and the profile choice, worded for a backup or a folder. */
-  words: { confirmTitle: string; replaceProfile: string };
+  words: { confirmTitle: string; replaceProfile: string; keepNote?: string };
   onClose: () => void;
   onDone: (message: Message) => void;
+  /** Runs once what was brought in is saved: a folder records which of its copies are now settled. */
+  afterSaved?: (incoming: Incoming) => Promise<void>;
 }) {
   const { data, actions } = useApp();
   const [replaceProfile, setReplaceProfile] = useState(false);
@@ -180,6 +185,7 @@ function ImportConfirm({
     const summary = await actions.importBackup(pending, replaceProfile, replaceBank, replaceApplications);
     ref.current?.close();
     if (!summary.saved) return onDone({ tone: 'failure', text: b.notSaved });
+    await afterSaved?.(pending).catch(() => {});
     onDone({
       tone: 'info',
       text: [b.done(summary.added, summary.alreadyHere, summary.runsAdded), b.profileDone[summary.profile], b.bankDone[summary.bank], b.applicationsDone(summary.applications), summary.needsReview > 0 ? b.reviewDone(summary.needsReview) : '']
@@ -213,6 +219,7 @@ function ImportConfirm({
           </h3>
           <p className="type-body">{b.contents(pending.leads.length, pending.runs.filter((run) => run.report).length, pending.profile !== null)}</p>
           <p className="max-w-[68ch] text-ink-2 type-small">{b.mergeNote}</p>
+          {words.keepNote && <p className="max-w-[68ch] text-ink-2 type-small">{words.keepNote}</p>}
           {/* Only asked when there is a profile on both sides. Keeping yours is the default. */}
           {pending.profile && data.profile && (
             <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
@@ -308,6 +315,8 @@ function FolderCard() {
   const link = async () => {
     try {
       const handle = await pickFolder();
+      // A newly linked folder starts with nothing settled (folder-sync.ts).
+      await clearFolderBase().catch(() => {});
       // Kept so the link survives a reload. If this browser can't save, it still reads now.
       await saveFolderHandle(handle).catch(() => {});
       setFolder(handle);
@@ -337,19 +346,18 @@ function FolderCard() {
     setBusy('saving');
     try {
       const { writeFolder } = await import('../folder-write');
-      const result = await writeFolder(folder as unknown as WritableFolder, data, today);
+      // Rows and posts from one read of what is saved, and what was last settled with this folder (FRD D24).
+      const snapshot = await actions.savedSnapshot();
+      const base = await loadFolderBase().catch(() => undefined);
+      const result = await writeFolder(folder as unknown as WritableFolder, snapshot.data, today, { records: snapshot.records, base });
       if (!result.ok) return setMessage({ tone: 'failure', text: f.writeProblems[result.problem] });
+      // Stored only now: the whole save is done.
+      await saveFolderBase(result.nextBase).catch(() => {});
       // What the folder held comes into this browser too, by the same merge as Read.
       const merged = result.incoming ? await actions.importBackup(result.incoming, false, false) : null;
       // The folder was written, but what it held didn't come into this browser: say so, not "saved".
       if (merged && !merged.saved) return setMessage({ tone: 'failure', text: f.mergeNotSaved });
-      setMessage({
-        tone: 'info',
-        text:
-          result.wrote === 0
-            ? f.nothingToSave
-            : f.saved(result.wrote, result.backedUp ? today : null, result.keptAsWritten, result.blockedRows, result.summary?.added ?? 0, result.heldPeople),
-      });
+      setMessage({ tone: 'info', text: folderSaveMessage({ ...result, added: result.summary?.added ?? 0 }, today) });
     } catch {
       setMessage({ tone: 'failure', text: f.writeProblems['write-failed'] });
     } finally {
@@ -410,7 +418,15 @@ function FolderCard() {
           </Banner>
         )}
       </div>
-      <ImportConfirm ref={dialog} pending={pending} words={f} onClose={() => setPending(null)} onDone={setMessage} />
+      <ImportConfirm
+        ref={dialog}
+        pending={pending}
+        words={f}
+        onClose={() => setPending(null)}
+        onDone={setMessage}
+        // What the user just settled from the folder is what the next Save may write over (FRD D24).
+        afterSaved={async (incoming) => saveFolderBase(await baseAfterRead(incoming, await loadFolderBase()))}
+      />
     </Card>
   );
 }
