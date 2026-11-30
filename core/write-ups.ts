@@ -140,15 +140,18 @@ export function findDateRanges(text: string): SuggestedDates[] {
  * "v2", "2.1.0"), are not counts. Nor is any number from 1900 to 2099, which is
  * taken for a year: "Served 2000 customers" gives no count, a trade made so that
  * "in 2024" never becomes one. A joining word after a count ("to", "of") is not
- * its unit.
+ * its unit. Digits joined by commas or dots are one count, as written: "1,200",
+ * "3,5" (a decimal comma), "1,200.50". So each count is a whole number to
+ * bank.ts's holdsNumber, which the bank checks a fact's numbers with.
  */
 export function findNumbers(text: string): SuggestedNumber[] {
   const blank = (span: string) => ' '.repeat(span.length);
   const plain = text.replace(RANGE, blank).replace(ISO_DATE, blank);
   const found: SuggestedNumber[] = [];
-  for (const match of plain.matchAll(/(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?![\w.]*\d)(?:\s*(%)|\s+([A-Za-z][A-Za-z-]*)|([A-Za-z]{1,3})\b)?/g)) {
+  for (const match of plain.matchAll(/(?<![\w.,])(\d+(?:[.,]\d+)*)(?![\w.,]*\d)(?:\s*(%)|\s+([A-Za-z][A-Za-z-]*)|([A-Za-z]{1,3})\b)?/g)) {
     const value = match[1] ?? '';
-    if (/^(19|20)\d{2}$/.test(value)) continue;
+    // A year, or a version such as 2.1.0 (two dots or more), is not a count.
+    if (/^(19|20)\d{2}$/.test(value) || (value.match(/\./g)?.length ?? 0) > 1) continue;
     // A number glued to a word ("D3") was skipped by the look-behind; "2s" or "50MB" keep their unit.
     const unit = match[2] ?? match[3] ?? match[4] ?? '';
     found.push({ value, unit: NOT_A_UNIT.has(unit.toLowerCase()) ? '' : unit });

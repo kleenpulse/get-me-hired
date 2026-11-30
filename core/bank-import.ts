@@ -5,9 +5,16 @@
 // Nothing here guesses:
 //   - A dropped fact leaves no trace in the bank (AC-11.4).
 //   - A fact keeps where it came from: `from` names the write-up's file.
-//   - A fact's numbers are the counts in its kept text, so each one is in it.
+//   - A fact's numbers are the counts in its kept text, and only ones the bank's
+//     check finds there as whole numbers, so a true fact is never refused for
+//     how code reads its numbers.
 //   - A fact is tagged only with skills the user picks from the bank's own.
-//     No skill, group or alias is made up here.
+//     No skill, group or alias is made up here. A new project's or role's stack
+//     is the list the user confirms, as written, and may name a tool the bank
+//     has no skill for yet: it is a line on the CV, not a claim of proof.
+//   - A link must be an http or https address.
+//   - A new project or role is made even when every fact is dropped: the user
+//     chose to add it.
 //   - The new project's or role's fields are the ones the decision carries. A
 //     screen may fill them in from the write-up, but only what the user confirms
 //     goes in. A role's start and end are months the user gives (YYYY-MM): a
@@ -18,7 +25,8 @@
 // The new bank must pass the same checks as a `bank.json` that is read in, or
 // nothing changes.
 
-import { readBank, writeBank, type Bank, type Fact, type Project, type Role, type RoleKind } from './bank';
+import { holdsNumber, readBank, writeBank, type Bank, type Fact, type Project, type Role, type RoleKind } from './bank';
+import { webAddress } from './profile-draft';
 import { findNumbers, type SuggestedEntry } from './write-ups';
 
 export type FactDecision =
@@ -83,6 +91,7 @@ export function acceptSuggestion(bank: Bank, entry: SuggestedEntry, acceptance: 
   const target = acceptance.target;
   if (target.kind === 'project') {
     if (!target.name.trim()) problems.push('target.name: is empty');
+    if (target.link && webAddress(target.link) === null) problems.push('target.link: must be an http or https address');
     parent = freshId(`p_${slug(target.name)}`, taken);
     projects.push({
       id: parent,
@@ -132,23 +141,27 @@ export function acceptSuggestion(bank: Bank, entry: SuggestedEntry, acceptance: 
       return;
     }
     const names: string[] = [];
+    const picks: number[] = [];
     for (const picked of decision.skills ?? []) {
       const at = skillIndex.get(picked.trim().toLowerCase());
       if (at === undefined) {
         problems.push(`facts[${index}].skills: "${picked}" is not a skill in the bank`);
         continue;
       }
-      const name = bank.skills[at]?.name ?? picked;
-      if (!names.includes(name)) names.push(name);
+      if (picks.includes(at)) continue;
+      picks.push(at);
+      names.push(bank.skills[at]?.name ?? picked);
     }
     const id = freshId(`f_${slug(text.split(' ').slice(0, 6).join(' '))}`, taken);
-    for (const name of names) skills[skillIndex.get(name.toLowerCase()) ?? -1]?.factIds.push(id);
+    for (const at of picks) skills[at]?.factIds.push(id);
+    // Only counts the bank's own check finds in the text, so the result can't be refused for them.
+    const numbers = [...new Set(findNumbers(text).map((number) => number.value))].filter((number) => holdsNumber(text, number));
     facts.push({
       id,
       parent,
       text,
       skills: names,
-      numbers: [...new Set(findNumbers(text).map((number) => number.value))],
+      numbers,
       from: { kind: 'portfolio', ref: entry.file },
       flags: {},
       order: order++,
