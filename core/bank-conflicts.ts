@@ -41,7 +41,7 @@
 //   - Options keep the order their values first appear in the claims given, and
 //     conflicts the order their subjects first appear.
 
-import { readBank, writeBank, type Bank, type FactSource } from './bank';
+import { readBank, writeBank, type Bank, type FactSource, retireGone } from './bank';
 import { webAddress } from './web-address';
 
 /** A role by employer and title. A claim may leave the title out: see the top of this file. */
@@ -211,7 +211,7 @@ export function resolveConflict(bank: Bank, conflict: Conflict, picked: number, 
   }
   const check = readBank(writeBank(next));
   if (check.kind !== 'ok') return { kind: 'invalid', problem: check.kind === 'invalid' ? check.problems.join('; ') : 'The bank could not be read back.' };
-  return { kind: 'ok', bank: next, id: target.id };
+  return { kind: 'ok', bank: retireGone(bank, next), id: target.id };
 }
 
 export type PickedDates = { kind: 'ok'; start: string; end: string } | { kind: 'invalid'; problem: string };

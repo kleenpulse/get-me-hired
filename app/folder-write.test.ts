@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { sampleBank } from '@/fixtures/bank';
 import { APPLICATIONS_CSV_HEADER, parseApplicationsCsv, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
-import { writeBank } from '@/core/bank';
-import { editFact } from '@/core/bank-edit';
+import { idHash, writeBank } from '@/core/bank';
+import { addProject, editFact, removeEntry } from '@/core/bank-edit';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { quoteInPost, readBrief, writeBrief, type Brief } from '@/core/brief';
 import { mergeBackup } from './backup';
@@ -871,5 +871,48 @@ describe('a copy of every file a Save writes over (the owner\'s rule, FRD D24)',
     const replaced = plan.writes.map((file) => file.name).filter((name) => existing.some((file) => file.name === name)).sort();
     expect(plan.preserve.map((file) => file.name).sort()).toEqual(replaced);
     for (const copy of plan.preserve) expect(dec(copy.data)).toBe(dec(existing.find((file) => file.name === copy.name)?.data));
+  });
+});
+
+describe('retired ids in a linked folder settle (FRD D24, review R4)', () => {
+  const once = (name: string) => {
+    const added = addProject(sampleBank(), { name, tagline: '', stack: [] });
+    if (added.kind !== 'ok') throw new Error(added.problem);
+    const gone = removeEntry(added.bank, `p_${name.toLowerCase()}`);
+    if (gone.kind !== 'ok') throw new Error(gone.problem);
+    return gone.bank;
+  };
+  /** A folder Read in a browser: merge what the folder holds, and settle the base from it. */
+  const readInto = async (folder: Parameters<typeof readFolder>[0], data: AppData, base: FolderBase) => {
+    const read = await readFolder(folder);
+    if (!read.ok) throw new Error(read.problem);
+    return { data: mergeBackup(data, read.incoming, false, false).data, base: await baseAfterRead(read.incoming, base) };
+  };
+
+  it('two browsers with different lists: after one round each, a second round writes nothing and leaves nothing', async () => {
+    const files = new Map<string, Uint8Array>();
+    const { folder } = memFolder(files);
+    // A saves first; B reads, which merges the lists, and saves; A reads.
+    const savedA = await writeFolder(folder, appData({ bank: once('Kettle') }), DAY);
+    if (!savedA.ok) throw new Error(savedA.problem);
+    let b = await readInto(folder, appData({ bank: once('Lantern') }), emptyBase());
+    expect(b.data.bank?.retiredIdHashes).toEqual([idHash('p_kettle'), idHash('p_lantern')].sort());
+    const savedB = await writeFolder(folder, b.data, DAY, { base: b.base });
+    if (!savedB.ok) throw new Error(savedB.problem);
+    expect(savedB.cvLeft).toBe(0);
+    b = { data: b.data, base: savedB.nextBase };
+    let a = await readInto(folder, appData({ bank: once('Kettle') }), savedA.nextBase);
+    expect(writeBank(a.data.bank!)).toBe(writeBank(b.data.bank!));
+
+    // The second round: the same bytes everywhere, so nothing is written and nothing is left.
+    const before = new Map(files);
+    for (const [data, base] of [[a.data, a.base], [b.data, b.base]] as const) {
+      const again = await writeFolder(folder, data, DAY, { base });
+      if (!again.ok) throw new Error(again.problem);
+      expect(again.cvLeft).toBe(0);
+      expect(dec(files.get('bank.json'))).toBe(dec(before.get('bank.json')));
+      if (data === a.data) a = { data, base: again.nextBase };
+    }
+    expect([...files.keys()].filter((name) => !name.startsWith(BACKUP_FOLDER)).every((name) => dec(files.get(name)) === dec(before.get(name)))).toBe(true);
   });
 });

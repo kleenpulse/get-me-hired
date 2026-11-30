@@ -9,7 +9,11 @@
 
 import { webAddress } from './web-address';
 
-export const BANK_VERSION = 1;
+/**
+ * The newest bank.json this app reads. A file is written with the version its contents need: 2 only when it holds
+ * retired ids, else 1, so a bank with nothing new keeps its bytes and an older app still reads it (FRD §11.4).
+ */
+export const BANK_VERSION = 2;
 
 export interface PersonLink {
   label: string;
@@ -107,7 +111,7 @@ export interface Education {
 }
 
 export interface Bank {
-  version: typeof BANK_VERSION;
+  version: 1 | 2;
   person: Person;
   /** The only headlines a CV may use. */
   headlines: string[];
@@ -119,11 +123,17 @@ export interface Bank {
   education: Education[];
   awards: { text: string; year: string }[];
   voice: { avoid: string[]; maxChars: number; samples: string[] };
+  /**
+   * A short hash (idHash) of every id that has left the bank, so none is handed out again (FRD D24): a tab still
+   * showing an old entry is told it is gone instead of changing a new one. Hashes, not ids, since an id is made from
+   * the user's words. Written only when not empty (then version 2).
+   */
+  retiredIdHashes?: string[];
 }
 
 export function emptyBank(): Bank {
   return {
-    version: BANK_VERSION,
+    version: 1,
     person: { name: '', email: '', phone: '', place: '', timeZone: '', overlap: '', workStatus: '', yearsOfExperience: 0, links: [] },
     headlines: [],
     summaries: [],
@@ -155,7 +165,7 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
  * optional one. Anything else on an object is unknown: kept and listed.
  */
 const SHAPES = {
-  bank: ['version', 'person', 'headlines', 'summaries', 'roles', 'projects', 'facts', 'skills', 'education', 'awards', 'voice'],
+  bank: ['version', 'person', 'headlines', 'summaries', 'roles', 'projects', 'facts', 'skills', 'education', 'awards', 'voice', 'retiredIdHashes?'],
   person: ['name', 'email', 'phone', 'place', 'timeZone', 'overlap', 'workStatus', 'yearsOfExperience', 'links'],
   link: ['label', 'url', 'show'],
   summary: ['id', 'text', 'factIds'],
@@ -270,6 +280,7 @@ function inspect(value: Json): { problems: string[]; unknown: string[] } {
     education: list(object('education', { school: string, field: string, degree: string, start: string, end: string })),
     awards: list(object('award', { text: string, year: string })),
     voice: object('voice', { avoid: strings, maxChars: number, samples: strings }),
+    retiredIdHashes: strings,
   })(value, 'bank');
 
   return { problems, unknown };
@@ -379,9 +390,14 @@ function ordered(shape: ShapeName, value: Json, inner: Partial<Record<string, (v
 const each = (shape: ShapeName, inner?: Partial<Record<string, (v: unknown) => unknown>>) => (list: unknown) =>
   (list as Json[]).map((item) => ordered(shape, item, inner));
 
-/** Writes `bank.json`: the current version, fields in a fixed order, two-space indent, one newline at the end. */
+/**
+ * Writes `bank.json`: the version its contents need (2 with retired ids, else 1), fields in a fixed order, two-space
+ * indent, one newline at the end. An empty retired list is left out.
+ */
 export function writeBank(bank: Bank): string {
-  const out = ordered('bank', { ...(bank as unknown as Json), version: BANK_VERSION }, {
+  const { retiredIdHashes, ...rest } = bank;
+  const retired = retiredIdHashes && retiredIdHashes.length > 0 ? { retiredIdHashes } : {};
+  const out = ordered('bank', { ...(rest as unknown as Json), ...retired, version: 'retiredIdHashes' in retired ? 2 : 1 }, {
     person: (person) => ordered('person', person as Json, { links: each('link') }),
     summaries: each('summary'),
     roles: each('role'),
@@ -393,4 +409,61 @@ export function writeBank(bank: Bank): string {
     voice: (voice) => ordered('voice', voice as Json),
   });
   return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+/**
+ * A short hash of an id (FNV-1a, 32 bits, 8 hex characters). It answers "was this id handed out?" without the file
+ * holding the id, whose words come from the user's text. Not a secret: anyone who guesses the words can find it
+ * again. A collision only blocks an id that was never used, and freshId moves to the next one.
+ */
+export function idHash(id: string): string {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(id)) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+/** Every id the bank holds now: roles, projects, facts and summaries share one set of ids. */
+export function liveIds(bank: Pick<Bank, 'roles' | 'projects' | 'facts' | 'summaries'>): Set<string> {
+  return new Set([...bank.roles, ...bank.projects, ...bank.facts, ...bank.summaries].map((item) => item.id));
+}
+
+/** The ids a new item may not take: the live ones and every retired one, plus any the caller adds. */
+export interface TakenIds {
+  has(id: string): boolean;
+  add(id: string): void;
+}
+
+export function takenIds(bank: Bank, extra: Iterable<string> = []): TakenIds {
+  const live = new Set([...liveIds(bank), ...extra]);
+  const retired = new Set(bank.retiredIdHashes ?? []);
+  return { has: (id) => live.has(id) || retired.has(idHash(id)), add: (id) => void live.add(id) };
+}
+
+/**
+ * The one step every change to a bank ends with (FRD D24): each id live in `before` and gone from `after` is
+ * retired, and a listed hash that matches a live id (a hand-edited file) is dropped. Sorted, no repeats, so two
+ * browsers holding the same set write the same bytes and a linked folder settles; an empty list is left out, so a
+ * bank that never lost an id is unchanged.
+ */
+export function retireGone(before: Bank | null, after: Bank): Bank {
+  const live = liveIds(after);
+  const gone = before ? [...liveIds(before)].filter((id) => !live.has(id)).map(idHash) : [];
+  const liveHashes = new Set([...live].map(idHash));
+  const hashes = [...new Set([...(after.retiredIdHashes ?? []), ...gone])].filter((hash) => !liveHashes.has(hash)).sort();
+  const { retiredIdHashes: _old, ...rest } = after;
+  if (hashes.length === 0) return after.retiredIdHashes === undefined ? after : (rest as Bank);
+  if (after.retiredIdHashes && hashes.length === after.retiredIdHashes.length && hashes.every((hash, at) => hash === after.retiredIdHashes![at])) return after;
+  return { ...rest, retiredIdHashes: hashes } as Bank;
+}
+
+/**
+ * The retired list after two banks meet (a backup or the linked folder): mine, theirs, and every id my bank held
+ * that the merged bank doesn't, without any id the merged bank holds live, sorted. Whichever bank won.
+ */
+export function mergedRetired(mine: Bank | null, theirs: Bank | null, merged: Bank): Bank {
+  const carried = { ...merged, retiredIdHashes: [...(mine?.retiredIdHashes ?? []), ...(theirs?.retiredIdHashes ?? []), ...(merged.retiredIdHashes ?? [])] };
+  return retireGone(mine, carried);
 }

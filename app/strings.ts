@@ -1483,6 +1483,7 @@ export const strings = {
       save: 'Save',
       cancel: 'Cancel',
       leave: 'Leave without saving? What you typed here will be lost.',
+      entryGone: 'The role or project this form was opened on is no longer in your bank: another tab changed it. Saving won’t change anything else.',
       notSaved: 'Nothing was saved: another tab saved changes at the same moment. Try again.',
       roleTwice: 'Your bank already has a role with this employer and title. That is fine for two stints, but check it isn’t the same one.',
       factText: 'The fact',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sampleBank } from '@/fixtures/bank';
-import { emptyBank, readBank, writeBank, type Bank } from './bank';
+import { emptyBank, idHash, liveIds, readBank, writeBank, type Bank } from './bank';
 import {
   addAlias,
   addAward,
@@ -187,6 +187,9 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
       // And one parent whose orders hold a gap and a tie, as a file may (part 2c, R3).
       const gapped = bank.facts[0]?.parent;
       bank = { ...bank, facts: bank.facts.map((fact) => (fact.parent === gapped ? { ...fact, order: fact.order === 0 ? 0 : 4 } : fact)) };
+      // Every id seen live in this run, and every one that has left (FRD D24).
+      const seen = new Set(liveIds(bank));
+      const gone = new Set<string>();
       for (let step = 0; step < 15; step++) {
         const parents = [...bank.roles, ...bank.projects].map((item) => item.id);
         const facts = bank.facts.map((fact) => fact.id);
@@ -232,6 +235,16 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
         }
         const read = readBank(writeBank(bank));
         expect(read.kind, `run ${run} step ${step}`).toBe('ok');
+        // No id is handed out twice; every id that left is retired; no live id is listed.
+        const live = liveIds(bank);
+        const listed = new Set(bank.retiredIdHashes ?? []);
+        for (const id of live) {
+          expect(gone.has(id), `run ${run} step ${step}: ${id} handed out again`).toBe(false);
+          expect(listed.has(idHash(id)), `run ${run} step ${step}: ${id} live and listed`).toBe(false);
+          seen.add(id);
+        }
+        for (const id of seen) if (!live.has(id)) gone.add(id);
+        for (const id of gone) expect(listed.has(idHash(id)), `run ${run} step ${step}: ${id} not retired`).toBe(true);
         const factIds = new Set(bank.facts.map((fact) => fact.id));
         for (const id of [...bank.skills.flatMap((skill) => skill.factIds), ...bank.summaries.flatMap((summary) => summary.factIds)]) {
           expect(factIds.has(id), `run ${run} step ${step}: ${id}`).toBe(true);
@@ -272,8 +285,10 @@ describe('stored evidence follows the bank (FRD D24, review FIX)', () => {
     const removed = ok(removeFact(bank, fact.id));
     const repaired = evidenceAfterBankChange(evidence, bank, removed);
     expect(repaired).toEqual({ evidence: [{ requirementId: 'q1', factIds: [], strength: null }], reset: 1 });
-    // Without the guard the retyped fact takes the freed id; the repaired evidence names it no more.
-    const retyped = ok(addFact(removed, roleId, { text: 'Rebuilt the checkout in React and nobody ever used it.', skills: [] }));
+    // A bank that lost its retired list (one set to null and made again) can hand the freed id out again; the
+    // repaired evidence names it no more.
+    const { retiredIdHashes: _list, ...unlisted } = removed;
+    const retyped = ok(addFact(unlisted, roleId, { text: 'Rebuilt the checkout in React and nobody ever used it.', skills: [] }));
     expect(retyped.facts[0]!.id).toBe(fact.id);
     const stored = repaired!.evidence;
     expect(evidenceAfterBankChange(stored, removed, retyped)).toBeNull();
