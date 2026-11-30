@@ -5,10 +5,12 @@
 //   the skill added since the last read are kept. A folder the app can't read
 //   (a damaged or unknown file, or a newer format) is never written over.
 // - A row the app can't hold in full (rowLosesData), a second row with the same
-//   key, and every row of a lead the app doesn't have stay exactly as the file
-//   has them. Only rows of leads on the do-not-contact list are taken out.
+//   key, and every row of a lead the app doesn't have keep every cell's text as
+//   the file has it (not every byte: the formula guard, D25, is added where a
+//   value needs it). Only rows of leads on the do-not-contact list are taken out.
 // - Before the first save of each day, the folder's files are copied to
-//   .get-me-hired/backups/<date>/. After a save that made a new one, only the
+//   .get-me-hired/backups/<date>/, and every file a save writes over is copied
+//   there first (beside the first copy when it differs). After a save that made a new one, only the
 //   14 newest complete day folders are kept (pruneBackups, the one place this
 //   app deletes in the user's folder, held to exact names).
 // - A report is never overwritten: one with the same name but other words is
@@ -63,7 +65,7 @@ const BACKUP_DAY = /^\d{4}-\d{2}-\d{2}$/;
 export interface FolderPlan {
   /** The files to write, in the order they are written. */
   writes: ZipFile[];
-  /** Rows left exactly as the file had them. */
+  /** Rows whose every cell's text is kept as the file had it (the formula guard aside). */
   keptAsWritten: number;
   /** Rows taken out because the do-not-contact list blocks their lead. */
   blockedRows: number;
@@ -72,11 +74,14 @@ export interface FolderPlan {
    * lead no longer has, for example after deleting a person (FR-9.5).
    */
   heldPeople: number;
-  /** The folder's current bytes of each whole file about to be written over: copied into today's backup first. */
+  /**
+   * The folder's current bytes of every file about to be written over, whatever the file: copied into today's
+   * backup first (the owner's rule, FRD D24), so an edit made after the day's first copy survives.
+   */
   preserve: ZipFile[];
   /** CV copies left as they are, changed outside this browser or not readable here (FRD D24). */
   cvLeft: number;
-  /** Rows of applications.csv carried over exactly as written. */
+  /** Rows of applications.csv whose every cell's text is carried over (the formula guard aside). */
   cvKeptAsWritten: number;
   /** What the folder base becomes once every write is done. */
   nextBase: FolderBase;
@@ -167,11 +172,9 @@ export interface CvSave {
 
 interface CvPlan {
   writes: ZipFile[];
-  /** The folder's current bytes of each whole file about to be written over, to copy into today's backup first. */
-  preserve: ZipFile[];
   /** Copies left as they are: changed outside this browser since it last settled them, or not readable here. */
   left: number;
-  /** Rows of applications.csv carried over exactly as written (a folder name the app can't use, or a repeat). */
+  /** Rows of applications.csv whose every cell's text is carried over (a folder name the app can't use, or a repeat). */
   keptAsWritten: number;
   /** The base once every write is done. */
   nextBase: FolderBase;
@@ -201,15 +204,13 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
   const hashOf = cv.hashOf ?? ((text: string) => text);
   const base = cv.base ?? emptyBase();
   const nextBase: FolderBase = { bank: base.bank, rows: { ...base.rows }, posts: { ...base.posts }, briefs: { ...(base.briefs ?? {}) } };
-  const plan: CvPlan = { writes: [], preserve: [], left: 0, keptAsWritten: 0, nextBase, sets: new Map() };
+  const plan: CvPlan = { writes: [], left: 0, keptAsWritten: 0, nextBase, sets: new Map() };
   const raw = new Map(existing.filter((file) => CV_PATH.test(file.name)).map((file) => [file.name, file.data]));
   const read = raw.size > 0 ? readBackupFiles([...raw].map(([name, bytes]) => ({ name, data: bytes }))) : null;
   const folder = read?.ok ? read.incoming : null;
 
   const put = (name: string, text: string, sets: CvPlan['sets'] extends Map<string, infer V> ? V : never) => {
-    const old = raw.get(name);
     plan.writes.push({ name, data: encoder.encode(text) });
-    if (old) plan.preserve.push({ name, data: old });
     plan.sets.set(name, sets);
   };
 
@@ -323,10 +324,7 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
   if (out.length > 0) {
     const text = writeApplicationsCsv(out);
     const old = raw.get('applications.csv');
-    if (!old || decoder.decode(old) !== text) {
-      plan.writes.push({ name: 'applications.csv', data: encoder.encode(text) });
-      if (old) plan.preserve.push({ name: 'applications.csv', data: old });
-    }
+    if (!old || decoder.decode(old) !== text) plan.writes.push({ name: 'applications.csv', data: encoder.encode(text) });
   }
   return plan;
 }
@@ -388,16 +386,22 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData, cv:
 `) });
   } else if (extras) writes.push(extras);
 
+  // A file whose bytes wouldn't change isn't written at all.
+  const kept = writes.filter((entry) => {
+    const old = byName.get(entry.name);
+    return !old || !same(old, entry.data);
+  });
   return {
-    // A file whose bytes wouldn't change isn't written at all.
-    writes: writes.filter((entry) => {
-      const old = byName.get(entry.name);
-      return !old || !same(old, entry.data);
-    }),
+    writes: kept,
     keptAsWritten,
     blockedRows,
     heldPeople,
-    preserve: cvPlan.preserve,
+    // One rule for every file: each one this save writes over has its current bytes copied first. A file that is
+    // equal, unreadable or left is not in `kept`, so it is never copied for nothing.
+    preserve: kept.flatMap((entry) => {
+      const old = byName.get(entry.name);
+      return old ? [{ name: entry.name, data: old }] : [];
+    }),
     cvLeft: cvPlan.left,
     cvKeptAsWritten: cvPlan.keptAsWritten,
     nextBase: cvPlan.nextBase,
@@ -418,6 +422,8 @@ export type WriteResult =
       blockedRows: number;
       heldPeople: number;
       backedUp: boolean;
+      /** Copies this save added to today's backup of files it wrote over (the day's first copy aside). */
+      copied: number;
       /** CV copies left as they are: changed outside this browser, not readable, or there but never read (FRD D24). */
       cvLeft: number;
       /** What the folder base is now. Store it: the save is complete. */
@@ -528,19 +534,21 @@ async function bytesAt(folder: WritableFolder, path: string): Promise<Uint8Array
  * them, otherwise beside it as <name>-<first 8 of its hash><ext>. Only inside
  * .get-me-hired/backups/<day>/, so pruneBackups needs no change.
  */
-async function preserveToday(folder: WritableFolder, day: string, file: ZipFile, hash: string): Promise<void> {
+async function preserveToday(folder: WritableFolder, day: string, file: ZipFile, hash: string): Promise<boolean> {
   const backups = await (await folder.getDirectoryHandle(BACKUP_FOLDER, { create: true })).getDirectoryHandle('backups', { create: true });
   const there = await bytesAt(backups, `${day}/${file.name}`);
-  if (there && same(there, file.data)) return;
-  if (!there) return writeOne(backups, `${day}/${file.name}`, file.data);
+  if (there && same(there, file.data)) return false;
+  if (!there) return writeOne(backups, `${day}/${file.name}`, file.data).then(() => true);
   const dot = file.name.lastIndexOf('.');
   const beside = `${file.name.slice(0, dot)}-${hash.slice(0, 8)}${file.name.slice(dot)}`;
   const kept = await bytesAt(backups, `${day}/${beside}`);
-  if (kept && same(kept, file.data)) return;
-  if (!kept) return writeOne(backups, `${day}/${beside}`, file.data);
+  if (kept && same(kept, file.data)) return false;
+  if (!kept) return writeOne(backups, `${day}/${beside}`, file.data).then(() => true);
   // Eight characters of the hash were taken by other bytes: the whole hash names these bytes and no others.
   const full = `${day}/${file.name.slice(0, dot)}-${hash}${file.name.slice(dot)}`;
-  if (!(await bytesAt(backups, full))) await writeOne(backups, full, file.data);
+  if (await bytesAt(backups, full)) return false;
+  await writeOne(backups, full, file.data);
+  return true;
 }
 
 /**
@@ -604,10 +612,13 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
   let cvLeft = plan.cvLeft;
   let wrote = 0;
   let backedUp = false;
+  let copied = 0;
   try {
     if (plan.writes.length > 0 && collected.files.length > 0) backedUp = await backUp(folder, collected.files, day);
-    // A whole file about to be written over is in today's backup first, so a hand edit made since that copy survives.
-    for (const file of plan.preserve) await preserveToday(folder, day, file, await sha256(file.data));
+    // Every file about to be written over is in today's backup first, so a hand edit made since that copy survives.
+    // All copies come before the first write, on purpose: a write then skipped below (a name never read, a brief
+    // whose post was left) leaves a copy with no overwrite, which is harmless. Don't move a copy after its check.
+    for (const file of plan.preserve) if (await preserveToday(folder, day, file, await sha256(file.data))) copied += 1;
     for (const file of plan.writes) {
       // A file that is there but was never read (another case of a name, on a disk that ignores case) is never written over.
       const entry = plan.sets.get(file.name);
@@ -641,6 +652,7 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     blockedRows: plan.blockedRows,
     heldPeople: plan.heldPeople,
     backedUp,
+    copied,
     cvLeft,
     nextBase,
   };

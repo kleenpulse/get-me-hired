@@ -14,11 +14,11 @@
 //
 // §11.7 says ";" separates items inside a field, but none of its columns holds
 // a list today, so a ";" is kept as part of the text, like any other character.
-// Like leads.csv, nothing is done about a cell a spreadsheet might take for a
-// formula (one starting with "=", "+", "-" or "@"): it is written as data.
-// Guarding against that would change both files, so it is the owner's call.
+// Like leads.csv, a cell a spreadsheet would take for a formula (one starting
+// with "=", "+", "-", "@", a tab or a carriage return) is written with a leading
+// "'" and read back without it: the formula guard in csv.ts (D25).
 
-import { parseCsv, writeCsv } from './csv';
+import { parseCsv, writeCsv, type WriteCsvOptions } from './csv';
 import { slug } from './bank-import';
 import { leadKey } from './lead-key';
 
@@ -143,8 +143,8 @@ export function parseApplicationsCsv(text: string): ApplicationsCsvResult {
 }
 
 /** Writes `applications.csv`: the header, then each row, with any extra fields it was read with kept at the end. */
-export function writeApplicationsCsv(rows: readonly { row: ApplicationRow; extraFields?: readonly string[] }[]): string {
-  return writeCsv([[...APPLICATIONS_CSV_HEADER], ...rows.map(({ row, extraFields }) => [...APPLICATIONS_CSV_HEADER.map((name) => row[name]), ...(extraFields ?? [])])]);
+export function writeApplicationsCsv(rows: readonly { row: ApplicationRow; extraFields?: readonly string[] }[], options?: WriteCsvOptions): string {
+  return writeCsv([[...APPLICATIONS_CSV_HEADER], ...rows.map(({ row, extraFields }) => [...APPLICATIONS_CSV_HEADER.map((name) => row[name]), ...(extraFields ?? [])])], options);
 }
 
 /**

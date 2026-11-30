@@ -87,6 +87,8 @@ Open http://localhost:5173 and choose **Try with sample data**.
 
 The app shares its method and its file format (`profile.md`, `leads.csv`, `runs/`) with the `get-me-hired` agent skill, so both can work from one folder.
 
+In the CSV files, a value that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading `'` (for example `'+44 20 7946 0000`), so a spreadsheet keeps it as text, the `'` showing, and never runs it as a formula. The app takes the `'` off again when it reads the file.
+
 ## Contributing
 
 Issues and pull requests are welcome. Three rules matter most:

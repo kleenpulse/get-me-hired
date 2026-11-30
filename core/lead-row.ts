@@ -104,8 +104,8 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * True when `rowToLead` can't hold everything in the row, so writing the lead
- * back would change or drop something the file had. A linked folder keeps such
- * rows exactly as they are (FR-9.3). Each check matches a place in `rowToLead`
+ * back would change or drop something the file had. A linked folder keeps the
+ * text of every cell of such rows (FR-9.3; the formula guard aside, D25). Each check matches a place in `rowToLead`
  * that lets go of something; keep the two in step.
  */
 export function rowLosesData(imported: ImportedLead): boolean {

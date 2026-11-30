@@ -1026,7 +1026,7 @@ export const strings = {
       title: 'Linked folder',
       body: 'If you use the Get Me Hired skill in a coding agent, link the folder it writes to, and the app reads your profile, leads and reports from it.',
       linked: (name: string) => `Linked to the folder “${name}”.`,
-      note: 'The app reads your folder, and saves to it only when you click Save. Before the first save each day, it keeps a copy of your files in the folder’s .get-me-hired folder, for the last 14 days you saved.',
+      note: 'The app reads your folder, and saves to it only when you click Save. Before the first save each day, it keeps a copy of your files in the folder’s .get-me-hired folder, and before any save writes over a file, a copy of that file too. It keeps the last 14 days you saved.',
       unsupported: 'Your browser can’t link a folder. Chrome and Edge can. Use backup and restore below instead.',
       link: 'Link a folder',
       read: 'Read from folder',
@@ -1042,11 +1042,12 @@ export const strings = {
       cvLeft: (count: number) =>
         `${plural(count, 'CV file or row in your folder was', 'CV files or rows in your folder were')} changed outside this browser, or couldn’t be read, so ${count === 1 ? 'it was' : 'they were'} left as ${count === 1 ? 'it is' : 'they are'}. ${count === 1 ? 'It' : 'They'} may still hold details of a person you deleted here. Read the folder to choose which to keep.`,
       mergeNotSaved: 'Your folder was saved, but what it held couldn’t be brought into this browser: another tab saved at the same moment. Read the folder again.',
-      saved: (files: number, backupDay: string | null, kept: number, blocked: number, added: number, heldPeople: number) =>
+      saved: (files: number, backup: { day: string; kind: 'first' | 'written-over' } | null, kept: number, blocked: number, added: number, heldPeople: number) =>
         [
           `Saved ${plural(files, 'file', 'files')} to your folder.`,
-          backupDay ? `A copy of the files from before is in .get-me-hired/backups/${backupDay}.` : '',
-          kept > 0 ? `${plural(kept, 'row', 'rows')} the app can’t read in full ${kept === 1 ? 'was' : 'were'} left exactly as ${kept === 1 ? 'it was' : 'they were'}.` : '',
+          backup?.kind === 'first' ? `A copy of the files from before is in .get-me-hired/backups/${backup.day}.` : '',
+          backup?.kind === 'written-over' ? `A copy of each file it wrote over is in .get-me-hired/backups/${backup.day}.` : '',
+          kept > 0 ? `${plural(kept, 'row', 'rows')} the app can’t read in full ${kept === 1 ? 'was' : 'were'} kept, with the text of each cell as it was.` : '',
           blocked > 0 ? `${plural(blocked, 'row', 'rows')} on your do-not-contact list ${blocked === 1 ? 'was' : 'were'} taken out.` : '',
           added > 0 ? `${plural(added, 'lead', 'leads')} from the folder ${added === 1 ? 'was' : 'were'} added here.` : '',
           heldPeople > 0
