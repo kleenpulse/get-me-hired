@@ -133,7 +133,7 @@ const firstPart = (text: string) => (text.split(/,|·|\||\(/)[0] ?? '').trim();
 const HOLDS_DATE = /\b(?:19|20)\d{2}\b|\bpresent\b|\bnow\b/i;
 
 /** The title and employer in a CV line's words, by the rule at the top of this file, or null. */
-export function titleAndEmployer(words: string): { title: string; employer: string } | null {
+export function titleAndEmployer(words: string, needsTitleWord = false): { title: string; employer: string } | null {
   const head = words.replace(/^[-*•]\s+/, '').replace(/[\s,·|(–—-]+$/, '').replace(/^[\s,·|)–—-]+/, '').trim();
   if (findDateRanges(head).length > 0) return null;
   let title = '';
@@ -167,6 +167,9 @@ export function titleAndEmployer(words: string): { title: string; employer: stri
   }
   if (!title || !employer || title.length > 80 || employer.length > 80 || !/^[A-Z0-9]/.test(employer)) return null;
   if (HOLDS_DATE.test(title) || HOLDS_DATE.test(employer)) return null;
+  // A neighbour line is read as a role only when its title holds a job-title word: "Worked closely with the team at
+  // Stripe" is a description, not a role, whatever the at-rule makes of it.
+  if (needsTitleWord && !TITLE_WORD.test(title)) return null;
   return { title, employer };
 }
 
@@ -215,8 +218,10 @@ export function cvClaims(text: string, ref: string): Claim[] {
       const after = trimmed.slice(at + range.text.length).replace(/^[\s,·|)–—-]+/, '').trim();
       words = before || after;
     }
-    const named = ranges.length === 0 && trimmed ? titleAndEmployer(trimmed) : null;
-    const plain = ranges.length === 0 && trimmed !== '' && !/^[-*•+]\s/.test(trimmed) && !named;
+    // A bullet is never a role line: it is neither read as one nor blocks a pairing.
+    const bullet = /^[-*•+]\s/.test(trimmed);
+    const named = ranges.length === 0 && trimmed && !bullet ? titleAndEmployer(trimmed, true) : null;
+    const plain = ranges.length === 0 && trimmed !== '' && !bullet && !named;
     lines.push({ raw: line, reading, section, range, words, named, plain });
   }
 

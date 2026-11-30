@@ -196,3 +196,21 @@ describe('a role line code can\'t read still owns its dates', () => {
     expect(pairs('Frontend Engineer, Acme\n2019 – 2022\n\nNurse, City Hospital')).toEqual([['Acme', { field: 'dates', start: '2019', end: '2022' }]]);
   });
 });
+
+describe('lines that are never a role', () => {
+  const pairs = (text: string) => cvClaims(text, 'cv.txt').map((claim) => [claim.subject, claim.value]);
+
+  it('never reads a bullet as a role', () => {
+    expect(pairs('Nurse, City Hospital\n- Worked with the head doctor, Ward 5\n2015 – 2017')).toEqual([]);
+  });
+
+  it('never reads a description with "at" in a neighbour line as a role', () => {
+    expect(pairs('Frontend Engineer, Acme · 2019 – 2022\nWorked closely with the team at Stripe\n2015 – 2017')).toEqual([
+      [{ kind: 'role', employer: 'Acme', title: 'Frontend Engineer' }, { field: 'dates', start: '2019', end: '2022' }],
+    ]);
+    // A neighbour "Title at Employer" with a job-title word is still read.
+    expect(pairs('Freelance developer at Okoro Studio\n2022 – present')).toEqual([
+      [{ kind: 'role', employer: 'Okoro Studio', title: 'Freelance developer' }, { field: 'dates', start: '2022', end: 'present' }],
+    ]);
+  });
+});
