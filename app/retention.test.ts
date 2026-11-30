@@ -121,6 +121,14 @@ describe('retention (FR-9.7, FRD §13.2)', () => {
     expect(JSON.stringify(after.leads)).not.toMatch(/Ana Lima|Bo Chen|@tidewell\.example/);
   });
 
+  it('takes out only whole addresses: a longer one that holds theirs is left (FRD D24)', () => {
+    const old = lead('Tidewell', 'no-reply', '2026-05-01', { about: 'Write to joana@tidewell.example.' });
+    const report = `${REPORT}\n## Notes\n\n- Asked joana@tidewell.example and ana@tidewell.example.net, not ana@tidewell.example.\n`;
+    const after = applyRetention(withLeads([old], [run('2026-10-01', { report })]), TODAY, DAYS);
+    expect(after.leads[0]?.about).toBe('Write to joana@tidewell.example.');
+    expect(after.runs[0]?.report).toContain('- Asked joana@tidewell.example and ana@tidewell.example.net, not (removed).');
+  });
+
   it('waits the whole period: exactly 180 days is not yet', () => {
     const edge = lead('Tidewell', 'skip', '2026-05-19');
     expect(applyRetention(withLeads([edge]), TODAY, DAYS).leads[0]).toBe(edge);

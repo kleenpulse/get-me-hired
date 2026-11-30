@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { APPLICATIONS_CSV_HEADER, applicationFolder, isApplicationFolder, MAX_FOLDER_LENGTH, type ApplicationRow } from './applications';
-import { holdsAddress, REMOVED, scrubApplication, scrubBrief, scrubLink, scrubPosting, withoutAddresses, withoutName } from './application-scrub';
+import { holdsAddress, longerAddresses, REMOVED, scrubApplication, scrubBrief, scrubLink, scrubPosting, scrubRow, withoutAddresses, withoutName } from './application-scrub';
 import { quoteInPost, readBrief, writeBrief, type Brief } from './brief';
 import { nameSpans, namesPerson } from './name-match';
 import { newPosting, readPostingMd, writePostingMd, type Posting } from './posting';
@@ -396,4 +396,187 @@ describe('the scrub leaves evidence and readings as they are (ids and enums, no 
       expect(readBrief(writeBrief(out)).kind).toBe('ok');
     });
   }
+});
+
+// An address is matched whole, never inside a longer one (FRD D24). Invented addresses throughout.
+describe('whole addresses only (FRD D24)', () => {
+  const ANA = ['ana@okoro.example'];
+
+  it('leaves a longer address that holds theirs byte for byte, and names it', () => {
+    for (const text of ['joana@okoro.example', 'jo.ana@okoro.example', 'x+ana@okoro.example', 'x_ana@okoro.example', 'x%ana@okoro.example', 'x-ana@okoro.example', 'ana@okoro.example.net', 'ana@okoro.examples', 'ana@okoro.example-x', 'JoAna@Okoro.Example']) {
+      const line = `Write to ${text} today.`;
+      expect(withoutAddresses(line, ANA), text).toBe(line);
+      expect(holdsAddress(line, ANA), text).toBe(false);
+      expect(longerAddresses(line, ANA), text).toEqual([text.toLowerCase()]);
+    }
+  });
+
+  it('cuts it at every edge an address can have', () => {
+    const cases: [string, string][] = [
+      ['ana@okoro.example', REMOVED],
+      ['mailto:ana@okoro.example', `mailto:${REMOVED}`],
+      ['<ana@okoro.example>', `<${REMOVED}>`],
+      ['(ana@okoro.example)', `(${REMOVED})`],
+      ['Write to ana@okoro.example.', `Write to ${REMOVED}.`],
+      ['Write to ana@okoro.example.\nThanks', `Write to ${REMOVED}.\nThanks`],
+      ['"ana@okoro.example",x', `"${REMOVED}",x`],
+      ['[ana@okoro.example](mailto:ana@okoro.example)', `[${REMOVED}](mailto:${REMOVED})`],
+      ['ANA@OKORO.EXAMPLE, then', `${REMOVED}, then`],
+      ['😀ana@okoro.example', `😀${REMOVED}`],
+      ['ana@okoro.example_', `${REMOVED}_`],
+    ];
+    for (const [text, out] of cases) expect(withoutAddresses(text, ANA), text).toBe(out);
+  });
+
+  it('leaves theirs run into a word, and two copies run together, and counts them (a stated limit)', () => {
+    expect(withoutAddresses('Contactana@okoro.example', ANA)).toBe('Contactana@okoro.example');
+    expect(longerAddresses('Contactana@okoro.example', ANA)).toEqual(['contactana@okoro.example']);
+    const twice = 'ana@okoro.exampleana@okoro.example';
+    expect(withoutAddresses(twice, ANA)).toBe(twice);
+    expect(longerAddresses(twice, ANA)).toEqual([twice]);
+    // "_" is a local-part character, so Markdown emphasis with underscores is left too (stated in D24).
+    expect(withoutAddresses('_ana@okoro.example_', ANA)).toBe('_ana@okoro.example_');
+    expect(longerAddresses('_ana@okoro.example_', ANA)).toEqual(['_ana@okoro.example_']);
+  });
+
+  it('reads the neighbours as whole code points of the original text', () => {
+    // U+1D400, a letter outside the basic plane: two UTF-16 units, neither of them a letter alone.
+    expect(withoutAddresses('\u{1D400}ana@okoro.example', ANA)).toBe('\u{1D400}ana@okoro.example');
+    expect(withoutAddresses('ana@okoro.example\u{1D400}', ANA)).toBe('ana@okoro.example\u{1D400}');
+    expect(withoutAddresses('éana@okoro.example', ANA)).toBe('éana@okoro.example');
+    // é written as e and a combining accent: the accent is glued to the letter before it.
+    expect(withoutAddresses('e\u0301ana@okoro.example', ANA)).toBe('e\u0301ana@okoro.example');
+    expect(withoutAddresses('ana@okoro.example\u0301', ANA)).toBe('ana@okoro.example\u0301');
+    expect(withoutAddresses('Write to ana@okoro.example.é', ANA)).toBe('Write to ana@okoro.example.é');
+  });
+
+  it('never counts a match that sits inside a longer address of theirs that is cut', () => {
+    const both = ['ana@okoro.example', 'joana@okoro.example'];
+    expect(withoutAddresses('joana@okoro.example', both)).toBe(REMOVED);
+    expect(longerAddresses('joana@okoro.example', both)).toEqual([]);
+  });
+
+  it('ends on long runs, glued or apart, and on a stand-in that would spell an address', () => {
+    const glued = 'ana@okoro.example'.repeat(3000);
+    expect(withoutAddresses(glued, ANA)).toBe(glued);
+    expect(longerAddresses(glued, ANA)).toEqual([glued]);
+    expect(withoutAddresses(' ana@okoro.example'.repeat(3000), ANA)).toBe(` ${REMOVED}`.repeat(3000));
+    for (const text of ['(removed)@x.y'.repeat(50), ' (removed)@x.y'.repeat(50), '((removed)@x.y)@x.y']) {
+      const out = withoutAddresses(text, ['(removed)@x.y']);
+      expect(holdsAddress(out, ['(removed)@x.y'])).toBe(false);
+      expect(withoutAddresses(out, ['(removed)@x.y'])).toBe(out);
+    }
+  });
+
+  // About 1 MB each. Growing every glued match over its whole run, or checking every left match against every cut
+  // one, took minutes here; linear work takes well under a second, so the test's own time limit is the bound.
+  it('stays linear on a megabyte of glued copies, and of glued and whole ones mixed', () => {
+    const glued = 'ana@okoro.example'.repeat(60000);
+    expect(longerAddresses(glued, ANA)).toEqual([glued]);
+    expect(withoutAddresses(glued, ANA)).toBe(glued);
+    const mixed = ' ana@okoro.example xana@okoro.example'.repeat(30000);
+    const out = withoutAddresses(mixed, ANA);
+    expect(out).toBe(` ${REMOVED} xana@okoro.example`.repeat(30000));
+    expect(longerAddresses(out, ANA)).toEqual(['xana@okoro.example']);
+    expect(longerAddresses(mixed, ANA)).toEqual(['xana@okoro.example']);
+  }, 20_000);
+});
+
+describe('the whole-address property, both ways, on seeded random text (FRD D24)', () => {
+  // The test's own oracle: the text is built from words and separators, and each word is known to be cut or kept,
+  // so the expected output is written without the code under test. Separators never glue to a word: none starts
+  // with a letter, digit, "-" or "." before a letter, and none ends with a letter, digit or one of "._%+-".
+  const CUT = ['ana@okoro.example', 'ANA@Okoro.Example', 'bo@okoro.example'];
+  const KEPT = ['joana@okoro.example', 'jo.ana@okoro.example', 'x+ana@okoro.example', 'xana@okoro.example', 'ana@okoro.example.net', 'ana@okoro.examples', 'ana@okoro.example-x', 'éana@okoro.example', 'Contactana@okoro.example', 'ana@okoro.exampleana@okoro.example', 'abo@okoro.example', 'hello', 'Okoro', '42%'];
+  const SEPARATORS = [' ', '. ', '.\n', '<', '>', '(', ')', ' mailto:', '"', '","', ', ', '[', '](mailto:', ']', '\n', '\t'];
+  const ADDRESSES = ['ana@okoro.example', 'bo@okoro.example'];
+  const isAddress = (word: string) => word.includes('@');
+
+  it('cuts every whole address, leaves every other word byte for byte, is idempotent, and names each longer address left, for 4,000 inputs', () => {
+    const next = random(20261201);
+    const pick = (list: readonly string[]) => list[Math.floor(next() * list.length)] ?? '';
+    for (let run = 0; run < 4000; run++) {
+      let text = '';
+      let expected = '';
+      const left = new Set<string>();
+      const count = Math.floor(next() * 10);
+      for (let i = 0; i < count; i++) {
+        const separator = pick(SEPARATORS);
+        text += separator;
+        expected += separator;
+        if (next() < 0.4) {
+          const word = pick(CUT);
+          text += word;
+          expected += REMOVED;
+        } else {
+          const word = pick(KEPT);
+          text += word;
+          expected += word;
+          if (isAddress(word)) left.add(word.toLowerCase());
+        }
+      }
+      const last = pick(SEPARATORS);
+      text += last;
+      expected += last;
+      const out = withoutAddresses(text, ADDRESSES);
+      expect(out, `run ${run}: ${JSON.stringify(text)}`).toBe(expected);
+      expect(withoutAddresses(out, ADDRESSES), `run ${run}`).toBe(out);
+      expect(holdsAddress(out, ADDRESSES), `run ${run}`).toBe(false);
+      expect(new Set(longerAddresses(out, ADDRESSES)), `run ${run}: ${JSON.stringify(text)}`).toEqual(left);
+    }
+  });
+});
+
+describe('every core caller takes only whole addresses (FRD D24)', () => {
+  const ana = { name: 'Ana Okoro', addresses: ['ana@okoro.example'] };
+
+  it('scrubLink: an encoded address glued to another escape empties the whole link, as intended', () => {
+    // The "0" of "%20" sits right before it, so the raw link doesn't hold it whole; the decoded link does.
+    expect(scrubLink('https://jobs.example/apply?q=%20ana%40okoro.example', ana.addresses)).toBe('');
+    expect(scrubLink('https://jobs.example/apply?ref=ana%40okoro.example', ana.addresses)).toBe('https://jobs.example/apply?ref=(removed)');
+    expect(scrubLink('https://jobs.example/apply?ref=ana@okoro.example&x=1', ana.addresses)).toBe('https://jobs.example/apply?ref=(removed)&x=1');
+    // A stated limit: "%" is an edge after an address, so an encoded letter right after it doesn't make it longer.
+    expect(scrubLink('https://jobs.example/apply?r=ana@okoro.example%73', ana.addresses)).toBe('https://jobs.example/apply?r=(removed)%73');
+  });
+
+  it('scrubLink: a link holding only a longer address is kept whole', () => {
+    for (const link of ['https://jobs.example/apply?ref=joana%40okoro.example', 'https://jobs.example/apply?ref=joana@okoro.example', 'https://jobs.example/apply?ref=ana@okoro.example.net']) {
+      expect(scrubLink(link, ana.addresses), link).toBe(link);
+    }
+  });
+
+  it('scrubRow: cells and extra fields lose theirs and keep a longer one', () => {
+    const before = { row: row({ found_via: 'Asked joana@okoro.example and ana@okoro.example.', posting_url: 'https://jobs.example/apply?ref=joana@okoro.example' }), extraFields: ['cc ana@okoro.example.net', 'cc ana@okoro.example'] };
+    const { application, changed } = scrubRow(before, ana.addresses);
+    expect(changed).toBe(true);
+    expect(application.row.found_via).toBe(`Asked joana@okoro.example and ${REMOVED}.`);
+    expect(application.row.posting_url).toBe(before.row.posting_url);
+    expect(application.extraFields).toEqual(['cc ana@okoro.example.net', `cc ${REMOVED}`]);
+    const only = { row: row({ found_via: 'Asked joana@okoro.example.' }), extraFields: [] };
+    expect(scrubRow(only, ana.addresses)).toEqual({ application: only, changed: false });
+  });
+
+  it('scrubPosting: theirs goes, by name or not; a post holding only a longer one is not marked changed', () => {
+    const text = 'Write to Ana Okoro at ana@okoro.example, or to joana@okoro.example.';
+    expect(scrubPosting(posting(text), ana, false, '2026-12-01').text).toBe(`Write to Ana Okoro at ${REMOVED}, or to joana@okoro.example.`);
+    expect(scrubPosting(posting(text), ana, true, '2026-12-01').text).toBe(`Write to ${REMOVED} at ${REMOVED}, or to joana@okoro.example.`);
+    const longerOnly = posting('Write to joana@okoro.example.', 'https://jobs.example/apply?ref=joana%40okoro.example');
+    expect(scrubPosting(longerOnly, ana, true, '2026-12-01')).toBe(longerOnly);
+  });
+
+  it('scrubBrief: a quote holding a longer address is kept as it is, and still matches the post', () => {
+    const post = 'Send work to joana@okoro.example or ana@okoro.example.';
+    const scrubbed = scrubPosting(posting(post), ana, false, '2026-12-01');
+    const brief: Brief = {
+      requirements: [
+        { id: 'q1', kind: 'must', label: 'Send work', quote: 'Send work to joana@okoro.example', skills: [] },
+        { id: 'q2', kind: 'must', label: 'Or theirs', quote: 'or ana@okoro.example', skills: [] },
+      ],
+      knockouts: [],
+    };
+    const out = scrubBrief(brief, ana, false, scrubbed.text, { skills: [], facts: [] });
+    expect(out.requirements[0]).toEqual(brief.requirements[0]);
+    expect(out.requirements[1]?.quote).toBe(`or ${REMOVED}`);
+    expect(out.requirements[1]?.needsReview).toBeUndefined();
+  });
 });

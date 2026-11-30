@@ -52,7 +52,7 @@ import {
 } from './storage';
 import type { Incoming, MergeSummary } from './backup';
 import { downloadBlob } from './download';
-import { deletePerson } from './erase';
+import { addressesAt, deletePerson, longerLeft } from './erase';
 import { capAllowsStart, capState, spendRecords, type CapState } from './cap';
 import { addFound, applyBlocks } from './found';
 import { browserLocks, HUNT_LOCK, withHuntLock } from './hunt-lock';
@@ -154,7 +154,8 @@ interface Actions {
    * Resolves `deleted`, `gone` when that person isn't at that place any more, or `not-saved` when
    * another tab saved first and nothing was deleted.
    */
-  deletePerson: (key: string, personIndex: number, name: string, block: BlockEntry | null) => Promise<'deleted' | 'gone' | 'not-saved'>;
+  /** `longerLeft`: how many longer addresses holding one of theirs the delete left as they are (FRD D24). */
+  deletePerson: (key: string, personIndex: number, name: string, block: BlockEntry | null) => Promise<{ outcome: 'deleted' | 'gone' | 'not-saved'; longerLeft: number }>;
   /** Downloads a backup ZIP of the real data, and notes the date (FR-9.2). */
   exportBackup: () => Promise<void>;
   /**
@@ -1011,19 +1012,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // Worked out on the newest data, with the job posts changed in the same transaction (FRD D24).
         let found = false;
         let posts: ReturnType<typeof postingErasure> = null;
+        // The longer addresses the delete left, each once, gathered from the data and from every post as it is written.
+        const left = new Set<string>();
         const today = localDate(new Date());
         const outcome = await commit(
           (current) => {
-            posts = postingErasure(current, key, personIndex, name, today);
+            left.clear();
+            posts = postingErasure(current, key, personIndex, name, today, left);
+            const addresses = addressesAt(current, key, personIndex, name);
             const erased = deletePerson(current, key, personIndex, name);
             found = erased !== null;
             if (!erased) return current;
+            for (const word of longerLeft(erased, key, addresses)) left.add(word);
             return block ? applyBlocks(erased, [block]).data : erased;
           },
           () => (posts ? { each: posts } : undefined),
         );
-        if (!found) return 'gone';
-        return outcome === 'saved' || outcome === 'memory' ? 'deleted' : 'not-saved';
+        if (!found) return { outcome: 'gone', longerLeft: 0 };
+        return { outcome: outcome === 'saved' || outcome === 'memory' ? 'deleted' : 'not-saved', longerLeft: left.size };
       },
 
       unblock: (entry) =>
