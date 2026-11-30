@@ -125,3 +125,50 @@ describe('a conflict from the write-ups and the CV (AC-11.3)', () => {
     expect(pickedDates(years, 9)).toEqual({ kind: 'invalid', problem: 'Pick one of the 3 values shown.' });
   });
 });
+
+describe('claims the sources never make', () => {
+  const pairs = (text: string) => cvClaims(text, 'cv.txt').map((claim) => [claim.subject.kind === 'role' ? claim.subject.employer : '', claim.value]);
+
+  it('pairs dates written above their titles with the title below, never the role above', () => {
+    expect(pairs('Experience\nAug 2024 – Mar 2025\nFrontend Engineer, Acme\nJan 2019 – Jun 2022\nProduct Designer, Harbour Maps')).toEqual([
+      ['Acme', { field: 'dates', start: '2024-08', end: '2025-03' }],
+      ['Harbour Maps', { field: 'dates', start: '2019-01', end: '2022-06' }],
+    ]);
+  });
+
+  it('still pairs dates written below their titles, with or without blank lines', () => {
+    const below = [
+      ['Acme', { field: 'dates', start: '2024-08', end: '2025-03' }],
+      ['Harbour Maps', { field: 'dates', start: '2019-01', end: '2022-06' }],
+    ];
+    expect(pairs('Experience\nFrontend Engineer, Acme\nAug 2024 – Mar 2025\nProduct Designer, Harbour Maps\nJan 2019 – Jun 2022')).toEqual(below);
+    expect(pairs('Frontend Engineer, Acme\nAug 2024 – Mar 2025\n\nProduct Designer, Harbour Maps\nJan 2019 – Jun 2022')).toEqual(below);
+  });
+
+  it('gives no claim when a dates line sits between two titles and nothing shows the layout', () => {
+    expect(pairs('Frontend Engineer, Acme\nAug 2024 – Mar 2025\nProduct Designer, Harbour Maps')).toEqual([]);
+  });
+
+  it('reads "range, then Title, Employer", and never puts a date in a title or an employer', () => {
+    const claims = cvClaims('2022 – present    Senior Engineer, Globex\n2019 – 2022       Engineer, Acme', 'cv.txt');
+    expect(claims.map((claim) => [claim.subject, claim.value])).toEqual([
+      [{ kind: 'role', employer: 'Globex', title: 'Senior Engineer' }, { field: 'dates', start: '2022', end: 'present' }],
+      [{ kind: 'role', employer: 'Acme', title: 'Engineer' }, { field: 'dates', start: '2019', end: '2022' }],
+    ]);
+    expect(titleAndEmployer('present Senior Engineer, 2022 Globex')).toBeNull();
+  });
+
+  it('reads "Title at Employer" even when a dash and a place follow', () => {
+    expect(titleAndEmployer('Engineer at Acme - London')).toEqual({ title: 'Engineer', employer: 'Acme' });
+    expect(cvClaims('Engineer at Acme - London, 2020 – 2022', 'cv.txt')[0]?.subject).toEqual({ kind: 'role', employer: 'Acme', title: 'Engineer' });
+  });
+
+  it('needs a work verb or a role noun right before "at"', () => {
+    expect(sentence('The site was hosted at Vercel from Jan 2023 to Mar 2024.')).toEqual([]);
+    expect(sentence('The talk was at PyCon from 2023 to 2024.')).toEqual([]);
+    expect(sentence('I was a student at Lakeside University from 2015 to 2019.')).toEqual([]);
+    expect(sentence('Our lead met clients at Lisbon from Sep 2024 to Mar 2025.')).toEqual([]);
+    expect(sentence('I was a frontend engineer at Acme from Sep 2024 to Mar 2025.').map((claim) => claim.subject)).toEqual([{ kind: 'role', employer: 'Acme' }]);
+    expect(sentence('From Sep 2024 to Mar 2025 I worked at Acme.').map((claim) => claim.subject)).toEqual([{ kind: 'role', employer: 'Acme' }]);
+  });
+});
