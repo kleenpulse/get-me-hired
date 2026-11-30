@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { decodeEntities, greenhouseContentToText, htmlToText } from './html-text';
+import { findAshbyJob, jobApiCall } from './job-links';
+import { MAX_POSTING_CHARS, newPosting, readPostingMd, writePostingMd, type Posting } from './posting';
+
+const UUID = '1b2c3d4e-0000-4a5b-8c9d-0123456789ab';
+
+describe('which API reads a job link (§11.9, AC-12.1)', () => {
+  it('resolves the four link forms to their API calls', () => {
+    expect(jobApiCall('https://boards.greenhouse.io/acme/jobs/123456')).toEqual({ ats: 'greenhouse', url: 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/123456', token: 'acme', id: '123456' });
+    expect(jobApiCall('https://job-boards.greenhouse.io/acme/jobs/123456?gh_src=x')).toMatchObject({ ats: 'greenhouse', url: 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/123456' });
+    expect(jobApiCall(`https://jobs.ashbyhq.com/acme/${UUID}`)).toEqual({ ats: 'ashby', url: 'https://api.ashbyhq.com/posting-api/job-board/acme?includeCompensation=true', board: 'acme', id: UUID });
+    expect(jobApiCall(`https://jobs.ashbyhq.com/acme/${UUID}/application`)).toMatchObject({ ats: 'ashby' });
+    expect(jobApiCall(`https://jobs.lever.co/acme/${UUID}`)).toEqual({ ats: 'lever', url: `https://api.lever.co/v0/postings/acme/${UUID}`, company: 'acme', id: UUID });
+    expect(jobApiCall(`https://jobs.eu.lever.co/acme/${UUID.toUpperCase()}`)).toEqual({ ats: 'lever', url: `https://api.eu.lever.co/v0/postings/acme/${UUID}`, company: 'acme', id: UUID });
+  });
+
+  it('reads a gh_jid link only with a known board token', () => {
+    expect(jobApiCall('https://acme.example/careers?gh_jid=987')).toEqual({ ats: 'none' });
+    expect(jobApiCall('https://acme.example/careers?gh_jid=987', { greenhouseToken: 'acme' })).toMatchObject({ ats: 'greenhouse', url: 'https://boards-api.greenhouse.io/v1/boards/acme/jobs/987' });
+  });
+
+  it('sends anything else to the paste box, and never a look-alike host or an odd path', () => {
+    for (const link of [
+      'https://boards.greenhouse.io.example.com/acme/jobs/1',
+      'https://evil.example/jobs.lever.co/acme/' + UUID,
+      'https://boards.greenhouse.io/acme/jobs/12abc',
+      'https://boards.greenhouse.io/../jobs/1',
+      `https://jobs.lever.co/acme/not-a-uuid`,
+      `https://jobs.ashbyhq.com/acme%2F..%2F/${UUID}`,
+      'javascript:alert(1)',
+      'not a link',
+      'https://wellfound.example/jobs/1',
+    ]) {
+      expect(jobApiCall(link)).toEqual({ ats: 'none' });
+    }
+  });
+
+  it('finds the job in an Ashby board by id or link, and checks the answer\'s shape', () => {
+    const board = { jobs: [{ id: 'other', jobUrl: 'https://jobs.ashbyhq.com/acme/other' }, { id: UUID.toUpperCase(), title: 'Frontend Engineer' }] };
+    expect(findAshbyJob(board, { board: 'acme', id: UUID })).toEqual(board.jobs[1]);
+    expect(findAshbyJob({ jobs: [{ jobUrl: `https://jobs.ashbyhq.com/Acme/${UUID}/` }] }, { board: 'acme', id: UUID })).not.toBeNull();
+    expect(findAshbyJob({ jobs: 'no' }, { board: 'acme', id: UUID })).toBeNull();
+    expect(findAshbyJob(null, { board: 'acme', id: UUID })).toBeNull();
+  });
+});
+
+describe('job board HTML as plain text (AC-12.2)', () => {
+  it('reads Greenhouse\'s entity-encoded content as clean text', () => {
+    const content = '&lt;h2&gt;About Acme&lt;/h2&gt;&lt;p&gt;We build tide charts &amp;amp; maps.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;3+ years of React&lt;/li&gt;&lt;li&gt;Overlap 4 hours with UTC&lt;/li&gt;&lt;/ul&gt;';
+    expect(greenhouseContentToText(content)).toBe('About Acme\n\nWe build tide charts & maps.\n\n- 3+ years of React\n- Overlap 4 hours with UTC');
+  });
+
+  it('lets no tag, script, style, event or javascript: link through', () => {
+    const html =
+      '<p onclick="steal()">Hello <a href="javascript:alert(1)">apply</a></p><script>alert(1)</script><style>p{}</style>' +
+      '<img src=x onerror=alert(1)><iframe src="https://evil.example"></iframe><svg><script>x()</script></svg>' +
+      '&lt;script&gt;alert(2)&lt;/script&gt;<!-- note --> end';
+    const text = htmlToText(html);
+    expect(text).not.toMatch(/onclick|onerror|javascript:|steal|alert\(1\)|x\(\)|iframe|svg|note/);
+    // Every real tag is gone. The page's own visible words "<script>alert(2)</script>", which it sent encoded,
+    // stay as those words: plain text, which a screen shows as text and can't run.
+    expect(text).toBe('Hello apply\n<script>alert(2)</script> end');
+  });
+
+  it('keeps headings, paragraphs and list items on their own lines', () => {
+    expect(htmlToText('<h1>Role</h1><p>One<br>Two</p><ol><li>First</li><li>Second</li></ol><table><tr><td>Pay</td><td>€50k</td></tr></table>')).toBe(
+      'Role\n\nOne\nTwo\n\n- First\n- Second\n\nPay €50k',
+    );
+  });
+
+  it('decodes entities once, and drops control characters and unknown code points', () => {
+    expect(decodeEntities('&amp;lt; &#38; &#x2014; &rsquo; &bogus; &#0; &#x110000;')).toBe('&lt; & — ’ &bogus;  ');
+  });
+});
+
+describe('posting.md, kept as received (FR-12.3)', () => {
+  const text = 'Frontend Engineer at Acme\n\n---\nlink: not the link\nsource: api\n\nWe need 3+ years of React.\nMust overlap 4 hours with Pacific Time.\n';
+  const posting: Posting = { link: 'https://boards.greenhouse.io/acme/jobs/123', source: 'greenhouse', receivedAt: '2026-11-30T01:00:00.000Z', text };
+
+  it('reads what it writes, with the text exactly as it came', () => {
+    const read = readPostingMd(writePostingMd(posting));
+    expect(read).toEqual({ kind: 'ok', posting });
+    const startsLikeAHeader: Posting = { ...posting, text: '---\ntitle: fake\n---\nbody' };
+    expect(readPostingMd(writePostingMd(startsLikeAHeader))).toEqual({ kind: 'ok', posting: startsLikeAHeader });
+  });
+
+  it('keeps a paste as given, checks the link, and takes the time from the caller', () => {
+    const made = newPosting({ text, link: 'boards.greenhouse.io/acme/jobs/123', source: 'paste', receivedAt: '2026-11-30T01:00:00.000Z' });
+    expect(made).toEqual({ kind: 'ok', posting: { link: 'https://boards.greenhouse.io/acme/jobs/123', source: 'paste', receivedAt: '2026-11-30T01:00:00.000Z', text } });
+    expect(newPosting({ text, link: '', source: 'paste', receivedAt: '2026-11-30T01:00:00.000Z' }).kind).toBe('ok');
+  });
+
+  it('refuses a bad link, a missing ATS link, a bad time, an empty paste and an over-long one', () => {
+    const at = '2026-11-30T01:00:00.000Z';
+    expect(newPosting({ text, link: 'javascript:alert(1)', source: 'paste', receivedAt: at })).toEqual({ kind: 'invalid', problem: 'This link is not an http or https address.' });
+    expect(newPosting({ text, link: '', source: 'lever', receivedAt: at })).toEqual({ kind: 'invalid', problem: 'A post read from an ATS needs its link.' });
+    expect(newPosting({ text, link: '', source: 'paste', receivedAt: 'soon' }).kind).toBe('invalid');
+    expect(newPosting({ text: '   \n 12 ', link: '', source: 'paste', receivedAt: at })).toEqual({ kind: 'invalid', problem: 'There is too little text here to be a job post.' });
+    expect(newPosting({ text: 'a'.repeat(MAX_POSTING_CHARS + 1), link: '', source: 'paste', receivedAt: at })).toEqual({
+      kind: 'invalid',
+      problem: 'This post is longer than 100,000 characters.',
+    });
+  });
+
+  it('refuses a file with no header or an unknown source', () => {
+    expect(readPostingMd('just text')).toEqual({ kind: 'invalid', problem: 'posting.md has no header.' });
+    expect(readPostingMd('---\nsource: fax\nreceived_at: 2026-11-30T01:00:00Z\n---\n\nx').kind).toBe('invalid');
+  });
+});
