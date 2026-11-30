@@ -10,10 +10,10 @@ import { INPUT } from '@/components/fields';
 import { Banner, Button, Card, IconButton } from '@/components/ui';
 import type { Incoming } from '../backup';
 import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFolder } from '../folder';
-import type { WritableFolder } from '../folder-write';
 import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, saveFolderBase, saveFolderHandle } from '../storage';
 import { baseAfterRead } from '../folder-sync';
-import { folderSaveWithMerge, importMessage, judgedChanged } from '../folder-message';
+import { saveToLinkedFolder } from '../folder-save';
+import { importMessage, judgedChanged } from '../folder-message';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -335,27 +335,10 @@ function FolderCard() {
   const save = async () => {
     if (!folder) return;
     setMessage(null);
-    // Write access is asked for only here, from the click, and only when it isn't granted yet.
-    let allowed = await folder.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt' as const);
-    if (allowed !== 'granted') allowed = await folder.requestPermission({ mode: 'readwrite' }).catch(() => 'denied' as const);
-    if (allowed !== 'granted') return setMessage({ tone: 'failure', text: f.writeDenied });
     setBusy('saving');
     try {
-      const { writeFolder } = await import('../folder-write');
-      // Rows and posts from one read of what is saved, and what was last settled with this folder (FRD D24).
-      const snapshot = await actions.savedSnapshot();
-      const base = await loadFolderBase().catch(() => undefined);
-      const result = await writeFolder(folder as unknown as WritableFolder, snapshot.data, today, { records: snapshot.records, base });
-      if (!result.ok) return setMessage({ tone: 'failure', text: f.writeProblems[result.problem] });
-      // Stored only now: the whole save is done.
-      await saveFolderBase(result.nextBase).catch(() => {});
-      // What the folder held comes into this browser too, by the same merge as Read.
-      const merged = result.incoming ? await actions.importBackup(result.incoming, false, false) : null;
-      // The folder was written, but what it held didn't come into this browser: say so, not "saved".
-      if (merged && !merged.saved) return setMessage({ tone: 'failure', text: f.mergeNotSaved });
-      setMessage({ tone: merged && judgedChanged(merged) ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) });
-    } catch {
-      setMessage({ tone: 'failure', text: f.writeProblems['write-failed'] });
+      const outcome = await saveToLinkedFolder(folder, actions, today);
+      setMessage(outcome.ok ? { tone: outcome.tone, text: outcome.text } : { tone: 'failure', text: outcome.text });
     } finally {
       setBusy(null);
     }
@@ -378,6 +361,7 @@ function FolderCard() {
         <>
           <p className="max-w-[68ch] type-body">{folder ? f.linked(folder.name) : f.body}</p>
           <p className="max-w-[68ch] text-ink-2 type-small">{f.note}</p>
+          <p className="max-w-[68ch] text-ink-2 type-small">{f.personCopies}</p>
           <div className="flex flex-wrap gap-2">
             {!folder && (
               <Button icon={FolderOpen} onClick={() => void link()}>

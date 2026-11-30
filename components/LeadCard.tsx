@@ -10,7 +10,10 @@ import { nextStepFor } from '@/core/lifecycle';
 import { PROVIDERS } from '@/core/providers';
 import { newGroupOf, type TodayReason } from '@/core/ranking';
 import { ageText, freshness, roleText, roundAgeText, shortDate, whyLine } from '@/app/format';
+import { nameIsCompany } from '@/app/erase';
+import type { LinkedFolder } from '@/app/folder';
 import { isScrubbed } from '@/app/retention';
+import type { PersonToFind } from '@/core/person-in-files';
 import { createNotesSaver, type NotesSaver } from '@/app/notes-saver';
 import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
@@ -133,8 +136,8 @@ function PersonBlock({
   person: Person;
   index: number;
   /** Called after a delete, with what to tell screen readers. */
-  /** `failed`: nothing was deleted, and the message says why. */
-  onDeleted: (message: string, failed?: boolean) => void;
+  /** `failed`: nothing was deleted, and the message says why. `offer`: a folder is linked, so its copies can be cleared. */
+  onDeleted: (message: string, failed?: boolean, offer?: ClearOffer) => void;
 }) {
   const { actions, data, today } = useApp();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -147,10 +150,18 @@ function PersonBlock({
   const step = lead.status === 'emailed' ? nextStepFor(person, data.settings.cadence) : null;
   const followupDue = step?.kind === 'followup' && step.dueOn <= today ? step : null;
   const blockThem = personEntry(person.name, lead, today);
+  // The linked folder, looked up when the dialog opens: its daily copies still hold the person (FRD D24).
+  const [folder, setFolder] = useState<LinkedFolder | null>(null);
   const remove = async (block: boolean) => {
     dialog.current?.close();
+    // Taken before the delete: once it is done, nothing in the app holds the name or the addresses.
+    const find: PersonToFind = {
+      name: person.name,
+      addresses: person.contacts.filter((contact) => contact.method === 'email').map((contact) => contact.value.trim()).filter(Boolean),
+      byName: !nameIsCompany(person.name, lead),
+    };
     const outcome = await actions.deletePerson(lead.key, index, person.name, block ? blockThem : null);
-    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name));
+    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name), false, folder ? { person: find, folder } : undefined);
     // Another tab saved first: nothing was deleted, and the user is told so in those words.
     else if (outcome === 'not-saved') onDeleted(t.notDeleted(person.name), true);
   };
@@ -217,6 +228,7 @@ function PersonBlock({
             dialog.current?.showModal();
             // The safe choice gets focus, not the first button (Delete).
             cancel.current?.focus();
+            void import('./ClearCopies').then((module) => module.linkedFolder()).then(setFolder, () => setFolder(null));
           }}
           className={cx('text-ink-2', !blockThem && 'ml-auto')}
         >
@@ -235,7 +247,7 @@ function PersonBlock({
           </h2>
           <p className="max-w-[68ch] type-body">{d.body(lead.company)}</p>
           <ul className="flex list-disc flex-col gap-1.5 pl-5">
-            {d.stays.map((line) => (
+            {[...d.stays, ...(folder ? [d.folderCopies] : [])].map((line) => (
               <li key={line} className="max-w-[68ch] text-ink-2 type-body">
                 {line}
               </li>
@@ -259,6 +271,25 @@ function PersonBlock({
       </dialog>
     </li>
   );
+}
+
+/** A person just deleted, while a folder is linked: the offer to clear its copies. */
+interface ClearOffer {
+  person: PersonToFind;
+  folder: LinkedFolder;
+}
+
+/** The clear-copies dialog, loaded only when an offer is made, so the first page load doesn't carry the folder code. */
+function ClearOfferDialog({ offer, onClose }: { offer: ClearOffer; onClose: () => void }) {
+  const [module, setModule] = useState<typeof import('./ClearCopies') | null>(null);
+  useEffect(() => {
+    let active = true;
+    void import('./ClearCopies').then((loaded) => active && setModule(loaded));
+    return () => {
+      active = false;
+    };
+  }, []);
+  return module ? <module.ClearCopiesDialog person={offer.person} folder={offer.folder} onClose={onClose} /> : null;
 }
 
 function SectionLabel({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
@@ -382,6 +413,8 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
   const [deleted, setDeleted] = useState('');
   // Shown, not only read out: the person is still on screen, so the user must see why.
   const [notDeleted, setNotDeleted] = useState('');
+  // After a delete with a folder linked: the offer to clear the folder's copies that still hold the person.
+  const [clearOffer, setClearOffer] = useState<ClearOffer | null>(null);
   const people = useRef<HTMLDivElement>(null);
   const readBy = lead.sources.find((source) => source.readBy)?.readBy;
 
@@ -465,17 +498,27 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
                 lead={lead}
                 person={person}
                 index={index}
-                onDeleted={(message, failed) => {
+                onDeleted={(message, failed, offer) => {
                   setDeleted(failed ? '' : message);
                   setNotDeleted(failed ? message : '');
+                  setClearOffer(offer ?? null);
                   // The person's block is gone, so focus moves to the section it was in.
-                  people.current?.focus();
+                  if (!offer) people.current?.focus();
                 }}
               />
             ))}
           </ul>
         )}
       </div>
+      {clearOffer && (
+        <ClearOfferDialog
+          offer={clearOffer}
+          onClose={() => {
+            setClearOffer(null);
+            people.current?.focus();
+          }}
+        />
+      )}
 
       {lead.hooks.length > 0 && (
         <div className="flex flex-col gap-2">

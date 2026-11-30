@@ -11,8 +11,12 @@
 // - Before the first save of each day, the folder's files are copied to
 //   .get-me-hired/backups/<date>/, and every file a save writes over is copied
 //   there first (beside the first copy when it differs). After a save that made a new one, only the
-//   14 newest complete day folders are kept (pruneBackups, the one place this
-//   app deletes in the user's folder, held to exact names).
+//   14 newest complete day folders are kept (pruneBackups).
+// - The app deletes in the user's folder in two places only, both inside
+//   .get-me-hired/backups/ and both through isOurDayFolder (a day-named folder
+//   directly there, holding .complete): pruneBackups, which removes whole old day
+//   folders, and clearCopies (app/folder-clear.ts), which removes single copied
+//   files that hold a deleted person, by the exact names isDeletableCopy allows.
 // - A report is never overwritten: one with the same name but other words is
 //   saved under the next free name, <date>-2.md and so on.
 // - The files are the export's files (backupFiles): no sample data, no keys.
@@ -57,10 +61,30 @@ export interface WritableFolder extends FolderHandle {
 
 export const BACKUP_FOLDER = '.get-me-hired';
 /** Written last into a day's backup, so a backup cut short is made again. */
-const BACKUP_DONE = '.complete';
+export const BACKUP_DONE = '.complete';
 /** How many complete day folders of backups are kept. */
 export const KEEP_BACKUPS = 14;
 const BACKUP_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * True for a day folder of this app's backups: named like a day, directly inside .get-me-hired/backups/ (the
+ * handle given), and holding the .complete marker this app writes last. The one rule both deleters follow.
+ */
+export async function isOurDayFolder(backups: FolderHandle, name: string): Promise<boolean> {
+  if (!BACKUP_DAY.test(name)) return false;
+  try {
+    for await (const entry of backups.values()) {
+      if (entry.name !== name) continue;
+      if (entry.kind !== 'directory') return false;
+      const day = await backups.getDirectoryHandle(name);
+      for await (const inner of day.values()) if (inner.name === BACKUP_DONE && inner.kind === 'file') return true;
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
 
 export interface FolderPlan {
   /** The files to write, in the order they are written. */
@@ -482,11 +506,10 @@ export async function pruneBackups(folder: WritableFolder, keep = KEEP_BACKUPS):
   } catch {
     return [];
   }
+  const names: string[] = [];
+  for await (const entry of backups.values()) if (entry.kind === 'directory') names.push(entry.name);
   const complete: string[] = [];
-  for await (const entry of backups.values()) {
-    if (entry.kind !== 'directory' || !BACKUP_DAY.test(entry.name)) continue;
-    if (await exists(await backups.getDirectoryHandle(entry.name), BACKUP_DONE, 'file')) complete.push(entry.name);
-  }
+  for (const name of names) if (await isOurDayFolder(backups, name)) complete.push(name);
   // Day names sort as dates, so the newest come first when sorted down.
   const old = complete.sort().reverse().slice(keep);
   const removed: string[] = [];
