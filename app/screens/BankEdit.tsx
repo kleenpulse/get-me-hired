@@ -32,7 +32,7 @@ import {
   updatePerson,
   type EditResult,
 } from '@/core/bank-edit';
-import { entryLabels, lostOnMerge, mergeChoice, shownUnder } from '../bank-screen';
+import { entryLabels, lostOnMerge, mergeChoice, shownUnder, startTyping } from '../bank-screen';
 import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -79,8 +79,17 @@ export function useEdit() {
   return { run, busy, reason };
 }
 
-/** Asks before leaving while a form holds words not yet saved. */
+/** Counts a form's typed words for a switch of Bank tab only (startTyping, read by the tabs in Bank.tsx). */
+export function useTyping(dirty: boolean) {
+  useEffect(() => (dirty ? startTyping() : undefined), [dirty]);
+}
+
+/**
+ * Asks before leaving while a form holds words not yet saved: the screen (the router's guard), the browser tab, and a
+ * switch of Bank tab (useTyping).
+ */
 export function useLeaveGuard(dirty: boolean) {
+  useTyping(dirty);
   useEffect(() => {
     if (!dirty) return;
     const stop = setLeaveGuard(() => window.confirm(w.leave), 'bank');

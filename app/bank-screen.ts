@@ -304,6 +304,37 @@ export function startingLinks(bank: Bank, factIds: readonly string[]): { kept: s
 }
 
 /**
+ * The Bank screen's forms that hold typed words right now, one token each. Plain code with no React, so a test can
+ * reach it. Each form adds its own token and removes only its own, so one form saved never hides another still typed
+ * in (unlike a single slot, where the last one in wins and the first one out clears all).
+ */
+const typing = new Set<symbol>();
+
+/** A form starts holding typed words. The returned function ends it, once; calling it again does nothing. */
+export function startTyping(): () => void {
+  const token = Symbol('typing');
+  typing.add(token);
+  return () => {
+    typing.delete(token);
+  };
+}
+
+/** True while any form on the Bank screen holds typed words. */
+export function holdsTyping(): boolean {
+  return typing.size > 0;
+}
+
+/**
+ * Switching Bank tabs: a tab's forms are gone once another tab shows, so with typed words in them the user is asked
+ * first (`ask`, once). `stay`: nothing moves, not the selected tab and not focus.
+ */
+export function tabSwitch<T>(current: T, next: T, typingNow: boolean, ask: () => boolean): 'go' | 'stay' {
+  if (next === current) return 'stay';
+  if (typingNow && !ask()) return 'stay';
+  return 'go';
+}
+
+/**
  * Before a delete or a move changes the places in one of the CV parts lists: an edit form open on that list names a
  * place, so it is closed first, after asking when it holds typed words. `stay`: the user kept their words, so the
  * change doesn't run. A form on another list, a summary's (named by id) or a new row's is left open.

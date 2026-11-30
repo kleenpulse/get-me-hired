@@ -20,18 +20,20 @@ import type { SuggestedEntry, WriteUpFile } from '@/core/write-ups';
 import {
   bankCounts,
   canSettle,
+  holdsTyping,
   importView,
   settledKey,
   readMonth,
   readWriteUpFiles,
   startingTarget,
+  tabSwitch,
   targetOf,
   targetProblems,
   type SkippedFile,
   type TargetForm,
 } from '../bank-screen';
 import { setLeaveGuard } from '../router';
-import { EditableEntries, PersonForm } from './BankEdit';
+import { EditableEntries, PersonForm, useTyping } from './BankEdit';
 import { PartsPanel } from './BankParts';
 import { SkillsPanel } from './BankSkills';
 import { useApp } from '../state';
@@ -98,6 +100,13 @@ export function Bank() {
 
   const announce = (text: string, saved: boolean) => setStatus({ text, saved, at: Date.now() });
 
+  // A tab's forms are gone once another tab shows: with typed words in them, ask once first. True when it switched.
+  const switchTo = (next: Tab): boolean => {
+    if (tabSwitch(tab, next, holdsTyping(), () => window.confirm(t.leaveTab)) === 'stay') return false;
+    setTab(next);
+    return true;
+  };
+
   // After the card it came from is gone, focus goes to what happened, so it isn't lost on the page. Run once the
   // status is on the page, for every new one.
   useEffect(() => {
@@ -138,7 +147,7 @@ export function Bank() {
               <Button
                 variant="primary"
                 onClick={() => {
-                  setTab('import');
+                  if (!switchTo('import')) return;
                   // The button goes with the panel: focus moves to the tab now shown, not to the page.
                   requestAnimationFrame(() => document.getElementById(`${tabsId}-import`)?.focus());
                 }}
@@ -214,7 +223,8 @@ export function Bank() {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
     const next = order[(order.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length] ?? 'entries';
-    setTab(next);
+    // Asked before anything moves: when the user stays, the selected tab and focus stay where they are.
+    if (!switchTo(next)) return;
     document.getElementById(`${tabsId}-${next}`)?.focus();
   };
 
@@ -235,7 +245,7 @@ export function Bank() {
             aria-selected={tab === name}
             aria-controls={`${tabsId}-${name}-panel`}
             tabIndex={tab === name ? 0 : -1}
-            onClick={() => setTab(name)}
+            onClick={() => switchTo(name)}
             onKeyDown={onTabKey}
             className={cx(
               'inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-pill px-4 type-button transition-[background-color,color] duration-150 ease-out-quint',
@@ -647,6 +657,9 @@ function ConflictCard({ conflict, settleable, onSettled }: { conflict: Conflict;
   const id = useId();
   const [picked, setPicked] = useState<number | 'typed' | null>(null);
   const [typed, setTyped] = useState({ start: '', end: '', present: false, link: '' });
+  // "Neither, I'll type it" keeps its words here, not in the Bank: lost with the card, so a tab switch asks first. Only
+  // for the tab switch: the router holds one leave guard, and setting one here would replace the import's own.
+  useTyping(picked === 'typed' && (typed.start.trim() !== '' || typed.end.trim() !== '' || typed.present || typed.link.trim() !== ''));
   const [problem, setProblem] = useState<{ text: string; attempt: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);

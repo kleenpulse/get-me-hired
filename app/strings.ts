@@ -1383,6 +1383,7 @@ export const strings = {
         `${counts.noProof} no proof link`,
       ].join(' · '),
     tabsLabel: 'Parts of the bank',
+    leaveTab: 'Leave this tab? What you typed here will be lost.',
     tabs: { entries: 'Entries', person: 'Person', skills: 'Skills', parts: 'CV parts', import: 'Import' },
     empty: {
       title: 'Your bank is empty',

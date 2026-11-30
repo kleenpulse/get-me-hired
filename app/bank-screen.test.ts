@@ -9,6 +9,9 @@ import { strings } from './strings';
 import {
   acceptInto,
   beforeRowChange,
+  holdsTyping,
+  startTyping,
+  tabSwitch,
   bankCounts,
   entryLabels,
   linkableFacts,
@@ -325,5 +328,37 @@ describe('a delete or a move with an edit form open on the CV parts tab (review 
     expect(beforeRowChange({ section: 'summaries', kind: 'edit' }, 'summaries', true, ask(false))).toBe('go');
     expect(beforeRowChange(null, 'headlines', true, ask(false))).toBe('go');
     expect(asked).toHaveLength(0);
+  });
+});
+
+describe('Bank tabs ask first when a form holds typed words (FRD D24)', () => {
+  it('tracks each form on its own: one saved never hides another still typed in', () => {
+    expect(holdsTyping()).toBe(false);
+    const stopA = startTyping();
+    expect(holdsTyping()).toBe(true);
+    const stopB = startTyping();
+    stopB();
+    // A single slot would be empty now, and A's words unguarded.
+    expect(holdsTyping()).toBe(true);
+    stopB();
+    expect(holdsTyping()).toBe(true);
+    stopA();
+    expect(holdsTyping()).toBe(false);
+  });
+
+  it('asks once, and only with typed words; staying moves nothing', () => {
+    let asked = 0;
+    const ask = (answer: boolean) => () => {
+      asked += 1;
+      return answer;
+    };
+    expect(tabSwitch('entries', 'skills', false, ask(false))).toBe('go');
+    expect(asked).toBe(0);
+    expect(tabSwitch('entries', 'skills', true, ask(true))).toBe('go');
+    expect(asked).toBe(1);
+    expect(tabSwitch('entries', 'skills', true, ask(false))).toBe('stay');
+    expect(asked).toBe(2);
+    expect(tabSwitch('entries', 'entries', true, ask(true))).toBe('stay');
+    expect(asked).toBe(2);
   });
 });
