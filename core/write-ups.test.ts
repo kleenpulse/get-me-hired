@@ -159,3 +159,11 @@ describe('what is not a date or a count', () => {
     expect(readFrontmatter('---\nstack:\n- React\n- Go\ntitle: X\n---\n').fields).toEqual({ stack: ['React', 'Go'], title: 'X' });
   });
 });
+
+describe('counts written with commas and dots', () => {
+  it('reads digits joined by commas or dots as one count, as written', () => {
+    expect(findNumbers('Cut costs by 3,5% and saved $1,200.50, in 12,5 MB').map((number) => number.value)).toEqual(['3,5', '1,200.50', '12,5']);
+    expect(findNumbers('Ran steps 1,2 and 3').map((number) => number.value)).toEqual(['1,2', '3']);
+    expect(findNumbers('Upgraded to 2.1.0 and 10.4.12')).toEqual([]);
+  });
+});

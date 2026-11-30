@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { emptyBank, readBank, writeBank, type Bank } from './bank';
+import { emptyBank, holdsNumber, readBank, writeBank, type Bank } from './bank';
 import { acceptSuggestion, slug, type Acceptance, type EntryTarget } from './bank-import';
 import { importWriteUps } from './write-ups';
 
@@ -170,5 +170,51 @@ describe('a suggestion reaches the bank only on the user\'s word (FR-11.6)', () 
     expect(slug('Checkout rebuild at Acme')).toBe('checkout-rebuild-at-acme');
     expect(slug('Café — Zürich!')).toBe('cafe-zurich');
     expect(slug('???')).toBe('entry');
+  });
+});
+
+describe('numbers, links and skills the bank can hold', () => {
+  const keepAs = (text: string) =>
+    acceptSuggestion(emptyBank(), { ...tide, facts: [{ text, heading: '', numbers: [], dates: [] }] }, {
+      target: { kind: 'project', name: 'Costs', stack: [] },
+      facts: [{ kind: 'keep' }],
+    });
+
+  it('keeps a true fact whatever way it writes its numbers', () => {
+    const stored = (text: string) => {
+      const result = keepAs(text);
+      expect(result.kind).toBe('ok');
+      return result.kind === 'ok' ? result.bank.facts[0]!.numbers : [];
+    };
+    expect(stored('Cut costs by 3,5% in a year')).toEqual(['3,5']);
+    expect(stored('Grew to 12,5 MB')).toEqual(['12,5']);
+    expect(stored('Saved $1,200.50 a month')).toEqual(['1,200.50']);
+    expect(stored('Ran steps 1,2 and 3 nightly')).toEqual(['1,2', '3']);
+    expect(stored('Shipped 42 components and 1,200 tests')).toEqual(['42', '1,200']);
+    for (const text of ['Cut costs by 3,5% in a year', 'Saved $1,200.50 a month', 'Ran steps 1,2 and 3 nightly']) {
+      const result = keepAs(text);
+      if (result.kind === 'ok') for (const number of result.bank.facts[0]!.numbers) expect(holdsNumber(text, number)).toBe(true);
+    }
+  });
+
+  it('refuses a link that is not http or https', () => {
+    const result = acceptSuggestion(emptyBank(), tide, {
+      target: { kind: 'project', name: 'Tide Chart', link: 'javascript:alert(1)', stack: [] },
+      facts: tide.facts.map(() => ({ kind: 'drop' })),
+    });
+    expect(result).toEqual({ kind: 'invalid', problems: ['target.link: must be an http or https address'] });
+  });
+
+  it('tags the skill it found, even when its name has a space around it', () => {
+    const bank = baseBank();
+    bank.skills[0]!.name = ' React';
+    const result = acceptSuggestion(bank, tide, { target: project, facts: [{ kind: 'keep', skills: ['react', 'React.js'] }, { kind: 'drop' }, { kind: 'drop' }, { kind: 'drop' }] });
+    expect(result.kind === 'ok' && result.bank.skills[0]?.factIds).toEqual(['f_acme-first', 'f_built-a-chart-library-of-42']);
+    expect(result.kind === 'ok' && result.bank.facts.at(-1)?.skills).toEqual([' React']);
+  });
+
+  it('makes the project the user chose even when every fact is dropped', () => {
+    const result = acceptSuggestion(emptyBank(), tide, { target: project, facts: tide.facts.map(() => ({ kind: 'drop' })) });
+    expect(result.kind === 'ok' && [result.bank.projects.length, result.bank.facts.length]).toEqual([1, 0]);
   });
 });
