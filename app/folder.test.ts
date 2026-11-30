@@ -5,6 +5,10 @@ import { ZIP_LIMITS } from '@/core/zip';
 import { backupFiles } from './backup';
 import { emptyData, type AppData } from './data';
 import { readFolder, RUNS_SCAN_LIMIT, type FolderHandle } from './folder';
+import { sampleBank } from '@/fixtures/bank';
+import { APPLICATIONS_CSV_HEADER, isApplicationFolder, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
+import { writeBank } from '@/core/bank';
+import { writePostingMd } from '@/core/posting';
 
 const NOW = new Date('2026-11-15T12:00:00Z');
 
@@ -23,7 +27,7 @@ function folderData(): AppData {
  * An in-memory folder. Every way to write (create, change, remove) throws and is
  * counted, so a test can prove reading never writes.
  */
-function standInFolder(files: Record<string, Uint8Array>, writes: string[]): FolderHandle {
+function standInFolder(files: Record<string, Uint8Array>, writes: string[], opened: string[] = []): FolderHandle {
   const make = (prefix: string, name: string): FolderHandle => {
     const children = () => {
       const names = new Map<string, 'file' | 'directory'>();
@@ -42,6 +46,7 @@ function standInFolder(files: Record<string, Uint8Array>, writes: string[]): Fol
       name,
       async getFileHandle(child: string, options?: { create?: boolean }) {
         if (options?.create) refuse(`create ${prefix}${child}`)();
+        opened.push(`${prefix}${child}`);
         const data = files[`${prefix}${child}`];
         if (!data) throw new DOMException('missing', 'NotFoundError');
         return {
@@ -114,5 +119,54 @@ describe('reading a linked folder (FR-9.3)', () => {
     expect(await readFolder(standInFolder(files, []))).not.toEqual({ ok: false, problem: 'too-big' });
     files['runs/one-more.txt'] = new Uint8Array();
     expect(await readFolder(standInFolder(files, []))).toEqual({ ok: false, problem: 'too-big' });
+  });
+});
+
+describe('reading the CV files from a linked folder (FR-9.8, FRD D24)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const enc = (text: string) => new TextEncoder().encode(text);
+  const row: ApplicationRow = {
+    ...(Object.fromEntries(APPLICATIONS_CSV_HEADER.map((name) => [name, ''])) as ApplicationRow),
+    created_on: '2026-11-30',
+    company: 'Acme',
+    role: 'Frontend engineer',
+    status: 'draft',
+    folder: FOLDER,
+  };
+  const post = writePostingMd({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text: 'We are hiring a frontend engineer for our checkout.' });
+
+  it('reads bank.json, applications.csv and the post of each folder the app names, and opens nothing else', async () => {
+    const writes: string[] = [];
+    const opened: string[] = [];
+    const files = {
+      'bank.json': enc(writeBank(sampleBank())),
+      'applications.csv': enc(writeApplicationsCsv([{ row }])),
+      [`applications/${FOLDER}/posting.md`]: enc(post),
+      [`applications/${FOLDER}/brief.json`]: enc('{}'),
+      [`applications/${FOLDER}/deeper/posting.md`]: enc(post),
+      'applications/2026-11-30-Bad_Name/posting.md': enc(post),
+      'applications/notes/posting.md': enc(post),
+      'applications/2026-11-29-a-file-named-like-a-folder': enc('just a file'),
+    };
+    const result = await readFolder(standInFolder(files, writes, opened));
+    if (!result.ok) throw new Error(result.problem);
+    expect(result.incoming.bank).toEqual(sampleBank());
+    expect(result.incoming.applications.map((entry) => entry.row.folder)).toEqual([FOLDER]);
+    expect(result.incoming.postings.map((entry) => entry.folder)).toEqual([FOLDER]);
+    expect(opened.filter((path) => path.startsWith('applications/'))).toEqual([`applications/${FOLDER}/posting.md`]);
+    expect(writes).toEqual([]);
+  });
+
+  it('reads a folder that has a plain file named applications, as one with no applications', async () => {
+    const writes: string[] = [];
+    const result = await readFolder(standInFolder({ 'bank.json': enc(writeBank(sampleBank())), applications: enc('not a folder') }, writes));
+    if (!result.ok) throw new Error(result.problem);
+    expect(result.incoming.bank).toEqual(sampleBank());
+    expect(result.incoming.postings).toEqual([]);
+  });
+
+  it('refuses every name Windows refuses, and names with a trailing dot or space', () => {
+    const reserved = ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM9', 'LPT1', 'LPT9', 'con', 'nul.txt'];
+    for (const name of [...reserved, '2026-11-30-acme.', '2026-11-30-acme ', '2026-11-30-acme-x.']) expect(isApplicationFolder(name), name).toBe(false);
   });
 });

@@ -25,7 +25,12 @@ import { LEADS_CSV_HEADER, parseLeadsCsv } from '@/core/leads-csv';
 import { looksLikeProfileMd, readProfileMd } from '@/core/profile';
 import type { ZipFile } from '@/core/zip';
 import { backupFiles, mergeBackup, readBackupFiles, type ImportProblem, type Incoming, type MergeSummary } from './backup';
-import type { AppData } from './data';
+import { isApplicationFolder, writeApplicationsCsv } from '@/core/applications';
+import { writeBank } from '@/core/bank';
+import { writePostingMd } from '@/core/posting';
+import { hashAll, rowText, sha256 } from './folder-sync';
+import { emptyBase, type ApplicationRecord, type FolderBase } from './storage';
+import type { AppApplication, AppData } from './data';
 import type { Lead } from '@/core/lead';
 import { collectFolderFiles, RUN_FILE, TOP_FILES, type FolderFile, type FolderHandle } from './folder';
 
@@ -65,6 +70,16 @@ export interface FolderPlan {
    * lead no longer has, for example after deleting a person (FR-9.5).
    */
   heldPeople: number;
+  /** The folder's current bytes of each whole file about to be written over: copied into today's backup first. */
+  preserve: ZipFile[];
+  /** CV copies left as they are, changed outside this browser or not readable here (FRD D24). */
+  cvLeft: number;
+  /** Rows of applications.csv carried over exactly as written. */
+  cvKeptAsWritten: number;
+  /** What the folder base becomes once every write is done. */
+  nextBase: FolderBase;
+  /** Which base entry each write sets. */
+  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts'; folder: string }>;
 }
 
 const decoder = new TextDecoder();
@@ -138,7 +153,149 @@ function mergedLeadsCsv(existing: string, data: AppData): { text: string; keptAs
  * What to write, from the folder's files as they are and the merged data. Pure,
  * so every guard can be tested without a folder.
  */
-export function planFolderWrite(existing: readonly ZipFile[], data: AppData): FolderPlan {
+/** What a save needs for the CV files (FRD D24). */
+export interface CvSave {
+  /** This browser's application records (their posts). */
+  records?: readonly ApplicationRecord[];
+  /** What this browser last settled with the folder (folder-sync.ts). */
+  base?: FolderBase;
+  /** The SHA-256 of a text, already worked out (writeFolder does it first). */
+  hashOf?: (text: string) => string;
+}
+
+interface CvPlan {
+  writes: ZipFile[];
+  /** The folder's current bytes of each whole file about to be written over, to copy into today's backup first. */
+  preserve: ZipFile[];
+  /** Copies left as they are: changed outside this browser since it last settled them, or not readable here. */
+  left: number;
+  /** Rows of applications.csv carried over exactly as written (a folder name the app can't use, or a repeat). */
+  keptAsWritten: number;
+  /** The base once every write is done. */
+  nextBase: FolderBase;
+  /** Which settled entry each write sets, so a write that can't be made leaves its entry as it was. */
+  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts'; folder: string }>;
+}
+
+const CV_PATH = /^(?:bank\.json|applications\.csv|applications\/[^/]+\/posting\.md)$/;
+const POST_PATH = (folder: string) => `applications/${folder}/posting.md`;
+const reviewed = (entry: AppApplication) => entry.needsReview.includes('bad-folder') || entry.needsReview.includes('shared-folder');
+
+/**
+ * Write, skip or leave one copy (FRD D24). The folder's copy is written over only
+ * when it is the one this browser last settled; anything else changed it, so it
+ * stays for the user to read and choose.
+ */
+function decide(folderText: string | undefined, appText: string, settled: string | undefined | null, hashOf: (text: string) => string): 'write' | 'skip' | 'leave' {
+  if (folderText === undefined) return 'write';
+  if (folderText === appText) return 'skip';
+  if (settled && hashOf(folderText) === settled) return 'write';
+  return 'leave';
+}
+
+/** The CV files a save writes, under the rule above. Everything is compared in the form the app writes. */
+function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): CvPlan {
+  const hashOf = cv.hashOf ?? ((text: string) => text);
+  const base = cv.base ?? emptyBase();
+  const nextBase: FolderBase = { bank: base.bank, rows: { ...base.rows }, posts: { ...base.posts } };
+  const plan: CvPlan = { writes: [], preserve: [], left: 0, keptAsWritten: 0, nextBase, sets: new Map() };
+  const raw = new Map(existing.filter((file) => CV_PATH.test(file.name)).map((file) => [file.name, file.data]));
+  const read = raw.size > 0 ? readBackupFiles([...raw].map(([name, bytes]) => ({ name, data: bytes }))) : null;
+  const folder = read?.ok ? read.incoming : null;
+
+  const put = (name: string, text: string, sets: CvPlan['sets'] extends Map<string, infer V> ? V : never) => {
+    const old = raw.get(name);
+    plan.writes.push({ name, data: encoder.encode(text) });
+    if (old) plan.preserve.push({ name, data: old });
+    plan.sets.set(name, sets);
+  };
+
+  // The posts: one per record, under a folder name the app makes.
+  const postsHere = new Map((folder?.postings ?? []).map(({ folder: name, posting }) => [name, writePostingMd(posting)]));
+  for (const record of cv.records ?? []) {
+    if (!isApplicationFolder(record.folder)) continue;
+    const path = POST_PATH(record.folder);
+    const appText = writePostingMd(record.posting);
+    // A posting.md that is there but couldn't be read is never written over.
+    if (raw.has(path) && !postsHere.has(record.folder)) {
+      plan.left += 1;
+      continue;
+    }
+    const choice = decide(postsHere.get(record.folder), appText, base.posts[record.folder], hashOf);
+    if (choice === 'leave') plan.left += 1;
+    else {
+      nextBase.posts[record.folder] = hashOf(appText);
+      if (choice === 'write') put(path, appText, { kind: 'posts', folder: record.folder });
+    }
+  }
+
+  // The bank, whole.
+  if (data.bank) {
+    const appText = writeBank(data.bank);
+    if (raw.has('bank.json') && (!folder || folder.bankProblem || !folder.bank)) plan.left += 1;
+    else {
+      const choice = decide(folder?.bank ? writeBank(folder.bank) : undefined, appText, base.bank, hashOf);
+      if (choice === 'leave') plan.left += 1;
+      else {
+        nextBase.bank = hashOf(appText);
+        if (choice === 'write') put('bank.json', appText, { kind: 'bank' });
+      }
+    }
+  }
+
+  // The rows, one by one, in the folder's order, then the app's new ones.
+  if (raw.has('applications.csv') && (!folder || folder.applicationsDamaged)) {
+    // A file the app can't read is never written over.
+    plan.left += 1;
+    return plan;
+  }
+  const mine = new Map<string, AppApplication>();
+  for (const entry of data.applications ?? []) if (!reviewed(entry) && !mine.has(entry.row.folder)) mine.set(entry.row.folder, entry);
+  const theirs = folder?.applications ?? [];
+  const out: AppApplication[] = [];
+  const done = new Set<string>();
+  for (const entry of theirs) {
+    if (reviewed(entry)) {
+      out.push(entry);
+      plan.keptAsWritten += 1;
+      continue;
+    }
+    const app = mine.get(entry.row.folder);
+    done.add(entry.row.folder);
+    if (!app) {
+      out.push(entry);
+      continue;
+    }
+    const appText = rowText(app);
+    const choice = decide(rowText(entry), appText, base.rows[entry.row.folder], hashOf);
+    if (choice === 'leave') {
+      out.push(entry);
+      plan.left += 1;
+      continue;
+    }
+    out.push(app);
+    nextBase.rows[entry.row.folder] = hashOf(appText);
+  }
+  for (const [name, app] of mine) {
+    if (done.has(name)) continue;
+    out.push(app);
+    nextBase.rows[name] = hashOf(rowText(app));
+  }
+  // The app's own rows marked for review go in only when the folder doesn't already carry them.
+  const carried = new Set(theirs.filter(reviewed).map(rowText));
+  for (const entry of data.applications ?? []) if (reviewed(entry) && !carried.has(rowText(entry))) out.push(entry);
+  if (out.length > 0) {
+    const text = writeApplicationsCsv(out);
+    const old = raw.get('applications.csv');
+    if (!old || decoder.decode(old) !== text) {
+      plan.writes.push({ name: 'applications.csv', data: encoder.encode(text) });
+      if (old) plan.preserve.push({ name: 'applications.csv', data: old });
+    }
+  }
+  return plan;
+}
+
+export function planFolderWrite(existing: readonly ZipFile[], data: AppData, cv: CvSave = {}): FolderPlan {
   const byName = new Map(existing.map((file) => [file.name, file.data]));
   const taken = new Set(existing.flatMap((file) => (file.name.startsWith('runs/') ? [file.name.slice(5)] : [])));
   const reports = new Map(existing.flatMap((file) => (file.name.startsWith('runs/') ? [[decoder.decode(file.data), file.name.slice(5)] as const] : [])));
@@ -156,15 +313,14 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData): Fo
     return { ...run, reportName: name };
   });
 
-  // The CV half's files aren't read from or written to a folder yet (FRD D24): with no bank, no applications
-  // and no records, the files and their format version are what they were before it.
-  const exported = backupFiles({ ...data, runs, bank: null, applications: [] });
+  const cvPlan = planCvFiles(existing, data, cv);
+  const exported = backupFiles({ ...data, runs }, cv.records ?? []);
   const file = (name: string) => exported.find((entry) => entry.name === name);
   let keptAsWritten = 0;
   let blockedRows = 0;
   let heldPeople = 0;
 
-  const writes: ZipFile[] = [...newReports];
+  const writes: ZipFile[] = [...newReports, ...cvPlan.writes];
   const leads = file('leads.csv');
   const oldLeads = byName.get('leads.csv');
   if (leads) {
@@ -188,7 +344,13 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData): Fo
   if (profile && !keepProfile) writes.push(profile);
 
   const extras = file('get-me-hired.json');
-  if (extras) writes.push(extras);
+  // The format version says what the folder holds after the save, CV files left in place included.
+  const leftCvFiles = existing.some((entry) => CV_PATH.test(entry.name));
+  if (extras && leftCvFiles && (JSON.parse(decoder.decode(extras.data)) as { format_version: number }).format_version < 2) {
+    const json = JSON.parse(decoder.decode(extras.data)) as Record<string, unknown>;
+    writes.push({ name: extras.name, data: encoder.encode(`${JSON.stringify({ ...json, format_version: 2 }, null, 2)}
+`) });
+  } else if (extras) writes.push(extras);
 
   return {
     // A file whose bytes wouldn't change isn't written at all.
@@ -199,6 +361,11 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData): Fo
     keptAsWritten,
     blockedRows,
     heldPeople,
+    preserve: cvPlan.preserve,
+    cvLeft: cvPlan.left,
+    cvKeptAsWritten: cvPlan.keptAsWritten,
+    nextBase: cvPlan.nextBase,
+    sets: cvPlan.sets,
   };
 }
 
@@ -215,6 +382,10 @@ export type WriteResult =
       blockedRows: number;
       heldPeople: number;
       backedUp: boolean;
+      /** CV copies left as they are: changed outside this browser, not readable, or there but never read (FRD D24). */
+      cvLeft: number;
+      /** What the folder base is now. Store it: the save is complete. */
+      nextBase: FolderBase;
     }
   | { ok: false; problem: WriteProblem; incoming: Incoming | null };
 
@@ -288,32 +459,123 @@ export async function pruneBackups(folder: WritableFolder, keep = KEEP_BACKUPS):
   return removed;
 }
 
+/** True when the path, folders included, is there. Nothing is made on the way. */
+async function existsAt(folder: WritableFolder, path: string): Promise<boolean> {
+  const parts = path.split('/');
+  const name = parts.pop() ?? path;
+  let dir = folder;
+  try {
+    for (const part of parts) dir = await dir.getDirectoryHandle(part);
+  } catch {
+    return false;
+  }
+  return exists(dir, name, 'file');
+}
+
+/** A file's bytes at a path, or null when it isn't there. */
+async function bytesAt(folder: WritableFolder, path: string): Promise<Uint8Array | null> {
+  const parts = path.split('/');
+  const name = parts.pop() ?? path;
+  try {
+    let dir = folder;
+    for (const part of parts) dir = await dir.getDirectoryHandle(part);
+    const file = await (await dir.getFileHandle(name)).getFile();
+    return new Uint8Array(await file.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Makes sure today's backup holds these exact bytes of a file before it is
+ * written over (FRD D24): under its own path when that is free or already holds
+ * them, otherwise beside it as <name>-<first 8 of its hash><ext>. Only inside
+ * .get-me-hired/backups/<day>/, so pruneBackups needs no change.
+ */
+async function preserveToday(folder: WritableFolder, day: string, file: ZipFile, hash: string): Promise<void> {
+  const backups = await (await folder.getDirectoryHandle(BACKUP_FOLDER, { create: true })).getDirectoryHandle('backups', { create: true });
+  const there = await bytesAt(backups, `${day}/${file.name}`);
+  if (there && same(there, file.data)) return;
+  if (!there) return writeOne(backups, `${day}/${file.name}`, file.data);
+  const dot = file.name.lastIndexOf('.');
+  const beside = `${file.name.slice(0, dot)}-${hash.slice(0, 8)}${file.name.slice(dot)}`;
+  const kept = await bytesAt(backups, `${day}/${beside}`);
+  if (kept && same(kept, file.data)) return;
+  if (!kept) return writeOne(backups, `${day}/${beside}`, file.data);
+  // Eight characters of the hash were taken by other bytes: the whole hash names these bytes and no others.
+  const full = `${day}/${file.name.slice(0, dot)}-${hash}${file.name.slice(dot)}`;
+  if (!(await bytesAt(backups, full))) await writeOne(backups, full, file.data);
+}
+
 /**
  * Saves the app's data to the folder: read, merge, back up, then write. Call it
  * only after the user clicked Save and the browser granted write access.
+ *
+ * `cv` carries this browser's application records and the folder base (FRD
+ * D24). The base it returns is to be stored only because the whole save is done.
  */
-export async function writeFolder(folder: WritableFolder, current: AppData, day: string): Promise<WriteResult> {
+export async function writeFolder(folder: WritableFolder, current: AppData, day: string, cv: { records?: readonly ApplicationRecord[]; base?: FolderBase } = {}): Promise<WriteResult> {
   const collected = await collectFolderFiles(folder);
   if (!collected.ok) return { ok: false, problem: collected.problem, incoming: null };
 
   let data = current;
   let incoming: Incoming | null = null;
   let summary: MergeSummary | null = null;
-  if (collected.files.some((file) => (TOP_FILES as readonly string[]).includes(file.name))) {
+  if (collected.files.some((file) => (TOP_FILES as readonly string[]).includes(file.name) || CV_PATH.test(file.name))) {
     const read = readBackupFiles(collected.files);
     // Never write over files the app can't read: they would be lost.
     if (!read.ok) return { ok: false, problem: read.problem, incoming: null };
-    const merged = mergeBackup(current, read.incoming, false);
+    // What only the folder holds comes in; this browser's copies are kept, and each one is written only by the rule in planCvFiles.
+    const merged = mergeBackup(current, read.incoming, false, false, { records: cv.records ?? [], replace: false });
     data = merged.data;
     incoming = read.incoming;
     summary = merged.summary;
   }
 
-  const plan = planFolderWrite(collected.files, data);
+  // The plan looks hashes up at once, so they are worked out first. A pass that asks for one not known yet is
+  // planned again with it; the texts are finite, so this ends, and the plan used is one made with every hash known.
+  let hashes: ReadonlyMap<string, string> = new Map();
+  let plan: FolderPlan | null = null;
+  while (!plan) {
+    const missing = new Set<string>();
+    const known = hashes;
+    const attempt = planFolderWrite(collected.files, data, {
+      ...cv,
+      hashOf: (text) => {
+        const found = known.get(text);
+        if (found === undefined) missing.add(text);
+        return found ?? '';
+      },
+    });
+    if (missing.size === 0) plan = attempt;
+    else hashes = new Map([...known, ...(await hashAll(missing))]);
+  }
+  const read = new Set(collected.files.map((file) => file.name));
+  const nextBase: FolderBase = { bank: plan.nextBase.bank, rows: { ...plan.nextBase.rows }, posts: { ...plan.nextBase.posts } };
+  const before = cv.base ?? emptyBase();
+  let cvLeft = plan.cvLeft;
+  let wrote = 0;
   let backedUp = false;
   try {
     if (plan.writes.length > 0 && collected.files.length > 0) backedUp = await backUp(folder, collected.files, day);
-    for (const file of plan.writes) await writeOne(folder, file.name, file.data);
+    // A whole file about to be written over is in today's backup first, so a hand edit made since that copy survives.
+    for (const file of plan.preserve) await preserveToday(folder, day, file, await sha256(file.data));
+    for (const file of plan.writes) {
+      // A file that is there but was never read (another case of a name, on a disk that ignores case) is never written over.
+      if (!read.has(file.name) && (await existsAt(folder, file.name))) {
+        cvLeft += 1;
+        const entry = plan.sets.get(file.name);
+        if (entry?.kind === 'bank') nextBase.bank = before.bank;
+        else if (entry) {
+          const was = before[entry.kind][entry.folder];
+          if (was === undefined) delete nextBase[entry.kind][entry.folder];
+          else nextBase[entry.kind][entry.folder] = was;
+        }
+        continue;
+      }
+      await writeOne(folder, file.name, file.data);
+      wrote += 1;
+    }
   } catch {
     return { ok: false, problem: 'write-failed', incoming };
   }
@@ -323,10 +585,12 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     ok: true,
     incoming,
     summary,
-    wrote: plan.writes.length,
-    keptAsWritten: plan.keptAsWritten,
+    wrote,
+    keptAsWritten: plan.keptAsWritten + plan.cvKeptAsWritten,
     blockedRows: plan.blockedRows,
     heldPeople: plan.heldPeople,
     backedUp,
+    cvLeft,
+    nextBase,
   };
 }

@@ -163,6 +163,9 @@ describe('application folders (FIX 2), on seeded random names', () => {
       const role = word();
       const first = applicationFolder('2026-11-30', company, role);
       expect(isApplicationFolder(first), `run ${run}: ${JSON.stringify([company, role])} → ${first}`).toBe(true);
+      // Never a name Windows refuses: it starts with a date, so it is no reserved name, and it never ends with a dot or a space.
+      expect(first).toMatch(/^\d{4}-\d{2}-\d{2}-[a-z0-9-]*[a-z0-9]$/);
+      expect(/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(first)).toBe(false);
       const taken = [first, `${first}-2`, `${first}-3`];
       const again = applicationFolder('2026-11-30', company, role, taken);
       expect(isApplicationFolder(again)).toBe(true);

@@ -1,4 +1,11 @@
+import { createHash } from 'node:crypto';
 import { sampleBank } from '@/fixtures/bank';
+import { APPLICATIONS_CSV_HEADER, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
+import { writeBank } from '@/core/bank';
+import { writePostingMd, type Posting } from '@/core/posting';
+import { readFolder } from './folder';
+import { baseAfterRead, rowText } from './folder-sync';
+import { emptyBase, type ApplicationRecord, type FolderBase } from './storage';
 import { describe, expect, it } from 'vitest';
 import { writeCsv } from '@/core/csv';
 import { rowToLead } from '@/core/lead-row';
@@ -7,7 +14,7 @@ import { emptyProfile, writeProfileMd } from '@/core/profile';
 import { buildSampleFinds } from '@/core/sample-leads';
 import { parseCsv } from '@/core/csv';
 import { backupFiles } from './backup';
-import { emptyData, FORMAT_VERSION, type AppData, type RunRecord } from './data';
+import { emptyData, FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
 import { BACKUP_FOLDER, planFolderWrite, pruneBackups, writeFolder, type WritableFolder } from './folder-write';
 
 const NOW = new Date('2026-11-15T12:00:00Z');
@@ -19,14 +26,27 @@ const dec = (bytes: Uint8Array | undefined) => (bytes ? new TextDecoder().decode
  * An in-memory folder that can be written. Every change is logged in order,
  * and a write can be made to fail when its new copy is closed.
  */
-function memFolder(files: Map<string, Uint8Array>, options: { failOn?: string } = {}) {
+function memFolder(files: Map<string, Uint8Array>, options: { failOn?: string; caseless?: boolean } = {}) {
   const log: string[] = [];
   const dirs = new Set<string>();
+  // With `caseless`, names are matched the way a disk that ignores case matches them.
+  const resolve = (path: string) => {
+    if (!options.caseless) return path;
+    const lower = path.toLowerCase();
+    for (const key of [...files.keys(), ...dirs]) {
+      const parts = key.split('/');
+      for (let at = parts.length; at > 0; at--) {
+        const prefix = parts.slice(0, at).join('/');
+        if (prefix.toLowerCase() === lower) return prefix;
+      }
+    }
+    return path;
+  };
   const isDir = (path: string) => dirs.has(path) || [...files.keys()].some((name) => name.startsWith(`${path}/`));
   const make = (prefix: string, name: string): WritableFolder => ({
     name,
     async getFileHandle(child, opts) {
-      const path = `${prefix}${child}`;
+      const path = resolve(`${prefix}${child}`);
       if (isDir(path)) throw new DOMException('a folder', 'TypeMismatchError');
       if (!files.has(path)) {
         if (!opts?.create) throw new DOMException('missing', 'NotFoundError');
@@ -57,7 +77,7 @@ function memFolder(files: Map<string, Uint8Array>, options: { failOn?: string } 
       };
     },
     async getDirectoryHandle(child, opts) {
-      const path = `${prefix}${child}`;
+      const path = resolve(`${prefix}${child}`);
       if (!isDir(path)) {
         if (!opts?.create) throw new DOMException('missing', 'NotFoundError');
         dirs.add(path);
@@ -131,15 +151,6 @@ describe('planning a save to a linked folder (FR-9.3)', () => {
     expect(new Map(plan.writes.map((file) => [file.name, dec(file.data)]))).toEqual(new Map(exported.map((file) => [file.name, dec(file.data)])));
     expect(plan.writes.map((file) => dec(file.data)).join('')).not.toContain('Sample Only Co');
     expect(plan.writes.map((file) => file.name).sort()).toEqual(['get-me-hired.json', 'leads.csv', 'profile.md']);
-  });
-
-  it('leaves the fact bank and the applications out of a folder, at format version 1, until the folder reads them back (FRD D24)', () => {
-    const plain = planFolderWrite([], appData());
-    const withBank = planFolderWrite([], { ...appData(), bank: sampleBank(), applications: [{ row: { folder: '2026-11-30-acme-x' } as never, extraFields: [], needsReview: [] }] });
-    expect(withBank.writes.map((file) => file.name)).toEqual(plain.writes.map((file) => file.name));
-    expect(new Map(withBank.writes.map((file) => [file.name, dec(file.data)]))).toEqual(new Map(plain.writes.map((file) => [file.name, dec(file.data)])));
-    const json = JSON.parse(dec(withBank.writes.find((file) => file.name === 'get-me-hired.json')?.data) ?? '{}') as { format_version: number };
-    expect(json.format_version).toBe(1);
   });
 
   it('never overwrites a report: a different one with the same name gets the next free name', () => {
@@ -385,5 +396,203 @@ describe('keeping the backups small (FR-9.3)', () => {
     const plain = await writeFolder(untouched.folder, { ...emptyData(), leads: [lead] }, DAY);
     if (!plain.ok) throw new Error(plain.problem);
     expect(plain.heldPeople).toBe(0);
+  });
+});
+
+describe('the CV files in a linked folder (FR-9.8, FRD D24)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const blank = Object.fromEntries(APPLICATIONS_CSV_HEADER.map((name) => [name, ''])) as ApplicationRow;
+  const app = (change: Partial<ApplicationRow> = {}): AppApplication => ({
+    row: { ...blank, created_on: '2026-11-30', company: 'Acme', role: 'Frontend engineer', status: 'draft', folder: FOLDER, ...change },
+    extraFields: [],
+    needsReview: [],
+  });
+  const post = (text: string, changed?: Posting['changed']): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text, ...(changed ? { changed } : {}) });
+  const record = (text: string, changed?: Posting['changed']): ApplicationRecord => ({ folder: FOLDER, posting: post(text, changed), writtenAt: 1 });
+  const POST_PATH = `applications/${FOLDER}/posting.md`;
+  const rowFile = (...apps: AppApplication[]) => enc(writeApplicationsCsv(apps));
+  const base = (change: Partial<FolderBase> = {}): FolderBase => ({ ...emptyBase(), ...change });
+  const cvData = (change: Partial<AppData> = {}) => appData({ applications: [app()], bank: sampleBank(), ...change });
+
+  it('writes every CV file into an empty folder, as the export writes them, at format version 2', () => {
+    const records = [record('We are hiring a frontend engineer.')];
+    const plan = planFolderWrite([], cvData(), { records, hashOf: hash });
+    const exported = new Map(backupFiles(cvData(), records).map((file) => [file.name, dec(file.data)]));
+    for (const name of [POST_PATH, 'bank.json', 'applications.csv']) expect(dec(plan.writes.find((file) => file.name === name)?.data)).toBe(exported.get(name));
+    expect(JSON.parse(dec(plan.writes.find((file) => file.name === 'get-me-hired.json')?.data) ?? '{}')).toMatchObject({ format_version: 2 });
+    expect(plan.nextBase).toEqual({ bank: hash(writeBank(sampleBank())), rows: { [FOLDER]: hash(rowText(app())) }, posts: { [FOLDER]: hash(writePostingMd(post('We are hiring a frontend engineer.'))) } });
+  });
+
+  describe('bank.json, written only over the copy this browser last settled', () => {
+    const theirs = { ...sampleBank(), headlines: ['Edited by hand'] };
+    const folderWith = (bank: typeof theirs) => [{ name: 'bank.json', data: enc(writeBank(bank)) }];
+
+    it('skips a copy that is already the same, and settles it', () => {
+      const plan = planFolderWrite(folderWith(sampleBank()), cvData(), { hashOf: hash });
+      expect(plan.writes.map((file) => file.name)).not.toContain('bank.json');
+      expect(plan.nextBase.bank).toBe(hash(writeBank(sampleBank())));
+    });
+
+    it('writes over the copy it last settled, and keeps its bytes for today\'s backup', () => {
+      const plan = planFolderWrite(folderWith(theirs), cvData(), { base: base({ bank: hash(writeBank(theirs)) }), hashOf: hash });
+      expect(plan.writes.map((file) => file.name)).toContain('bank.json');
+      expect(plan.preserve.map((file) => [file.name, dec(file.data)])).toContainEqual(['bank.json', writeBank(theirs)]);
+    });
+
+    it('leaves a copy changed since it was settled, and counts it', () => {
+      const plan = planFolderWrite(folderWith(theirs), cvData(), { base: base({ bank: hash(writeBank(sampleBank())) }), hashOf: hash });
+      expect(plan.writes.map((file) => file.name)).not.toContain('bank.json');
+      expect(plan.cvLeft).toBe(1);
+    });
+
+    it('leaves a bank.json it can\'t read, and never writes over it', () => {
+      const plan = planFolderWrite([{ name: 'bank.json', data: enc('{ broken') }], cvData(), { base: base(), hashOf: hash });
+      expect(plan.writes.map((file) => file.name)).not.toContain('bank.json');
+      expect(plan.cvLeft).toBe(1);
+    });
+  });
+
+  describe('application rows, one by one (FIX 1)', () => {
+    it('keeps a status another browser saved, when this browser never read it, and counts it', async () => {
+      // The desktop marked it applied and saved; this laptop still has it as draft, as it last settled.
+      const files = new Map<string, Uint8Array>([['applications.csv', rowFile(app({ status: 'applied', applied_on: '2026-11-30' }))]]);
+      const { folder } = memFolder(files);
+      const result = await writeFolder(folder, cvData({ bank: null }), DAY, { base: base({ rows: { [FOLDER]: hash(rowText(app())) } }) });
+      if (!result.ok) throw new Error(result.problem);
+      expect(dec(files.get('applications.csv'))).toContain('applied');
+      expect(result.cvLeft).toBe(1);
+    });
+
+    it('writes this browser\'s change over a row unchanged since it was settled', async () => {
+      const files = new Map<string, Uint8Array>([['applications.csv', rowFile(app())]]);
+      const { folder } = memFolder(files);
+      const mine = cvData({ bank: null, applications: [app({ status: 'ready' })] });
+      const result = await writeFolder(folder, mine, DAY, { base: base({ rows: { [FOLDER]: hash(rowText(app())) } }) });
+      if (!result.ok) throw new Error(result.problem);
+      expect(dec(files.get('applications.csv'))).toBe(writeApplicationsCsv([app({ status: 'ready' })]));
+      expect(result.nextBase.rows[FOLDER]).toBe(hash(rowText(app({ status: 'ready' }))));
+    });
+
+    it('carries rows it can\'t use exactly as written', () => {
+      const odd = { ...app({ folder: '../odd' }), needsReview: [] };
+      const plan = planFolderWrite([{ name: 'applications.csv', data: rowFile(odd, app()) }], cvData({ bank: null }), { hashOf: hash });
+      const written = plan.writes.find((file) => file.name === 'applications.csv');
+      expect(written === undefined || dec(written.data)?.includes('../odd')).toBe(true);
+      expect(plan.cvKeptAsWritten).toBe(1);
+    });
+
+    it('never writes over an applications.csv it can\'t read', () => {
+      const plan = planFolderWrite([{ name: 'applications.csv', data: enc('not,the,header\n') }], cvData({ bank: null }), { hashOf: hash });
+      expect(plan.writes.map((file) => file.name)).not.toContain('applications.csv');
+      expect(plan.cvLeft).toBe(1);
+    });
+  });
+
+  describe('posts (FIX 1)', () => {
+    const original = post('Contact Jane at jane@acme.example or Bo at bo@acme.example.');
+    const settled = base({ posts: { [FOLDER]: hash(writePostingMd(original)) } });
+
+    it('leaves a post another browser changed, even with the same changed count, and counts it', () => {
+      const theirs = post('Contact (removed) at (removed) or Bo at bo@acme.example.', { count: 1, on: '2026-11-30' });
+      const mine = record('Contact Jane at jane@acme.example or (removed) at (removed).', { count: 1, on: '2026-11-30' });
+      const plan = planFolderWrite([{ name: POST_PATH, data: enc(writePostingMd(theirs)) }], cvData({ bank: null }), { records: [mine], base: settled, hashOf: hash });
+      expect(plan.writes.map((file) => file.name)).not.toContain(POST_PATH);
+      expect(plan.cvLeft).toBe(1);
+    });
+
+    it('writes an erasure over a post unchanged since it was settled', () => {
+      const mine = record('Contact Jane at jane@acme.example or (removed) at (removed).', { count: 1, on: '2026-12-01' });
+      const plan = planFolderWrite([{ name: POST_PATH, data: enc(writePostingMd(original)) }], cvData({ bank: null }), { records: [mine], base: settled, hashOf: hash });
+      expect(dec(plan.writes.find((file) => file.name === POST_PATH)?.data)).toBe(writePostingMd(mine.posting));
+      expect(plan.preserve.map((file) => file.name)).toContain(POST_PATH);
+    });
+
+    it('never writes over a posting.md it can\'t read', () => {
+      const plan = planFolderWrite([{ name: POST_PATH, data: enc('no header at all') }], cvData({ bank: null }), { records: [record('Mine.')], base: settled, hashOf: hash });
+      expect(plan.writes.map((file) => file.name)).not.toContain(POST_PATH);
+      expect(plan.cvLeft).toBe(1);
+    });
+
+    it('never writes a post that is there but was never read: a name in another case, on a disk that ignores case', async () => {
+      const upper = 'applications/2026-11-30-ACME-frontend-engineer/posting.md';
+      const files = new Map<string, Uint8Array>([[upper, enc(writePostingMd(post('Written by hand.')))]]);
+      const { folder } = memFolder(files, { caseless: true });
+      const result = await writeFolder(folder, cvData({ bank: null }), DAY, { records: [record('Mine.')] });
+      if (!result.ok) throw new Error(result.problem);
+      expect(dec(files.get(upper))).toBe(writePostingMd(post('Written by hand.')));
+      expect(result.cvLeft).toBeGreaterThanOrEqual(1);
+      expect(result.nextBase.posts[FOLDER]).toBeUndefined();
+    });
+  });
+
+  it('Read, keep yours, then Save: writes what the user kept', async () => {
+    const theirs = { ...sampleBank(), headlines: ['Edited by hand'] };
+    const files = new Map<string, Uint8Array>([['bank.json', enc(writeBank(theirs))]]);
+    const { folder } = memFolder(files);
+    const read = await readFolder(folder);
+    if (!read.ok) throw new Error(read.problem);
+    const settledBase = await baseAfterRead(read.incoming, emptyBase());
+    const result = await writeFolder(folder, cvData({ applications: [] }), DAY, { base: settledBase });
+    if (!result.ok) throw new Error(result.problem);
+    expect(dec(files.get('bank.json'))).toBe(writeBank(sampleBank()));
+  });
+
+  describe('a copy in today\'s backup before any whole file is written over (FIX 2)', () => {
+    const v = (headline: string) => ({ ...sampleBank(), headlines: [headline] });
+    const settle = (bank: ReturnType<typeof v>) => base({ bank: hash(writeBank(bank)) });
+
+    it('keeps a hand edit made after the day\'s first copy, and a second one the same day', async () => {
+      const files = new Map<string, Uint8Array>([['bank.json', enc(writeBank(v('09:00')))]]);
+      const { folder } = memFolder(files);
+      // 09:00: the first save of the day copies the folder as it was.
+      await writeFolder(folder, cvData({ applications: [], bank: v('App A') }), DAY, { base: settle(v('09:00')) });
+      // 10:00: an edit by hand; 11:00: Read, keep mine; 11:05: Save.
+      files.set('bank.json', enc(writeBank(v('10:00'))));
+      const first = await writeFolder(folder, cvData({ applications: [], bank: v('App B') }), DAY, { base: settle(v('10:00')) });
+      if (!first.ok) throw new Error(first.problem);
+      // 12:00: another edit by hand, kept the same way.
+      files.set('bank.json', enc(writeBank(v('12:00'))));
+      await writeFolder(folder, cvData({ applications: [], bank: v('App C') }), DAY, { base: settle(v('12:00')) });
+      const kept = [...files].filter(([name]) => name.startsWith(`${BACKUP_FOLDER}/backups/${DAY}/bank`)).map(([, data]) => dec(data));
+      expect(kept).toContain(writeBank(v('09:00')));
+      expect(kept).toContain(writeBank(v('10:00')));
+      expect(kept).toContain(writeBank(v('12:00')));
+      expect(dec(files.get('bank.json'))).toBe(writeBank(v('App C')));
+    });
+
+    it('copies nothing more when today\'s backup already holds those bytes', async () => {
+      const files = new Map<string, Uint8Array>([['bank.json', enc(writeBank(v('09:00')))]]);
+      const { folder } = memFolder(files);
+      await writeFolder(folder, cvData({ applications: [], bank: v('App A') }), DAY, { base: settle(v('09:00')) });
+      const before = [...files.keys()].filter((name) => name.startsWith(`${BACKUP_FOLDER}/`)).sort();
+      expect(before.filter((name) => /bank-[0-9a-f]{8}\.json$/.test(name))).toEqual([]);
+      expect(dec(files.get(`${BACKUP_FOLDER}/backups/${DAY}/bank.json`))).toBe(writeBank(v('09:00')));
+    });
+  });
+
+  it('daily copies hold the CV files the folder had', async () => {
+    const files = new Map<string, Uint8Array>([
+      ['bank.json', enc(writeBank(sampleBank()))],
+      ['applications.csv', rowFile(app())],
+      [POST_PATH, enc(writePostingMd(post('A post.')))],
+    ]);
+    const { folder } = memFolder(files);
+    await writeFolder(folder, cvData({ applications: [app({ status: 'ready' })] }), DAY, { records: [record('A post.')], base: base({ rows: { [FOLDER]: hash(rowText(app())) } }) });
+    for (const name of ['bank.json', 'applications.csv', POST_PATH]) expect(files.has(`${BACKUP_FOLDER}/backups/${DAY}/${name}`), name).toBe(true);
+  });
+
+  it('a save cut short, then a change here, ends with the post left as it is and counted', async () => {
+    const files = new Map<string, Uint8Array>([[POST_PATH, enc(writePostingMd(post('Original post.')))]]);
+    const settled = base({ posts: { [FOLDER]: hash(writePostingMd(post('Original post.'))) } });
+    const failing = memFolder(files, { failOn: 'get-me-hired.json' });
+    const cut = await writeFolder(failing.folder, cvData({ bank: null, applications: [] }), DAY, { records: [record('First change.')], base: settled });
+    expect(cut.ok).toBe(false);
+    // The base was not stored; the post now holds the first change. A second change, then Save.
+    const { folder } = memFolder(files);
+    const second = await writeFolder(folder, cvData({ bank: null, applications: [] }), DAY, { records: [record('Second change.')], base: settled });
+    if (!second.ok) throw new Error(second.problem);
+    expect(dec(files.get(POST_PATH))).toBe(writePostingMd(post('First change.')));
+    expect(second.cvLeft).toBe(1);
   });
 });

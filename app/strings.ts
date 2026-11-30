@@ -1038,6 +1038,9 @@ export const strings = {
       saving: 'Saving to the folder…',
       writeDenied: 'The browser didn’t allow saving to this folder, so nothing was saved.',
       nothingToSave: 'Your folder already has everything here. Nothing was changed.',
+      nothingWritten: 'Nothing was written to your folder.',
+      cvLeft: (count: number) =>
+        `${plural(count, 'CV file or row in your folder was', 'CV files or rows in your folder were')} changed outside this browser, or couldn’t be read, so ${count === 1 ? 'it was' : 'they were'} left as ${count === 1 ? 'it is' : 'they are'}. ${count === 1 ? 'It' : 'They'} may still hold details of a person you deleted here. Read the folder to choose which to keep.`,
       mergeNotSaved: 'Your folder was saved, but what it held couldn’t be brought into this browser: another tab saved at the same moment. Read the folder again.',
       saved: (files: number, backupDay: string | null, kept: number, blocked: number, added: number, heldPeople: number) =>
         [
@@ -1065,6 +1068,7 @@ export const strings = {
       failed: 'The folder couldn’t be linked. Try again.',
       confirmTitle: 'Bring in the files from your folder?',
       replaceProfile: 'Replace my profile with the one in the folder',
+      keepNote: 'Where you keep yours, the next Save writes yours into the folder, over the copy there.',
       problems: {
         'not-backup': 'This folder has none of the skill’s files (profile.md, leads.csv or get-me-hired.json).',
         newer: 'This folder was written by a newer version of Get Me Hired. Update the app first.',

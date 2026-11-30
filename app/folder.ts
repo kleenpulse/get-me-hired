@@ -9,7 +9,16 @@
 //
 // Only the exact paths the skill uses are read, and no other subfolder is
 // opened. Files are capped like ZIP entries are.
+//
+// The CV half's files (FRD D24): bank.json and applications.csv at the top, and
+// under applications/ only the posting.md of a directory whose listed name
+// passes isApplicationFolder, one level down. A name that fails it, a plain
+// file there, and every other file inside a known directory are never opened.
+// isApplicationFolder names start with a date and hold only lower-case letters,
+// digits and dashes, so none is a name Windows refuses (CON, NUL, COM1 and the
+// like) or ends with a dot or a space.
 
+import { isApplicationFolder } from '@/core/applications';
 import { ZIP_LIMITS, type ZipFile } from '@/core/zip';
 import type { ReadResult } from './backup';
 
@@ -35,6 +44,10 @@ export interface LinkedFolder extends FolderHandle {
 }
 
 export const TOP_FILES = ['profile.md', 'leads.csv', 'get-me-hired.json'] as const;
+/** The CV half's files at the top of the folder. */
+export const CV_TOP_FILES = ['bank.json', 'applications.csv'] as const;
+export const APPLICATIONS_DIR = 'applications';
+export const POSTING_FILE = 'posting.md';
 export const RUN_FILE = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 /**
  * How many entries of runs/ are looked at in all, reports or not, before the
@@ -85,7 +98,7 @@ export async function collectFolderFiles(folder: FolderHandle): Promise<Collecte
     files.push({ name, data });
   };
   try {
-    for (const name of TOP_FILES) add(name, await readOne(folder.getFileHandle(name)));
+    for (const name of [...TOP_FILES, ...CV_TOP_FILES]) add(name, await readOne(folder.getFileHandle(name)));
 
     let runs: FolderHandle | null = null;
     try {
@@ -105,6 +118,27 @@ export async function collectFolderFiles(folder: FolderHandle): Promise<Collecte
         count += 1;
         if (count > ZIP_LIMITS.entries) throw new FolderTooBig();
         add(`runs/${entry.name}`, await readOne(runs.getFileHandle(entry.name)));
+      }
+    }
+
+    let applications: FolderHandle | null = null;
+    try {
+      applications = await folder.getDirectoryHandle(APPLICATIONS_DIR);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+    if (applications) {
+      let count = 0;
+      let seen = 0;
+      for await (const entry of applications.values()) {
+        seen += 1;
+        if (seen > RUNS_SCAN_LIMIT) throw new FolderTooBig();
+        // Only a directory named the way the app names one, and only its posting.md.
+        if (entry.kind !== 'directory' || !isApplicationFolder(entry.name)) continue;
+        count += 1;
+        if (count > ZIP_LIMITS.entries) throw new FolderTooBig();
+        const dir = await applications.getDirectoryHandle(entry.name);
+        add(`${APPLICATIONS_DIR}/${entry.name}/${POSTING_FILE}`, await readOne(dir.getFileHandle(POSTING_FILE)));
       }
     }
   } catch (error) {
