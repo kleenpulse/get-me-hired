@@ -256,7 +256,7 @@ describe('a brief loses the person too, and every quote is checked again (FRD D2
       };
       const byName = next() < 0.5;
       const post = scrubPosting(raw(text), person, byName, '2026-12-01');
-      const out = scrubBrief(brief, person, byName, post.text, { skills: [] });
+      const out = scrubBrief(brief, person, byName, post.text, { skills: [], facts: [] });
       for (const item of [...out.requirements, ...out.knockouts]) {
         const texts = 'label' in item ? [item.quote, item.label] : [item.quote];
         for (const value of texts) {
@@ -270,11 +270,11 @@ describe('a brief loses the person too, and every quote is checked again (FRD D2
 
   it('marks a quote that no longer matches, and never drops it', () => {
     const post = scrubPosting(raw('Write to Jane Doe about React.'), person, true, '2026-12-01');
-    const out = scrubBrief({ requirements: [{ id: 'q1', kind: 'must', label: 'React', quote: 'Jane Doe about React', skills: [] }], knockouts: [] }, person, true, post.text, { skills: [] });
+    const out = scrubBrief({ requirements: [{ id: 'q1', kind: 'must', label: 'React', quote: 'Jane Doe about React', skills: [] }], knockouts: [] }, person, true, post.text, { skills: [], facts: [] });
     expect(out.requirements).toHaveLength(1);
     expect(out.requirements[0]?.quote).toBe('(removed) about React');
     expect(out.requirements[0]?.needsReview).toBeUndefined();
-    const lost = scrubBrief({ requirements: [{ id: 'q1', kind: 'must', label: 'x', quote: 'Write to Jane', skills: [] }], knockouts: [] }, person, true, post.text, { skills: [] });
+    const lost = scrubBrief({ requirements: [{ id: 'q1', kind: 'must', label: 'x', quote: 'Write to Jane', skills: [] }], knockouts: [] }, person, true, post.text, { skills: [], facts: [] });
     expect(lost.requirements[0]).toMatchObject({ quote: 'Write to Jane', needsReview: true });
   });
 });
@@ -295,7 +295,7 @@ describe('every string a brief stores loses the person, fields this app does not
       requirements: [{ ...known.requirements[0]!, note: 'ask jane@acme.example (Jane Doe)', nested: { list: ['JANE@ACME.EXAMPLE'] } }],
       knockouts: [{ ...known.knockouts[0]!, contact: 'Jane Doe' }],
     } as unknown as Brief;
-    const out = scrubBrief(withExtras, person, true, post.text, { skills: [] });
+    const out = scrubBrief(withExtras, person, true, post.text, { skills: [], facts: [] });
     const written = writeBrief(out);
     expect(holdsAddress(written, person.addresses)).toBe(false);
     expect(namesPerson(written, person.name)).toBe(false);
@@ -316,7 +316,7 @@ describe('every string a brief stores loses the person, fields this app does not
         note: `${pick()} ${pick()}`,
       } as unknown as Brief;
       const post = scrubPosting(raw(text), person, true, '2026-12-01');
-      const written = writeBrief(scrubBrief(brief, person, true, post.text, { skills: [] }));
+      const written = writeBrief(scrubBrief(brief, person, true, post.text, { skills: [], facts: [] }));
       expect(holdsAddress(written, person.addresses), `run ${run}`).toBe(false);
       expect(namesPerson(written, person.name), `run ${run}: ${written}`).toBe(false);
     }
@@ -336,7 +336,7 @@ describe('a person named like the fields or values of a brief (FIX)', () => {
     it(`never throws, reads back, and keeps ids and kinds, for a person named "${name}"`, () => {
       const person = { name, addresses: [] };
       const post = scrubPosting(raw('We need 3 years of React and overlap 4 hours.'), person, true, '2026-12-01');
-      const out = scrubBrief(brief, person, true, post.text, { skills: [{ name: 'React', aliases: [], group: 'framework', factIds: [] }] });
+      const out = scrubBrief(brief, person, true, post.text, { skills: [{ name: 'React', aliases: [], group: 'framework', factIds: [] }], facts: [] });
       const read = readBrief(writeBrief(out));
       expect(read.kind, writeBrief(out)).toBe('ok');
       expect(out.requirements[0]?.id).toBe('q1');
@@ -365,7 +365,7 @@ describe('a person named like the fields or values of a brief (FIX)', () => {
       const valid = readBrief(JSON.stringify({ ...input, version: 1 })).kind === 'ok';
       if (!valid) continue;
       const post = scrubPosting(raw(text), person, true, '2026-12-01');
-      const out = scrubBrief(input, person, true, post.text, { skills: [] });
+      const out = scrubBrief(input, person, true, post.text, { skills: [], facts: [] });
       const written = writeBrief(out);
       expect(readBrief(written).kind, `run ${run}: ${name}: ${written}`).toBe('ok');
       expect(holdsAddress(written, person.addresses), `run ${run}`).toBe(false);
@@ -377,4 +377,23 @@ describe('a person named like the fields or values of a brief (FIX)', () => {
       for (const knockout of out.knockouts) expect(namesPerson(knockout.quote, name), `run ${run}: ${name}`).toBe(false);
     }
   });
+});
+
+describe('the scrub leaves evidence and readings as they are (ids and enums, no words)', () => {
+  const raw = (text: string): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text });
+  for (const name of ['evidence', 'backed', 'f_1', 'reading', 'fine', 'strength']) {
+    it(`for a person named "${name}"`, () => {
+      const brief: Brief = {
+        requirements: [{ id: 'q1', kind: 'must', label: 'React', quote: '3 years of React', skills: [] }],
+        knockouts: [{ kind: 'place', quote: 'US only', reading: 'fine' }],
+        evidence: [{ requirementId: 'q1', factIds: ['f_1'], strength: 'backed' }],
+      };
+      const bank = { skills: [], facts: [{ id: 'f_1', parent: 'r', text: 'x', skills: [], numbers: [], from: { kind: 'self', ref: '' }, flags: {}, order: 0 }] } as unknown as Parameters<typeof scrubBrief>[4];
+      const post = scrubPosting(raw('We need 3 years of React. US only.'), { name, addresses: [] }, true, '2026-12-01');
+      const out = scrubBrief(brief, { name, addresses: [] }, true, post.text, bank);
+      expect(out.evidence).toEqual(brief.evidence);
+      expect(out.knockouts[0]?.reading).toBe('fine');
+      expect(readBrief(writeBrief(out)).kind).toBe('ok');
+    });
+  }
 });

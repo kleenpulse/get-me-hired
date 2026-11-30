@@ -74,7 +74,7 @@ describe('the backup (FR-9.2, AC-9.2)', () => {
     expect(restored.leads).toEqual(data.leads.filter((lead) => !lead.sample));
     expect(restored.profile).toEqual(data.profile);
     expect(restored.runs).toEqual(data.runs.filter((run) => !run.sample));
-    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0, bank: 'none', applications: { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, marked: 0 } });
+    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0, bank: 'none', applications: { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, marked: 0, reset: 0 } });
   });
 
   it("writes the skill's files, with the leads.csv header exactly as FRD §11.2 says", async () => {
@@ -693,5 +693,30 @@ describe('briefs in the backup (FR-9.8, FRD D24)', () => {
     const merged = mergeBackup(withReact, read.incoming, false);
     expect(merged.records.create?.map((record) => [record.folder, record.brief])).toEqual([['2026-11-29-other-co-role', undefined]]);
     expect(merged.summary.applications.refused).toBe(2);
+  });
+});
+
+describe('evidence in a backup (FRD D24)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const POST: Posting = { link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text: 'We need 3+ years of React.' };
+  const req = { id: 'q1', kind: 'must' as const, label: '3+ years of React', quote: '3+ years of React', skills: [] };
+  const bankWith = (ids: string[]) => ({ ...emptyData(), bank: { ...sampleBank(), facts: ids.map((id, order) => ({ id, parent: sampleBank().roles[0]!.id, text: `Fact ${id}.`, skills: [], numbers: [], from: { kind: 'self' as const, ref: '' }, flags: {}, order })), summaries: [], skills: [] } });
+
+  it('keeps the strengths of your own backup when every link still resolves', async () => {
+    const brief: Brief = { requirements: [req], knockouts: [], evidence: [{ requirementId: 'q1', factIds: ['f_a'], strength: 'backed' }] };
+    const read = await readBackup(backupZip(bankWith(['f_a']), NOW, [{ folder: FOLDER, posting: POST, brief, writtenAt: 1 }]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const merged = mergeBackup(emptyData(), read.incoming, false);
+    expect(merged.records.create?.[0]?.brief?.evidence).toEqual(brief.evidence);
+    expect(merged.summary.applications.reset).toBe(0);
+  });
+
+  it('drops a forged link to a fact the bank lacks, and the strength comes in undecided, counted', async () => {
+    const brief: Brief = { requirements: [req], knockouts: [], evidence: [{ requirementId: 'q1', factIds: ['f_999'], strength: 'backed' }] };
+    const read = await readBackup(backupZip(bankWith(['f_a']), NOW, [{ folder: FOLDER, posting: POST, brief, writtenAt: 1 }]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const merged = mergeBackup(emptyData(), read.incoming, false);
+    expect(merged.records.create?.[0]?.brief?.evidence).toEqual([{ requirementId: 'q1', factIds: [], strength: null }]);
+    expect(merged.summary.applications.reset).toBe(1);
   });
 });
