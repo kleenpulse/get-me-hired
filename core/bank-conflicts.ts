@@ -29,9 +29,15 @@
 //     not) is tied to a role only when exactly one role at that employer is in
 //     play, from the bank or from titled claims. Otherwise it is untied: no
 //     conflict is raised from it, and it is returned apart, for a screen to show.
-//   - Two roles the bank already holds are never in conflict with each other.
-//     When the bank holds two with the same employer and title, a new claim
-//     about them can't be tied to one, so it is untied too.
+//   - Two things the bank already holds are never in conflict with each other,
+//     whatever their kind. When two bank roles share an employer and title, or
+//     two bank projects a name, no conflict is raised for them, and a new claim
+//     about them can't be tied to one, so it is untied too. A bank claim is never
+//     re-tied: a bank role with no title stays its own role, and counts as one
+//     in play.
+//   - Two claims with no title that disagree about an employer with no titled
+//     role in play are both untied: their disagreement is shown apart, not as a
+//     conflict.
 //   - Options keep the order their values first appear in the claims given, and
 //     conflicts the order their subjects first appear.
 
@@ -83,58 +89,60 @@ function valueKey(value: ClaimValue): string {
 
 export interface ConflictReport {
   conflicts: Conflict[];
-  /** Role claims that name no title and can't be tied to one role: never a conflict, shown apart. */
+  /** Claims that can't be tied to one thing: a role claim with no title and two or more roles in play, or a claim about two things the bank holds under one name. Never a conflict, shown apart. */
   untied: Claim[];
 }
 
 /** Where claims about the same thing differ (see the top of this file). Claims that agree make no conflict. Nothing is chosen. */
 export function findConflicts(claims: readonly Claim[]): ConflictReport {
-  // The roles in play at each employer, by title, and how many bank roles hold each.
-  const titles = new Map<string, Map<string, string>>();
-  const bankRoles = new Map<string, Set<string>>();
+  // The roles in play at each employer, by title. A bank role with no title is one too, under "".
+  const roles = new Map<string, Map<string, string>>();
   for (const claim of claims) {
-    if (claim.subject.kind !== 'role' || !titleOf(claim.subject)) continue;
+    if (claim.subject.kind !== 'role') continue;
+    const title = titleOf(claim.subject);
+    if (!title && claim.source.kind !== 'bank') continue;
     const employer = sameName(claim.subject.employer);
-    const byTitle = titles.get(employer) ?? new Map<string, string>();
-    byTitle.set(sameName(titleOf(claim.subject)), titleOf(claim.subject));
-    titles.set(employer, byTitle);
-    if (claim.source.kind === 'bank') {
-      const key = subjectKey(claim.subject);
-      bankRoles.set(key, (bankRoles.get(key) ?? new Set()).add(claim.source.ref));
-    }
+    const byTitle = roles.get(employer) ?? new Map<string, string>();
+    byTitle.set(sameName(title), title);
+    roles.set(employer, byTitle);
   }
-  const ambiguous = (key: string) => (bankRoles.get(key)?.size ?? 0) > 1;
 
   const untied: Claim[] = [];
-  const groups = new Map<string, Conflict>();
+  const groups = new Map<string, { conflict: Conflict; originals: Claim[] }>();
   for (const original of claims) {
     let claim = original;
-    if (claim.subject.kind === 'role' && !titleOf(claim.subject)) {
-      const byTitle = titles.get(sameName(claim.subject.employer));
-      const only = byTitle && byTitle.size === 1 ? [...byTitle.values()][0] : undefined;
-      if (only === undefined) {
+    // A claim from outside the bank that names no title is tied only to the one role in play. A bank claim is never re-tied.
+    if (claim.subject.kind === 'role' && !titleOf(claim.subject) && claim.source.kind !== 'bank') {
+      const byTitle = roles.get(sameName(claim.subject.employer));
+      if (!byTitle || byTitle.size !== 1) {
         untied.push(original);
         continue;
       }
-      claim = { ...claim, subject: { ...claim.subject, title: only } };
+      claim = { ...claim, subject: { ...claim.subject, title: [...byTitle.values()][0] ?? '' } };
     }
-    const subject = subjectKey(claim.subject);
-    if (ambiguous(subject)) {
-      // Two bank roles share this employer and title: a new claim can't be tied to one, and the bank's own never conflict.
-      if (claim.source.kind !== 'bank') untied.push(original);
-      continue;
-    }
-    const key = `${subject}|${claim.value.field}`;
+    const key = `${subjectKey(claim.subject)}|${claim.value.field}`;
     let group = groups.get(key);
     if (!group) {
-      group = { subject: claim.subject, field: claim.value.field, options: [] };
+      group = { conflict: { subject: claim.subject, field: claim.value.field, options: [] }, originals: [] };
       groups.set(key, group);
     }
-    const option = group.options.find((known) => valueKey(known.value) === valueKey(claim.value));
+    group.originals.push(original);
+    const option = group.conflict.options.find((known) => valueKey(known.value) === valueKey(claim.value));
     if (option) option.claims.push(claim);
-    else group.options.push({ value: claim.value, claims: [claim] });
+    else group.conflict.options.push({ value: claim.value, claims: [claim] });
   }
-  return { conflicts: [...groups.values()].filter((group) => group.options.length > 1), untied };
+
+  const conflicts: Conflict[] = [];
+  for (const { conflict, originals } of groups.values()) {
+    const bankRefs = new Set(originals.filter((claim) => claim.source.kind === 'bank').map((claim) => claim.source.ref));
+    if (bankRefs.size > 1) {
+      // Two things the bank holds: never in conflict with each other, and a new claim can't be tied to one of them.
+      untied.push(...originals.filter((claim) => claim.source.kind !== 'bank'));
+      continue;
+    }
+    if (conflict.options.length > 1) conflicts.push(conflict);
+  }
+  return { conflicts, untied };
 }
 
 /** The bank's own values as claims, so a new source is checked against what the user already confirmed. */
