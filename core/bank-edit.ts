@@ -252,6 +252,105 @@ export function addSkill(bank: Bank, input: { name: string; group: SkillGroup })
   return done({ ...bank, skills: [...bank.skills, { name, aliases: [], group: input.group, factIds: [] }] });
 }
 
+// Skills by hand (FR-11.8, FR-11.3). A skill is found by its exact canonical name only, never by an alias, so a
+// stale tab is told the skill is gone instead of changing one it wasn't looking at. A name or alias is unique across
+// every skill, case and spacing aside, and goes through the same one-line rule and length cap as any field here.
+
+const nameKey = (text: string) => oneLine(text).toLowerCase();
+/** Whether a fact's tag names this skill: its name or another name, case and spacing aside. */
+function ownsTag(skill: Pick<Bank['skills'][number], 'name' | 'aliases'>, tag: string): boolean {
+  const key = nameKey(tag);
+  return [skill.name, ...skill.aliases].some((known) => nameKey(known) === key);
+}
+/** Each fact's tags with every tag that names `skill` replaced by `to` (once), or taken off when `to` is null. */
+function retag(facts: Bank['facts'], skill: Pick<Bank['skills'][number], 'name' | 'aliases'>, to: string | null): Bank['facts'] {
+  return facts.map((fact) => {
+    if (!fact.skills.some((tag) => ownsTag(skill, tag))) return fact;
+    // A stray tag already spelled like the new name goes too, so one skill is never tagged twice on a fact.
+    const others = fact.skills.filter((tag) => !ownsTag(skill, tag) && (to === null || nameKey(tag) !== nameKey(to)));
+    const at = fact.skills.findIndex((tag) => ownsTag(skill, tag));
+    return { ...fact, skills: to === null ? others : [...others.slice(0, at), to, ...others.slice(at)] };
+  });
+}
+const skillGone = () => fail('not-found', 'This skill is no longer in your bank.');
+const findSkill = (bank: Bank, name: string) => bank.skills.find((skill) => skill.name === name);
+
+/** The skill other than `except` that holds this as its name or an alias, or null. */
+function heldBy(bank: Bank, text: string, except?: string): string | null {
+  const key = nameKey(text);
+  return bank.skills.find((skill) => skill.name !== except && [skill.name, ...skill.aliases].some((known) => nameKey(known) === key))?.name ?? null;
+}
+
+/**
+ * A new canonical name. The old one stays as an alias, so it is never free for another skill while requirements and
+ * files may still name it; the user can remove it under the skill's other names. An alias that becomes the name
+ * leaves the alias list (bank.ts refuses a name that is also its own alias). A change of case only adds no alias.
+ */
+export function renameSkill(bank: Bank, name: string, newName: string): EditResult {
+  const skill = findSkill(bank, name);
+  if (!skill) return skillGone();
+  const problem = checkText(newName, true);
+  if (problem) return problem;
+  const next = oneLine(newName);
+  if (next === skill.name) return done(bank);
+  const other = heldBy(bank, next, skill.name);
+  if (other) return fail('skill-taken', `"${next}" is already a name of ${other}.`);
+  const caseOnly = nameKey(next) === nameKey(skill.name);
+  const aliases = [...skill.aliases.filter((alias) => nameKey(alias) !== nameKey(next)), ...(caseOnly ? [] : [skill.name])];
+  return done(
+    syncSkills({
+      ...bank,
+      skills: bank.skills.map((known) => (known === skill ? { ...known, name: next, aliases } : known)),
+      // Every tag that names the skill, however it is spelled, becomes the new name, once per fact.
+      facts: retag(bank.facts, skill, next),
+    }),
+  );
+}
+
+/** One more name the user accepts for a skill ("React.js" for React). One at a time, so two tabs never undo each other. */
+export function addAlias(bank: Bank, name: string, alias: string): EditResult {
+  const skill = findSkill(bank, name);
+  if (!skill) return skillGone();
+  const problem = checkText(alias, true);
+  if (problem) return problem;
+  const next = oneLine(alias);
+  const owner = heldBy(bank, next);
+  if (owner === skill.name) return fail('skill-taken', `"${next}" is already a name of this skill.`);
+  if (owner) return fail('skill-taken', `"${next}" is already a name of ${owner}.`);
+  return done(syncSkills({ ...bank, skills: bank.skills.map((known) => (known === skill ? { ...known, aliases: [...known.aliases, next] } : known)) }));
+}
+
+/** Takes one other name off a skill, matched exactly as stored. A fact tagged with it keeps the skill, by its name. */
+export function removeAlias(bank: Bank, name: string, alias: string): EditResult {
+  const skill = findSkill(bank, name);
+  if (!skill) return skillGone();
+  if (!skill.aliases.includes(alias)) return fail('not-found', `"${alias}" is no longer another name of ${skill.name}.`);
+  // A tag spelled as this other name meant the skill: it is spelled as the skill's name first, so it isn't orphaned.
+  const facts = retag(bank.facts, { name: skill.name, aliases: [alias] }, skill.name);
+  return done(syncSkills({ ...bank, facts, skills: bank.skills.map((known) => (known === skill ? { ...known, aliases: known.aliases.filter((other) => other !== alias) } : known)) }));
+}
+
+export function setSkillGroup(bank: Bank, name: string, group: SkillGroup): EditResult {
+  const skill = findSkill(bank, name);
+  if (!skill) return skillGone();
+  if (!(SKILL_GROUPS as readonly string[]).includes(group)) return fail('group', 'Pick a group.');
+  return done({ ...bank, skills: bank.skills.map((known) => (known === skill ? { ...known, group } : known)) });
+}
+
+/** How many facts name the skill: they stay, without the tag, when it is deleted. */
+export function skillReach(bank: Bank, name: string): { facts: number } {
+  const skill = findSkill(bank, name);
+  return { facts: skill ? bank.facts.filter((fact) => fact.skills.some((tag) => ownsTag(skill, tag))).length : 0 };
+}
+
+/** Deletes a skill and takes its name off every fact. Facts stay, and so does evidence: it links facts, not skills. */
+export function removeSkill(bank: Bank, name: string): EditResult {
+  const skill = findSkill(bank, name);
+  if (!skill) return skillGone();
+  // Every tag that names it goes, however it is spelled, so no fact keeps a tag a later skill could take up.
+  return done(syncSkills({ ...bank, skills: bank.skills.filter((known) => known !== skill), facts: retag(bank.facts, skill, null) }));
+}
+
 // ---- Facts ----
 
 export interface FactInput {
@@ -294,7 +393,9 @@ function syncSkills(bank: Bank): Bank {
       ...skill,
       factIds: [
         // Facts that name the skill, in the bank's order, then any the skill held that no fact names (kept as they were).
-        ...bank.facts.filter((fact) => fact.skills.includes(skill.name)).map((fact) => fact.id),
+        // A tag names a skill when it spells its name or another name, case and spacing aside: a file edited
+        // outside the app may hold "react" for React.
+        ...bank.facts.filter((fact) => fact.skills.some((tag) => ownsTag(skill, tag))).map((fact) => fact.id),
         ...skill.factIds.filter((id) => !bank.facts.some((fact) => fact.id === id)),
       ].filter((id, at, all) => all.indexOf(id) === at && bank.facts.some((fact) => fact.id === id)),
     })),

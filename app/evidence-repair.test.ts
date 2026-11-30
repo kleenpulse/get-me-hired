@@ -4,10 +4,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeIndexedDb } from '@/fixtures/idb';
 import { emptyBank, type Bank } from '@/core/bank';
-import { addFact, addRole, removeFact, type EditResult } from '@/core/bank-edit';
+import { addAlias, addFact, addRole, addSkill, editFact, removeAlias, removeFact, renameSkill, type EditResult } from '@/core/bank-edit';
 import type { Brief } from '@/core/brief';
 import { emptyData } from './data';
-import { evidenceFactIds, evidenceRepair } from './evidence-repair';
+import { bankRepair, evidenceFactIds, repairedRecord } from './evidence-repair';
 import { applyInMemory } from './memory-records';
 import { loadApplicationRecords, recordKey, saveData, type ApplicationRecord } from './storage';
 
@@ -42,7 +42,7 @@ describe('a fact deleted in the bank leaves stored evidence in the same save', (
     vi.stubGlobal('IDBKeyRange', idb.keyRange);
 
     const removed = ok(removeFact(bank, fact.id));
-    await saveData({ ...emptyData(), bank: removed }, 1, evidenceRepair(bank, removed));
+    await saveData({ ...emptyData(), bank: removed }, 1, bankRepair(bank, removed));
     const [a, b, c] = await loadApplicationRecords();
     expect(a).toEqual({ ...record('a', [fact.id]), brief: { ...brief([fact.id]), evidence: [{ requirementId: 'q1', factIds: [], strength: null }] }, writtenAt: 2 });
     // "f_other" was never in the bank, so it was dropped too: no stored link names an id the bank lacks.
@@ -54,7 +54,7 @@ describe('a fact deleted in the bank leaves stored evidence in the same save', (
     const reserved = evidenceFactIds(await loadApplicationRecords());
     expect(reserved.has(fact.id)).toBe(false);
     const retyped = ok(addFact(removed, roleId, { text: 'Rebuilt the checkout in React and nobody ever used it.', skills: [] }, reserved));
-    await saveData({ ...emptyData(), bank: retyped }, 2, evidenceRepair(removed, retyped));
+    await saveData({ ...emptyData(), bank: retyped }, 2, bankRepair(removed, retyped));
     const after = await loadApplicationRecords();
     expect(after.flatMap((known) => known.brief?.evidence ?? []).every((entry) => entry.factIds.length === 0 && entry.strength === null)).toBe(true);
   });
@@ -65,7 +65,7 @@ describe('a fact deleted in the bank leaves stored evidence in the same save', (
       ['c', record('c', null)],
     ]);
     const removed = ok(removeFact(bank, fact.id));
-    expect(applyInMemory(records, evidenceRepair(bank, removed)!)).toBe(true);
+    expect(applyInMemory(records, bankRepair(bank, removed)!)).toBe(true);
     expect(records.get('a')).toMatchObject({ brief: { evidence: [{ requirementId: 'q1', factIds: [], strength: null }] }, writtenAt: 2 });
     expect(records.get('c')).toMatchObject({ writtenAt: 1 });
   });
@@ -74,8 +74,83 @@ describe('a fact deleted in the bank leaves stored evidence in the same save', (
     expect([...evidenceFactIds([record('a', [fact.id, 'f_x']), record('c', null)])].sort()).toEqual([fact.id, 'f_x'].sort());
   });
 
-  it('carries no record change when the bank did not change', () => {
-    expect(evidenceRepair(null, bank)).toBeUndefined();
-    expect(evidenceRepair(bank, null)).toBeUndefined();
+  it('carries no record change when there is no bank after', () => {
+    expect(bankRepair(bank, null)).toBeUndefined();
+    expect(bankRepair(null, null)).toBeUndefined();
+  });
+});
+
+describe('stored requirements read their skills again when the bank\'s skills change (part 2a)', () => {
+  const skillsBank = () => {
+    let bank = ok(addSkill(withRole, { name: 'React', group: 'framework' }));
+    bank = ok(addAlias(bank, 'React', 'React.js'));
+    return ok(addFact(bank, roleId, { text: 'Rebuilt the checkout in React and failed payments fell by 18%.', skills: ['React'] }));
+  };
+  const req = (id: string, quote: string, skills: string[], needsReview = false) => ({ id, kind: 'must' as const, label: quote, quote, skills, ...(needsReview ? { needsReview: true } : {}) });
+  const withBrief = (folder: string, theBrief: Brief): ApplicationRecord => ({ folder, posting: post, brief: theBrief, writtenAt: 1 });
+
+  it('removing another name drops the skill from a requirement that matched only through it, and keeps one that names it', () => {
+    const before = skillsBank();
+    const after = ok(removeAlias(before, 'React', 'React.js'));
+    const record = withBrief('a', { requirements: [req('q1', 'React.js', ['React']), req('q2', 'React', ['React'])], knockouts: [] });
+    expect(repairedRecord(record, before, after)).toEqual({ brief: { requirements: [req('q1', 'React.js', []), req('q2', 'React', ['React'])], knockouts: [] }, reset: 0, skills: true });
+  });
+
+  it('a rename rewrites the name, leaves a requirement under review and every strength alone, and skips a record with nothing to change', () => {
+    const before = skillsBank();
+    const after = ok(renameSkill(before, 'React', 'ReactJS'));
+    const evidence = [{ requirementId: 'q1', factIds: [before.facts[0]!.id], strength: 'backed' as const }];
+    const record = withBrief('a', { requirements: [req('q1', 'React', ['React']), req('q2', 'gone words', [], true)], knockouts: [], evidence });
+    const repaired = repairedRecord(record, before, after);
+    expect(repaired?.brief.requirements).toEqual([req('q1', 'React', ['ReactJS']), req('q2', 'gone words', [], true)]);
+    expect(repaired?.brief.evidence).toEqual(evidence);
+    expect(repairedRecord(withBrief('b', { requirements: [req('q1', 'Kubernetes', [])], knockouts: [] }), before, after)).toBeNull();
+  });
+
+  it('runs the skills rule on the evidence rule\'s result, so one never undoes the other (R3)', () => {
+    const before = skillsBank();
+    const fact = before.facts[0]!;
+    const renumbered = ok(editFact(before, fact.id, { text: 'Rebuilt the checkout in React and failed payments fell by 28%.', skills: ['React'] }));
+    const after = ok(renameSkill(renumbered, 'React', 'ReactJS'));
+    const record = withBrief('a', { requirements: [req('q1', 'React', ['React'])], knockouts: [], evidence: [{ requirementId: 'q1', factIds: [fact.id], strength: 'backed' }] });
+    const each = bankRepair(before, after)!.each!;
+    expect(each(record)).toEqual({
+      brief: { requirements: [req('q1', 'React', ['ReactJS'])], knockouts: [], evidence: [{ requirementId: 'q1', factIds: [fact.id], strength: null }] },
+    });
+  });
+
+  it('the first skill ever added reaches stored requirements, with no bank before (R3)', () => {
+    const after = ok(addSkill(emptyBank(), { name: 'React', group: 'framework' }));
+    expect(bankRepair(null, after)!.each!(withBrief('a', { requirements: [req('q1', 'React', [])], knockouts: [] }))).toEqual({
+      brief: { requirements: [req('q1', 'React', ['React'])], knockouts: [] },
+    });
+  });
+
+  it('a requirement marked before a skill existed gains it on any skills edit, even one about another skill (R4)', () => {
+    // React was added after q1 was marked, and the brief was never checked since: q1 still has no skills.
+    const before = skillsBank();
+    const after = ok(addSkill(before, { name: 'Go', group: 'language' }));
+    expect(repairedRecord(withBrief('a', { requirements: [req('q1', 'React', [])], knockouts: [] }), before, after)?.brief.requirements).toEqual([req('q1', 'React', ['React'])]);
+  });
+
+  it('in IndexedDB and in memory: only records whose requirements change are written, evidence byte for byte the same', async () => {
+    const before = skillsBank();
+    const after = ok(removeAlias(before, 'React', 'React.js'));
+    const evidence = [{ requirementId: 'q1', factIds: [before.facts[0]!.id], strength: 'partly' as const }];
+    const changed = withBrief('a', { requirements: [req('q1', 'React.js', ['React'])], knockouts: [], evidence });
+    const same = withBrief('b', { requirements: [req('q1', 'React', ['React'])], knockouts: [] });
+    const idb = fakeIndexedDb({ data: { ...emptyData(), bank: before, formatVersion: 2, revision: 1 }, [recordKey('a')]: changed, [recordKey('b')]: same });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    await saveData({ ...emptyData(), bank: after }, 1, bankRepair(before, after));
+    expect(idb.records.get(recordKey('a'))).toEqual({ ...changed, brief: { ...changed.brief!, requirements: [req('q1', 'React.js', [])] }, writtenAt: 2 });
+    expect(idb.records.get(recordKey('b'))).toEqual(same);
+    const records = new Map([
+      ['a', changed],
+      ['b', same],
+    ]);
+    expect(applyInMemory(records, bankRepair(before, after)!)).toBe(true);
+    expect(records.get('a')).toEqual({ ...changed, brief: { ...changed.brief!, requirements: [req('q1', 'React.js', [])] }, writtenAt: 2 });
+    expect(records.get('b')).toEqual(same);
   });
 });

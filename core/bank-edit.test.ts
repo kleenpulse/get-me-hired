@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { sampleBank } from '@/fixtures/bank';
 import { emptyBank, readBank, writeBank, type Bank } from './bank';
 import {
+  addAlias,
   addFact,
   addProject,
   addRole,
@@ -12,9 +13,14 @@ import {
   factReach,
   moveFact,
   numbersOf,
+  removeAlias,
   removeEntry,
   removeFact,
+  removeSkill,
+  renameSkill,
   roleTwice,
+  setSkillGroup,
+  skillReach,
   updatePerson,
   type EditResult,
 } from './bank-edit';
@@ -154,13 +160,18 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
     const pick = <T,>(items: readonly T[]) => items[Math.floor(next() * items.length)] as T;
     const words = ['Built', 'a', 'tide', 'chart', 'with', '42', 'parts', 'in', '1.8', 'MB', 'Go', 'React', '18%', 'for', 'Acme'];
     for (let run = 0; run < 400; run++) {
-      let bank = sampleBank();
+      // One tag spelled in lower case, as a file edited outside the app may hold it (review FIX 1).
+      const start = sampleBank();
+      const tagged = start.facts.findIndex((fact) => fact.skills.length > 0);
+      let bank = tagged === -1 ? start : { ...start, facts: start.facts.map((fact, at) => (at === tagged ? { ...fact, skills: fact.skills.map((tag) => tag.toLowerCase()) } : fact)) };
       for (let step = 0; step < 15; step++) {
         const parents = [...bank.roles, ...bank.projects].map((item) => item.id);
         const facts = bank.facts.map((fact) => fact.id);
         const text = Array.from({ length: 1 + Math.floor(next() * 6) }, () => pick(words)).join(' ');
         const skills = bank.skills.filter(() => next() < 0.3).map((skill) => skill.name);
-        const choice = Math.floor(next() * 8);
+        const skillNames = bank.skills.map((skill) => skill.name);
+        const aliased = bank.skills.filter((skill) => skill.aliases.length > 0);
+        const choice = Math.floor(next() * 13);
         const result =
           choice === 0 ? addRole(bank, { ...role, employer: pick(['Acme', 'Tidewater', 'Kettle']) })
           : choice === 1 && parents.length > 0 ? addFact(bank, pick(parents), { text, skills })
@@ -169,6 +180,11 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
           : choice === 4 && parents.length > 0 ? removeEntry(bank, pick(parents))
           : choice === 5 && facts.length > 0 ? moveFact(bank, pick(facts), next() < 0.5 ? 'up' : 'down')
           : choice === 6 ? addSkill(bank, { name: pick(['Rust', 'Go', 'react', 'Kotlin']), group: 'language' })
+          : choice === 7 && skillNames.length > 0 ? renameSkill(bank, pick(skillNames), pick(['Rust', 'GO', 'React.js', 'Kotlin', 'TypeScript', 'react']))
+          : choice === 8 && skillNames.length > 0 ? addAlias(bank, pick(skillNames), pick(['Rust', 'golang', 'React.js', 'TS', 'react']))
+          : choice === 9 && aliased.length > 0 ? (() => { const skill = pick(aliased); return removeAlias(bank, skill.name, pick(skill.aliases)); })()
+          : choice === 10 && skillNames.length > 0 ? removeSkill(bank, pick(skillNames))
+          : choice === 11 && skillNames.length > 0 ? setSkillGroup(bank, pick(skillNames), pick(['tool', 'language'] as const))
           : addProject(bank, { name: pick(['Map Lint', 'Tide']), tagline: '', stack: [] });
         if (result.kind === 'ok') bank = result.bank;
         const read = readBank(writeBank(bank));
@@ -177,9 +193,14 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
         for (const id of [...bank.skills.flatMap((skill) => skill.factIds), ...bank.summaries.flatMap((summary) => summary.factIds)]) {
           expect(factIds.has(id), `run ${run} step ${step}: ${id}`).toBe(true);
         }
+        // A tag names the skill whose name it spells, case and spacing aside, and that skill lists the fact.
+        const owner = (tag: string) => bank.skills.find((known) => known.name.trim().toLowerCase() === tag.trim().toLowerCase());
         for (const fact of bank.facts) {
-          for (const skill of fact.skills) expect(bank.skills.find((known) => known.name === skill)?.factIds, `run ${run}`).toContain(fact.id);
+          for (const skill of fact.skills) expect(owner(skill)?.factIds, `run ${run} step ${step}: ${skill}`).toContain(fact.id);
         }
+        // No name or other name is held twice across skills, case and spacing aside.
+        const held = bank.skills.flatMap((skill) => [skill.name, ...skill.aliases]).map((name) => name.trim().toLowerCase());
+        expect(new Set(held).size, `run ${run} step ${step}: ${held.join(', ')}`).toBe(held.length);
       }
     }
   }, 30_000);
@@ -291,5 +312,121 @@ describe('evidence across a bank replaced whole (FRD D24, PR 8)', () => {
 
   it('keeps a reworded fact linked on a hand edit, where the id is the same fact', () => {
     expect(evidenceAfterBankChange(linked, { facts: [fact('f_x', 'Wrote the guide.')] }, { facts: [fact('f_x', 'Wrote the onboarding guide.')] })).toBeNull();
+  });
+});
+
+describe('skills by hand (FR-11.8, FR-11.3, part 2a)', () => {
+  const start = () => {
+    let bank = ok(addRole(emptyBank(), role));
+    bank = ok(addSkill(bank, { name: 'React', group: 'framework' }));
+    bank = ok(addSkill(bank, { name: 'Go', group: 'language' }));
+    bank = ok(addAlias(bank, 'React', 'React.js'));
+    bank = ok(addFact(bank, bank.roles[0]!.id, { text: 'Built the dashboard in React.', skills: ['React'] }));
+    return bank;
+  };
+  const names = (bank: Bank) => bank.skills.flatMap((skill) => [skill.name, ...skill.aliases]);
+
+  it('renames a skill, keeps the old name as another name, and retags its facts', () => {
+    const bank = ok(renameSkill(start(), 'React', 'ReactJS'));
+    expect(bank.skills.find((skill) => skill.name === 'ReactJS')?.aliases).toEqual(['React.js', 'React']);
+    expect(bank.facts[0]!.skills).toEqual(['ReactJS']);
+    expect(bank.skills.find((skill) => skill.name === 'ReactJS')?.factIds).toEqual([bank.facts[0]!.id]);
+    // The old name stays taken: no new skill can have it.
+    expect(addSkill(bank, { name: 'react', group: 'tool' })).toMatchObject({ kind: 'invalid', code: 'skill-taken' });
+  });
+
+  it('renames to one of its own other names, both ways round, with no name held twice (R1)', () => {
+    const there = ok(renameSkill(start(), 'React', 'React.js'));
+    expect(there.skills.find((skill) => skill.name === 'React.js')?.aliases).toEqual(['React']);
+    const back = ok(renameSkill(there, 'React.js', 'React'));
+    expect(back.skills.find((skill) => skill.name === 'React')?.aliases).toEqual(['React.js']);
+    expect(new Set(names(back).map((name) => name.toLowerCase())).size).toBe(names(back).length);
+  });
+
+  it('adds no other name for a change of case only', () => {
+    const bank = ok(renameSkill(start(), 'Go', 'GO'));
+    expect(bank.skills.find((skill) => skill.name === 'GO')?.aliases).toEqual([]);
+  });
+
+  it('refuses a name or other name another skill holds, either way round, and its own', () => {
+    expect(renameSkill(start(), 'Go', 'react.js')).toMatchObject({ kind: 'invalid', code: 'skill-taken' });
+    expect(renameSkill(start(), 'Go', ' REACT ')).toMatchObject({ kind: 'invalid', code: 'skill-taken' });
+    expect(addAlias(start(), 'Go', 'React')).toMatchObject({ kind: 'invalid', code: 'skill-taken' });
+    expect(addAlias(start(), 'React', 'react')).toMatchObject({ kind: 'invalid', problem: '"react" is already a name of this skill.' });
+    expect(addAlias(start(), 'React', 'x'.repeat(601))).toMatchObject({ kind: 'invalid', code: 'too-long' });
+    expect(renameSkill(start(), 'React', '   ')).toMatchObject({ kind: 'invalid', code: 'empty' });
+  });
+
+  it('finds a skill by its exact name only, so a stale tab never edits another (R2)', () => {
+    // Tab A renames React; tab B, still showing React, then edits its other names.
+    const a = ok(renameSkill(start(), 'React', 'ReactJS'));
+    expect(removeAlias(a, 'React', 'React.js')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(addAlias(a, 'React', 'ReactJS 19')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(setSkillGroup(a, 'React', 'tool')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(removeSkill(a, 'React.js')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    // The other name the rename added is still there.
+    expect(a.skills.find((skill) => skill.name === 'ReactJS')?.aliases).toContain('React');
+    expect(removeAlias(a, 'ReactJS', 'react')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+  });
+
+  it('changes a group, and deletes a skill: facts stay, untagged', () => {
+    expect(ok(setSkillGroup(start(), 'Go', 'tool')).skills.find((skill) => skill.name === 'Go')?.group).toBe('tool');
+    expect(setSkillGroup(start(), 'Go', 'nope' as never)).toMatchObject({ kind: 'invalid', code: 'group' });
+    expect(skillReach(start(), 'React')).toEqual({ facts: 1 });
+    const gone = ok(removeSkill(start(), 'React'));
+    expect(gone.skills.map((skill) => skill.name)).toEqual(['Go']);
+    expect(gone.facts).toHaveLength(1);
+    expect(gone.facts[0]!.skills).toEqual([]);
+  });
+
+  it('refuses an import that picked a skill deleted since, with the unknown-skill reason', () => {
+    const gone = ok(removeSkill(start(), 'React'));
+    const entry = { file: 'write-ups/x.md', title: 'X', link: '', date: '', stack: [], dates: [], facts: [{ text: 'Shipped it.', heading: '', numbers: [], dates: [] }] };
+    const result = acceptSuggestion(gone, entry, { target: { kind: 'project', name: 'X', stack: [] }, facts: [{ kind: 'keep', skills: ['React'] }] });
+    expect(result.kind).toBe('invalid');
+  });
+});
+
+describe('a fact tag spelled another way, from a file edited outside the app (review FIX 1)', () => {
+  /** React with the other name React.js, and one fact whose tag is spelled `tag`, read back through readBank. */
+  const read = (tag: string) => {
+    let bank = ok(addRole(emptyBank(), role));
+    bank = ok(addSkill(bank, { name: 'React', group: 'framework' }));
+    bank = ok(addAlias(bank, 'React', 'React.js'));
+    bank = ok(addFact(bank, bank.roles[0]!.id, { text: 'Built the dashboard.', skills: [] }));
+    const edited = { ...bank, facts: bank.facts.map((fact) => ({ ...fact, skills: [tag] })) };
+    const back = readBank(writeBank(edited));
+    if (back.kind !== 'ok') throw new Error('unreadable');
+    return back.bank;
+  };
+
+  for (const tag of ['react', 'React.js']) {
+    it(`counts, renames and deletes a tag spelled "${tag}"`, () => {
+      const bank = read(tag);
+      expect(skillReach(bank, 'React')).toEqual({ facts: 1 });
+      const renamed = ok(renameSkill(bank, 'React', 'ReactJS'));
+      expect(renamed.facts[0]!.skills).toEqual(['ReactJS']);
+      expect(renamed.skills.find((skill) => skill.name === 'ReactJS')?.factIds).toEqual([renamed.facts[0]!.id]);
+      const gone = ok(removeSkill(bank, 'React'));
+      expect(gone.facts[0]!.skills).toEqual([]);
+      // A new React later finds no fact still tagged with it, so nothing is suggested for it.
+      const again = ok(addSkill(gone, { name: 'React', group: 'framework' }));
+      expect(again.skills.find((skill) => skill.name === 'React')?.factIds).toEqual([]);
+      const brief = { requirements: [{ id: 'q1', kind: 'must' as const, label: 'React', quote: 'React', skills: ['React'] }], knockouts: [] };
+      // No fact is linked: the suggestion is a gap, as for any requirement nothing backs.
+      expect(evidenceFromSkills(brief, again)).toEqual([{ requirementId: 'q1', factIds: [], strength: 'gap' }]);
+    });
+  }
+
+  it('leaves one tag for the skill when a stray tag is already spelled like the new name', () => {
+    const bank = read('React');
+    const stray = { ...bank, facts: bank.facts.map((fact) => ({ ...fact, skills: ['React', 'reactjs'] })) };
+    expect(ok(renameSkill(stray, 'React', 'ReactJS')).facts[0]!.skills).toEqual(['ReactJS']);
+  });
+
+  it('keeps a fact tagged with another name on the skill when that other name is removed', () => {
+    const bank = ok(removeAlias(read('React.js'), 'React', 'React.js'));
+    expect(bank.facts[0]!.skills).toEqual(['React']);
+    expect(bank.skills.find((skill) => skill.name === 'React')?.factIds).toEqual([bank.facts[0]!.id]);
   });
 });
