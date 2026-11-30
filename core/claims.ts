@@ -7,10 +7,12 @@
 // range and exactly one employer. An employer is a name of up to four words,
 // each starting with a capital or a digit, right after "at", and it must end at
 // "from", "since", "between", a comma, a bracket, the range itself or the
-// sentence's end. A word about work ("worked", "joined", "engineer", …) must
-// come before that "at". So "I was a frontend engineer at Acme from Sep 2024 to
-// Mar 2025." gives Acme, while "at scale", "at night" and "spoke at Google Cloud
-// Next from 2023 to 2024" give nothing. The claim names no title:
+// sentence's end. The word right before that "at" must be a work verb
+// (worked, joined, hired, …) or a role noun (engineer, designer, founder, …). So
+// "I was a frontend engineer at Acme from Sep 2024 to Mar 2025." and "I worked
+// at Acme" give Acme, while "at scale", "at night", "spoke at Google Cloud Next",
+// "was hosted at Vercel" and "a student at Lakeside University" give nothing.
+// "I was at Acme from …" gives nothing too: a missed claim is the cheaper error. The claim names no title:
 // bank-conflicts.ts ties it to a role only when one role at that employer is in
 // play. Fenced code is skipped.
 //
@@ -21,8 +23,15 @@
 // so "Acme — Frontend Engineer" reads as well as "Frontend Engineer — Acme".
 // When both parts hold one, or neither does, the order can't be known and the
 // line gives no claim: a stated limit, as is a title with none of those words.
-// A line that is only a date range takes its words from the line right above
-// it. The employer ends at the next comma, "·", "|" or "(", so a place after it
+// A line may also read "range, then Title, Employer". A line that holds only a
+// range and punctuation reads the line right above or right below it, in the
+// same section: the one that reads as a title and employer, when only one
+// does and no other dates line took it. When both do, the section's layout (dates
+// above their titles, or below) decides, learned from its other dates lines, and
+// when that is unknown or mixed the line gives no claim. No title or employer
+// may hold a date or "present". A line with three parts ("Senior Engineer,
+// Platform, Acme") is read as its first two, a stated limit: code can't tell a
+// team from an employer. The employer ends at the next comma, "·", "|" or "(", so a place after it
 // ("Acme, Lisbon") is left out. Lines under a heading such as Education,
 // Projects or Awards give no claim, since a degree or a project written the
 // same way is not a role. Before any heading, lines are read.
@@ -36,8 +45,9 @@ import type { Claim } from './bank-conflicts';
 import { findDateRanges, readFrontmatter, type SuggestedDates, type WriteUpFile } from './write-ups';
 
 const FENCE = /^\s{0,3}(```|~~~)/;
+/** The word right before "at" must be one of these: a work verb or a role noun. */
 const WORK_WORD =
-  /\b(work(ed|ing)?|was|were|am|joined|employed|hired|engineer|developer|designer|manager|lead|intern|consultant|contractor|analyst|architect|founder|director|role|job|position)\b/i;
+  /^(work|worked|working|joined|employed|hired|interned|contracted|consulted|engineer|developer|designer|programmer|manager|intern|consultant|contractor|analyst|architect|scientist|researcher|founder|co-founder|director|cto|ceo)$/i;
 /** Up to four words, each starting with a capital or a digit. */
 const NAME = /^([A-Z0-9][\w&'-]*(?:[ \t]+[A-Z0-9][\w&'-]*){0,3})/;
 const NAME_END = /^(?:from\b|since\b|between\b|[,;.()]|$)/i;
@@ -48,7 +58,8 @@ export function employersAfterAt(sentence: string, range: SuggestedDates): strin
   const names = new Set<string>();
   for (const match of sentence.matchAll(/\bat\s+/g)) {
     const at = match.index ?? 0;
-    if (!WORK_WORD.test(sentence.slice(0, at))) continue;
+    const before = /([\w-]+)\W*$/.exec(sentence.slice(0, at))?.[1] ?? '';
+    if (!WORK_WORD.test(before)) continue;
     const rest = sentence.slice(at + match[0].length);
     // The name can't run into the range: "at Acme Sep 2024 – Mar 2025" is Acme.
     const cut = rest.indexOf(range.text);
@@ -113,77 +124,148 @@ function heading(line: string): string | null {
 }
 
 const firstPart = (text: string) => (text.split(/,|·|\||\(/)[0] ?? '').trim();
+/** A date or "present" in a title or an employer means the words were read from the wrong place. */
+const HOLDS_DATE = /\b(?:19|20)\d{2}\b|\bpresent\b|\bnow\b/i;
 
 /** The title and employer in a CV line's words, by the rule at the top of this file, or null. */
 export function titleAndEmployer(words: string): { title: string; employer: string } | null {
-  const head = words.replace(/^[-*•]\s+/, '').replace(/[\s,·|(–—-]+$/, '').trim();
-  let left = '';
-  let right = '';
-  let ordered = false;
+  const head = words.replace(/^[-*•]\s+/, '').replace(/[\s,·|(–—-]+$/, '').replace(/^[\s,·|)–—-]+/, '').trim();
+  if (findDateRanges(head).length > 0) return null;
+  let title = '';
+  let employer = '';
   const dash = /\s+[—–-]\s+/.exec(head);
-  const at = head.lastIndexOf(' at ');
+  const at = head.lastIndexOf(' at ', dash ? dash.index : head.length);
   const comma = head.indexOf(',');
-  if (at > 0 && !dash) {
-    left = head.slice(0, at);
-    right = head.slice(at + 4);
-    ordered = true;
-  } else if (dash) {
-    left = head.slice(0, dash.index);
-    right = head.slice(dash.index + dash[0].length);
-  } else if (comma > 0) {
-    left = head.slice(0, comma);
-    right = head.slice(comma + 1);
+  if (at > 0) {
+    // "Title at Employer", read in that order, even when a dash or a place follows ("Engineer at Acme - London").
+    title = head.slice(0, at).trim();
+    employer = firstPart(head.slice(at + 4).split(/\s+[—–-]\s+/)[0] ?? '');
   } else {
-    return null;
-  }
-  left = left.trim();
-  right = firstPart(right);
-  let title = left;
-  let employer = right;
-  if (!ordered) {
+    let left = '';
+    let right = '';
+    if (dash) {
+      left = head.slice(0, dash.index);
+      right = head.slice(dash.index + dash[0].length);
+    } else if (comma > 0) {
+      left = head.slice(0, comma);
+      right = head.slice(comma + 1);
+    } else {
+      return null;
+    }
+    left = left.trim();
+    right = firstPart(right);
     const leftTitle = TITLE_WORD.test(left);
     const rightTitle = TITLE_WORD.test(right);
     if (leftTitle === rightTitle) return null;
-    if (rightTitle) {
-      title = right;
-      employer = firstPart(left);
-    }
+    title = leftTitle ? left : right;
+    employer = leftTitle ? right : firstPart(left);
   }
   if (!title || !employer || title.length > 80 || employer.length > 80 || !/^[A-Z0-9]/.test(employer)) return null;
+  if (HOLDS_DATE.test(title) || HOLDS_DATE.test(employer)) return null;
   return { title, employer };
 }
 
+interface CvLine {
+  raw: string;
+  reading: boolean;
+  /** Which section the line is in, so a neighbour in another section is never read. */
+  section: number;
+  range: SuggestedDates | null;
+  /** The words on a line with a range, besides the range: before it, or after it when nothing comes before. */
+  words: string;
+  /** Title and employer read from a line with no range. */
+  named: { title: string; employer: string } | null;
+}
+
+type Named = { title: string; employer: string };
+
 /** Role-date claims from a CV's text (see the top of this file). `ref` names the file. */
 export function cvClaims(text: string, ref: string): Claim[] {
-  const claims: Claim[] = [];
+  const lines: CvLine[] = [];
   let reading = true;
-  let above = '';
+  let section = 0;
   for (const raw of text.split(/\n/)) {
     const line = raw.replace(/\r$/, '');
     const trimmed = line.trim();
-    const section = trimmed ? heading(trimmed) : null;
-    if (section) {
-      reading = !SKIP_SECTION.test(section);
-      above = '';
+    const name = trimmed ? heading(trimmed) : null;
+    if (name) {
+      reading = !SKIP_SECTION.test(name);
+      section += 1;
+      lines.push({ raw: line, reading, section, range: null, words: '', named: null });
       continue;
     }
     const ranges = trimmed ? findDateRanges(trimmed) : [];
-    if (reading && ranges.length === 1) {
-      const range = ranges[0] as SuggestedDates;
-      const own = trimmed.slice(0, trimmed.indexOf(range.text)).replace(/[\s,·|(–—-]+$/, '').trim();
-      // A line that is only a date range reads the line right above it, never one further up.
-      const words = own || above.trim();
-      const named = words ? titleAndEmployer(words) : null;
-      if (named) {
-        claims.push({
-          subject: { kind: 'role', employer: named.employer, title: named.title },
-          value: { field: 'dates', start: range.start, end: range.end },
-          source: { kind: 'cv', ref },
-          quote: own ? line : `${above}\n${line}`,
-        });
-      }
+    // A line with two ranges or more is neither a role's dates nor a neighbour's title.
+    const range = ranges.length === 1 ? (ranges[0] as SuggestedDates) : null;
+    let words = '';
+    if (range) {
+      const at = trimmed.indexOf(range.text);
+      const before = trimmed.slice(0, at).replace(/[\s,·|(–—-]+$/, '').trim();
+      const after = trimmed.slice(at + range.text.length).replace(/^[\s,·|)–—-]+/, '').trim();
+      words = before || after;
     }
-    above = line;
+    const named = ranges.length === 0 && trimmed ? titleAndEmployer(trimmed) : null;
+    lines.push({ raw: line, reading, section, range, words, named });
   }
-  return claims;
+
+  const claims: { at: number; claim: Claim }[] = [];
+  const used = new Set<number>();
+  const layout = new Map<number, Set<'above' | 'below'>>();
+  const add = (at: number, named: Named, quote: string) => {
+    const range = (lines[at] as CvLine).range as SuggestedDates;
+    claims.push({
+      at,
+      claim: {
+        subject: { kind: 'role', employer: named.employer, title: named.title },
+        value: { field: 'dates', start: range.start, end: range.end },
+        source: { kind: 'cv', ref },
+        quote,
+      },
+    });
+  };
+
+  // Lines that carry their own title and employer beside their range.
+  const datesOnly: number[] = [];
+  lines.forEach((line, at) => {
+    if (!line.reading || !line.range) return;
+    if (!line.words) {
+      datesOnly.push(at);
+      return;
+    }
+    const named = titleAndEmployer(line.words);
+    if (named) add(at, named, line.raw);
+  });
+
+  // A line that is only dates reads the line right above or right below it: in the same section, with no range of
+  // its own, and not read by another dates line. When only one of the two reads as a title and employer, it is
+  // taken, and the section's layout noted. When both do, the section's layout decides if it is one way only.
+  // Otherwise the line gives no claim.
+  const neighbour = (at: number, step: -1 | 1) => {
+    const near = at + step;
+    const line = lines[near];
+    return line && line.section === (lines[at] as CvLine).section && line.named && !used.has(near) ? near : -1;
+  };
+  const take = (at: number, near: number, side: 'above' | 'below') => {
+    used.add(near);
+    const self = lines[at] as CvLine;
+    const other = lines[near] as CvLine;
+    add(at, other.named as Named, side === 'above' ? `${other.raw}\n${self.raw}` : `${self.raw}\n${other.raw}`);
+    layout.set(self.section, (layout.get(self.section) ?? new Set<'above' | 'below'>()).add(side));
+  };
+  const waiting: number[] = [];
+  for (const at of datesOnly) {
+    const above = neighbour(at, -1);
+    const below = neighbour(at, 1);
+    if (above >= 0 && below < 0) take(at, above, 'above');
+    else if (below >= 0 && above < 0) take(at, below, 'below');
+    else if (above >= 0 && below >= 0) waiting.push(at);
+  }
+  for (const at of waiting) {
+    const sides = layout.get((lines[at] as CvLine).section);
+    if (!sides || sides.size !== 1) continue;
+    const side = [...sides][0] as 'above' | 'below';
+    const near = neighbour(at, side === 'above' ? -1 : 1);
+    if (near >= 0) take(at, near, side);
+  }
+  return claims.sort((a, b) => a.at - b.at).map((entry) => entry.claim);
 }
