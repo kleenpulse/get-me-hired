@@ -50,19 +50,27 @@ export function decodeEntities(text: string): string {
 
 const BLOCK = /^(p|div|section|article|header|footer|h[1-6]|ul|ol|table|tr|blockquote|pre|hr)$/i;
 
+// The inside of a tag: no "<" anywhere, and ">" only within a quoted value ('<a title="a > b">'). Since no part
+// may cross a "<", each try ends by the next "<", and reading stays linear in the text's length however the
+// page is shaped: a run of unclosed "<a " can't make it slow (a page from another site is never trusted, NFR-4).
+const INSIDE = `(?:[^<>"']|"[^"<]*"|'[^'<]*')*`;
+const LIST_ITEM = new RegExp(`<li\\b${INSIDE}>`, 'gi');
+const ANY_TAG = new RegExp(`<\\/?([a-z][a-z0-9]*)\\b${INSIDE}>`, 'gi');
+
 /** HTML as plain text: paragraphs and headings on their own lines, list items as "- ", nothing that is markup. */
 export function htmlToText(html: string): string {
   let text = html
     .replace(/<!--[\s\S]*?(-->|$)/g, '')
-    .replace(/<(script|style|noscript|template|iframe|object|svg)\b[\s\S]*?(<\/\1\s*>|$)/gi, '')
+    // A closing tag may carry stray words, as browsers allow ("</script foo>").
+    .replace(/<(script|style|noscript|template|iframe|object|svg)\b[\s\S]*?(<\/\1\b[^<>]*>|$)/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
+    .replace(LIST_ITEM, '\n- ')
     .replace(/<\/li\s*>/gi, '')
     // A table cell ends with a space, so two cells don't run into one word.
     .replace(/<\/t[dh]\s*>/gi, ' ')
-    .replace(/<\/?([a-z][a-z0-9]*)\b[^>]*>/gi, (_tag, name: string) => (BLOCK.test(name) || name.toLowerCase() === 'li' ? '\n' : ''))
-    // A "<" that never closed into a tag, and anything after it on the same run, can't be markup any more.
-    .replace(/<[a-z!/?][^>]*$/i, '');
+    .replace(ANY_TAG, (_tag, name: string) => (BLOCK.test(name) || name.toLowerCase() === 'li' ? '\n' : ''))
+    // A "<" that never closed into a tag, up to the end, can't be markup any more.
+    .replace(/<[a-z!/?][^<>]*$/i, '');
   text = decodeEntities(text);
   return text
     .split('\n')
@@ -75,4 +83,21 @@ export function htmlToText(html: string): string {
 /** Greenhouse's `content`: entity-encoded HTML, decoded once, then read as HTML. */
 export function greenhouseContentToText(content: string): string {
   return htmlToText(decodeEntities(content));
+}
+
+/** The most HTML read for one job: far past any real job's text, short of a whole board. */
+export const MAX_JOB_HTML_CHARS = 1_000_000;
+
+export type JobHtmlText = { kind: 'ok'; text: string } | { kind: 'too-big'; problem: string };
+
+/**
+ * One job's HTML as text, with its own size limit, since it is read before
+ * newPosting's check can run. `encoded` is for Greenhouse's entity-encoded
+ * `content`.
+ */
+export function jobHtmlToText(html: string, encoded = false): JobHtmlText {
+  if (html.length > MAX_JOB_HTML_CHARS) {
+    return { kind: 'too-big', problem: `This job's page is longer than ${MAX_JOB_HTML_CHARS.toLocaleString('en')} characters. Paste its text instead.` };
+  }
+  return { kind: 'ok', text: encoded ? greenhouseContentToText(html) : htmlToText(html) };
 }
