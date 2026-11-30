@@ -15,6 +15,8 @@ export interface SaveOutcome {
   keptAsWritten: number;
   blockedRows: number;
   heldPeople: number;
+  /** Copies a save added to today's backup of files it wrote over (folder-write.ts). */
+  copied: number;
   /** CV copies left as they were (folder-write.ts). */
   cvLeft: number;
   /** Leads from the folder added here. */
@@ -29,7 +31,8 @@ export interface SaveOutcome {
 export function folderSaveMessage(outcome: SaveOutcome, today: string): string {
   const left = outcome.cvLeft > 0 ? f.cvLeft(outcome.cvLeft) : '';
   if (outcome.wrote === 0) return outcome.cvLeft === 0 ? f.nothingToSave : [f.nothingWritten, left].join(' ');
-  return [f.saved(outcome.wrote, outcome.backedUp ? today : null, outcome.keptAsWritten, outcome.blockedRows, outcome.added, outcome.heldPeople), left].filter(Boolean).join(' ');
+  const backup = outcome.backedUp ? { day: today, kind: 'first' as const } : outcome.copied > 0 ? { day: today, kind: 'written-over' as const } : null;
+  return [f.saved(outcome.wrote, backup, outcome.keptAsWritten, outcome.blockedRows, outcome.added, outcome.heldPeople), left].filter(Boolean).join(' ');
 }
 
 /** Whether bringing files in changed what the user had judged: the message is then a "check first" one. */

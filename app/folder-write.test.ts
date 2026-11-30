@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sampleBank } from '@/fixtures/bank';
-import { APPLICATIONS_CSV_HEADER, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
+import { APPLICATIONS_CSV_HEADER, parseApplicationsCsv, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
 import { writeBank } from '@/core/bank';
 import { editFact } from '@/core/bank-edit';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
@@ -219,7 +219,7 @@ describe('saving to a linked folder (FR-9.3)', () => {
     expect(body[0]?.[15]).toBe('emailed');
     // The post's age as the skill measured it is kept.
     expect(body[0]?.[6]).toBe('4');
-    // Left exactly as the file had them.
+    // Kept with every cell's text as the file had it.
     expect(body).toContainEqual(odd);
     expect(body).toContainEqual(extra);
     expect(body).toContainEqual(repeat);
@@ -487,7 +487,7 @@ describe('the CV files in a linked folder (FR-9.8, FRD D24)', () => {
       expect(result.nextBase.rows[FOLDER]).toBe(hash(rowText(app({ status: 'ready' }))));
     });
 
-    it('carries rows it can\'t use exactly as written', () => {
+    it('carries rows it can\'t use with every cell\'s text as written', () => {
       const odd = { ...app({ folder: '../odd' }), needsReview: [] };
       const plan = planFolderWrite([{ name: 'applications.csv', data: rowFile(odd, app()) }], cvData({ bank: null }), { hashOf: hash });
       const written = plan.writes.find((file) => file.name === 'applications.csv');
@@ -772,5 +772,104 @@ describe('evidence across a bank the folder brings (FRD D24, PR 8)', () => {
     if (!result.ok) throw new Error(result.problem);
     const written = readBrief(dec(files.get(BRIEF_PATH))!);
     expect(written.kind === 'ok' && written.brief.evidence).toEqual(UNDECIDED);
+  });
+});
+
+describe('the formula guard in the folder (FRD §11.2, D25)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const blank = Object.fromEntries(APPLICATIONS_CSV_HEADER.map((name) => [name, ''])) as ApplicationRow;
+  const app = (change: Partial<ApplicationRow> = {}): AppApplication => ({
+    row: { ...blank, created_on: '2026-11-30', company: 'Acme', role: 'Frontend engineer', status: 'draft', folder: FOLDER, ...change },
+    extraFields: [],
+    needsReview: [],
+  });
+
+  it('keeps a legacy leads.csv row it can\'t hold, with a =cmd cell: written guarded, counted as kept, same values read back', async () => {
+    const odd = fields({ company: 'Odd Status Co', source_url: 'https://news.example/post/2', status: 'maybe-later', fit: '=cmd|calc' });
+    const legacy = [[...LEADS_CSV_HEADER], odd].map((row) => row.join(',')).join('\n') + '\n';
+    expect(legacy).toContain(',=cmd|calc,');
+    const { folder, files } = memFolder(new Map([['leads.csv', enc(legacy)]]));
+    const result = await writeFolder(folder, { ...emptyData(), profile }, DAY);
+    if (!result.ok) throw new Error(result.problem);
+    expect(result.keptAsWritten).toBe(1);
+    const text = dec(files.get('leads.csv')) ?? '';
+    expect(text).toContain(",'=cmd|calc,");
+    expect(parseCsv(text).slice(1)).toEqual([odd]);
+    for (const row of parseCsv(text, { formulaGuard: false })) for (const cell of row) expect(/^[=+\-@\t\r]/.test(cell)).toBe(false);
+  });
+
+  it('keeps a reviewed applications.csv row with a =cmd cell: written guarded, counted, same values', () => {
+    const odd = { ...app({ folder: '../odd', role: '=cmd|calc' }), needsReview: [] };
+    const legacy = `${APPLICATIONS_CSV_HEADER.join(',')}\n${APPLICATIONS_CSV_HEADER.map((name) => odd.row[name]).join(',')}\n`;
+    const plan = planFolderWrite([{ name: 'applications.csv', data: enc(legacy) }], appData({ applications: [app()], bank: null }), { hashOf: hash });
+    expect(plan.cvKeptAsWritten).toBe(1);
+    const written = dec(plan.writes.find((file) => file.name === 'applications.csv')?.data) ?? '';
+    expect(written).toContain("'=cmd|calc");
+    const parsed = parseApplicationsCsv(written);
+    expect(parsed.ok && parsed.applications.some((entry) => entry.row.role === '=cmd|calc' && entry.row.folder === '../odd')).toBe(true);
+  });
+
+  it('a settled row with a trigger cell (a company named @Home Labs) hashes the same, and is written guarded with nothing left', async () => {
+    const phone = app({ company: '@Home Labs' });
+    const legacy = `${APPLICATIONS_CSV_HEADER.join(',')}\n${APPLICATIONS_CSV_HEADER.map((name) => phone.row[name]).join(',')}\n`;
+    // The base was stored before the guard, from the same values.
+    const settled = { ...emptyBase(), rows: { [FOLDER]: hash(rowText(phone)) } };
+    expect(rowText(phone)).toContain(',@Home Labs,');
+    const { folder, files } = memFolder(new Map([['applications.csv', enc(legacy)]]));
+    const result = await writeFolder(folder, appData({ applications: [{ ...phone, row: { ...phone.row, status: 'ready' } }], bank: null }), DAY, { base: settled });
+    if (!result.ok) throw new Error(result.problem);
+    expect(result.cvLeft).toBe(0);
+    expect(dec(files.get('applications.csv'))).toContain(",'@Home Labs,");
+  });
+});
+
+describe('a copy of every file a Save writes over (the owner\'s rule, FRD D24)', () => {
+  const today = (name: string) => `${BACKUP_FOLDER}/backups/${DAY}/${name}`;
+  const besides = (files: Map<string, Uint8Array>, prefix: string) => [...files.keys()].filter((name) => name.startsWith(`${BACKUP_FOLDER}/backups/${DAY}/${prefix}`)).sort();
+
+  it('keeps a hand edit to leads.csv made after the day\'s first copy, hashed beside it', async () => {
+    const { folder, files } = memFolder(new Map([['leads.csv', enc(csv(fields({})))]]));
+    const first = await writeFolder(folder, appData(), DAY);
+    if (!first.ok) throw new Error(first.problem);
+    // The skill edits the file by hand after the first Save.
+    const edited = csv(fields({ fit: 'Edited by the skill at 11:00' }));
+    files.set('leads.csv', enc(edited));
+    const second = await writeFolder(folder, appData(), DAY);
+    if (!second.ok) throw new Error(second.problem);
+    expect(second.copied).toBeGreaterThanOrEqual(1);
+    const copies = besides(files, 'leads');
+    expect(copies.map((name) => dec(files.get(name)))).toContain(edited);
+    expect(copies.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('copies get-me-hired.json and profile.md when it writes over them, and a profile.md edited by hand', async () => {
+    const { folder, files } = memFolder(new Map([['get-me-hired.json', enc('{"format_version":1}\n')], ['profile.md', enc(writeProfileMd({ ...profile, roles: ['Edited by hand'] }))]]));
+    const result = await writeFolder(folder, appData(), DAY);
+    if (!result.ok) throw new Error(result.problem);
+    expect(dec(files.get(today('get-me-hired.json')))).toBe('{"format_version":1}\n');
+    expect(dec(files.get(today('profile.md')))).toBe(writeProfileMd({ ...profile, roles: ['Edited by hand'] }));
+  });
+
+  it('copies nothing it doesn\'t write over: an equal or unreadable profile.md, and a Save with nothing to write', () => {
+    const same = planFolderWrite([{ name: 'profile.md', data: enc(writeProfileMd(profile)) }], appData());
+    expect(same.preserve.map((file) => file.name)).not.toContain('profile.md');
+    const odd = planFolderWrite([{ name: 'profile.md', data: enc('Not a profile the app can read.') }], appData());
+    expect(odd.preserve.map((file) => file.name)).not.toContain('profile.md');
+    const exported = backupFiles(appData());
+    const nothing = planFolderWrite(exported, appData());
+    expect(nothing.writes).toEqual([]);
+    expect(nothing.preserve).toEqual([]);
+  });
+
+  it('copies exactly the files it writes over, and no others', () => {
+    const existing = [
+      { name: 'leads.csv', data: enc(csv(fields({ fit: 'Old' }))) },
+      { name: 'get-me-hired.json', data: enc('{"format_version":1}\n') },
+    ];
+    const plan = planFolderWrite(existing, appData());
+    const replaced = plan.writes.map((file) => file.name).filter((name) => existing.some((file) => file.name === name)).sort();
+    expect(plan.preserve.map((file) => file.name).sort()).toEqual(replaced);
+    for (const copy of plan.preserve) expect(dec(copy.data)).toBe(dec(existing.find((file) => file.name === copy.name)?.data));
   });
 });

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { folderSaveMessage, folderSaveWithMerge, importMessage, judgedChanged, judgedChangedMessage, type SaveOutcome } from './folder-message';
 import type { MergeSummary } from './backup';
 
-const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, added: 0, ...change });
+const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, added: 0, copied: 0, ...change });
 
 describe('the words after a Save to the folder (FIX 1)', () => {
   it('says nothing changed only when nothing was written and nothing was left', () => {
@@ -14,6 +14,18 @@ describe('the words after a Save to the folder (FIX 1)', () => {
     expect(text).toMatch(/^Nothing was written to your folder\. 1 CV file or row in your folder was changed outside this browser/);
     expect(text).toContain('may still hold details of a person you deleted here');
     expect(text).not.toContain('already has everything');
+  });
+
+  it('names the backup folder when a later Save of the day kept copies of files it wrote over', () => {
+    const text = folderSaveMessage(outcome({ wrote: 1, copied: 1 }), '2026-11-30');
+    expect(text).toBe('Saved 1 file to your folder. A copy of each file it wrote over is in .get-me-hired/backups/2026-11-30.');
+    // The day's first copy says it its own way, and a Save that copied nothing says nothing about copies.
+    expect(folderSaveMessage(outcome({ wrote: 1, backedUp: true, copied: 1 }), '2026-11-30')).toBe('Saved 1 file to your folder. A copy of the files from before is in .get-me-hired/backups/2026-11-30.');
+    expect(folderSaveMessage(outcome({ wrote: 1 }), '2026-11-30')).toBe('Saved 1 file to your folder.');
+  });
+
+  it('says a kept row keeps the text of each cell, not that nothing changed', () => {
+    expect(folderSaveMessage(outcome({ wrote: 1, keptAsWritten: 2 }), '2026-11-30')).toBe('Saved 1 file to your folder. 2 rows the app can’t read in full were kept, with the text of each cell as it was.');
   });
 
   it('says what was written and what was left', () => {

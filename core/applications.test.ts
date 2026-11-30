@@ -58,9 +58,10 @@ describe('applications.csv (FRD §11.7)', () => {
     expect(read.applications.map((application) => application.row)).toEqual(rows.map((entry) => entry.row));
     expect(read.applications.every((application) => application.needsReview.length === 0)).toBe(true);
     expect(writeApplicationsCsv(read.applications)).toBe(text);
-    // A ";" stays part of the text, and a formula-looking cell is written as data.
+    // A ";" stays part of the text, and a formula-looking cell is guarded in the file (D25) and read back as it was.
     expect(read.applications[2]?.row.role).toBe('a; b; c');
     expect(read.applications[2]?.row.company).toBe('=SUM(A1)');
+    expect(text).toContain("'=SUM(A1)");
   });
 
   it('refuses a file whose header is not §11.7\'s, and an empty one', () => {

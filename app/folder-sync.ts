@@ -38,8 +38,10 @@ export async function hashAll(texts: Iterable<string>): Promise<ReadonlyMap<stri
 }
 
 /** An application row as one CSV, header included: the form both sides of a comparison are hashed in. */
+// The hash form of a row: its values, unguarded, so a copy settled before the formula guard hashes the same after it.
+// Never written anywhere: the files are written by writeApplicationsCsv with the guard on.
 export const rowText = (application: { row: Parameters<typeof writeApplicationsCsv>[0][number]['row']; extraFields?: readonly string[] }) =>
-  writeApplicationsCsv([{ row: application.row, extraFields: application.extraFields ?? [] }]);
+  writeApplicationsCsv([{ row: application.row, extraFields: application.extraFields ?? [] }], { formulaGuard: false });
 
 /**
  * The base after a Read the user confirmed: the folder's copies, as read, are

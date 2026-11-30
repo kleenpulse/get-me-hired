@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv, writeCsv } from './csv';
+import { guardCell, parseCsv, writeCsv } from './csv';
+import { APPLICATIONS_CSV_HEADER, APPLICATION_STATUSES, ATS, FOUND_VIA, OUTCOMES, TOUCH } from './applications';
+import { LEADS_CSV_HEADER, LEAD_STATUSES, LEAD_TYPES } from './leads-csv';
+import { SIGNALS } from './lead';
 
 describe('parseCsv', () => {
   it('reads plain rows', () => {
@@ -116,5 +119,76 @@ describe('writeCsv', () => {
     ];
     expect(parseCsv(writeCsv(rows))).toEqual(rows);
     expect(parseCsv(writeCsv(rows, { bom: true }))).toEqual(rows);
+  });
+});
+
+describe('the formula guard (FRD §11.2, D25)', () => {
+  const TRIGGER = /^[=+\-@\t\r]/;
+  /** A small seeded generator, so a failure can be replayed. */
+  const rng = (seed: number) => () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  // A hostile alphabet, or the fuzz would almost never start a cell with a trigger.
+  const ALPHABET = ["'", '=', '+', '-', '@', '\t', '\r', '\n', '"', ',', ' ', 'a'];
+
+  it('writes a guarded value, then quotes it: never a quote outside the guard', () => {
+    expect(writeCsv([['=1+1,x', 'b']])).toBe(`"'=1+1,x",b\n`);
+    // Quoting is decided on the guarded value: it no longer starts with white space, so it needs no quotes.
+    expect(writeCsv([['\tx', 'b']])).toBe(`'\tx,b\n`);
+    expect(writeCsv([['\rx', 'b']])).toBe(`"'\rx",b\n`);
+    expect(writeCsv([['-5', '+44 20 7946 0000', '@home', 'plain']])).toBe(`'-5,'+44 20 7946 0000,'@home,plain\n`);
+    expect(writeCsv([["'=x", "''-y", "'plain"]])).toBe(`''=x,'''-y,'plain\n`);
+  });
+
+  it('reads each value back exactly, and only takes off a guard before a trigger', () => {
+    const values = ['=1+1,x', '\tx', '\rx', '-5', '+44', '@home', "'=x", "''-y", "'plain", "'", 'a=b', ''];
+    expect(parseCsv(writeCsv([values, ['end']]))).toEqual([values, ['end']]);
+    expect(parseCsv(`'plain,''x\n`)).toEqual([["'plain", "''x"]]);
+  });
+
+  it('leaves the cells exactly as the file has them when asked', () => {
+    expect(parseCsv(`'=x,'-y\n`, { formulaGuard: false })).toEqual([["'=x", "'-y"]]);
+    expect(writeCsv([['=x']], { formulaGuard: false })).toBe('=x\n');
+  });
+
+  it('holds both properties for any cell (seeded, hostile alphabet)', () => {
+    const next = rng(20261130);
+    for (let run = 0; run < 3000; run++) {
+      const rows = Array.from({ length: 1 + Math.floor(next() * 3) }, () =>
+        // Two or more cells: a lone empty cell is a blank line, which the reader skips by design.
+        Array.from({ length: 2 + Math.floor(next() * 3) }, () => Array.from({ length: Math.floor(next() * 6) }, () => ALPHABET[Math.floor(next() * ALPHABET.length)]).join('')),
+      );
+      const text = writeCsv(rows);
+      // (a) No raw cell, after unquoting, starts with a trigger.
+      for (const row of parseCsv(text, { formulaGuard: false })) for (const cell of row) expect(TRIGGER.test(cell), JSON.stringify(cell)).toBe(false);
+      // (b) The guarded reader gives back the rows.
+      expect(parseCsv(text)).toEqual(rows);
+    }
+  });
+
+  it('never changes a name or fixed value the app writes (headers, statuses, labels, markers)', () => {
+    const fixed = [
+      ...LEADS_CSV_HEADER,
+      ...APPLICATIONS_CSV_HEADER,
+      ...LEAD_STATUSES,
+      ...LEAD_TYPES,
+      ...APPLICATION_STATUSES,
+      ...FOUND_VIA,
+      ...ATS,
+      ...TOUCH,
+      ...OUTCOMES,
+      ...SIGNALS,
+      // What leadToRow and contactText put in front of a value, and the confidence words.
+      '~',
+      'DM: ',
+      'form: ',
+      'apply: ',
+      'method',
+      'guess',
+      'published (',
+      'pattern (from ',
+    ];
+    for (const value of fixed) expect(guardCell(value), value).toBe(value);
   });
 });
