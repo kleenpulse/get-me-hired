@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeIndexedDb } from '@/fixtures/idb';
 import { emptyBank, type Bank } from '@/core/bank';
-import { addAlias, addFact, addRole, addSkill, editFact, removeAlias, removeFact, renameSkill, type EditResult } from '@/core/bank-edit';
+import { addAlias, addFact, addRole, addSkill, editFact, mergeEntries, removeAlias, removeFact, renameSkill, splitEntry, type EditResult } from '@/core/bank-edit';
 import type { Brief } from '@/core/brief';
 import { emptyData } from './data';
 import { bankRepair, evidenceFactIds, repairedRecord } from './evidence-repair';
@@ -152,5 +152,30 @@ describe('stored requirements read their skills again when the bank\'s skills ch
     expect(applyInMemory(records, bankRepair(before, after)!)).toBe(true);
     expect(records.get('a')).toEqual({ ...changed, brief: { ...changed.brief!, requirements: [req('q1', 'React.js', [])] }, writtenAt: 2 });
     expect(records.get('b')).toEqual(same);
+  });
+});
+
+describe('a merge or a split writes no application record (part 2c)', () => {
+  it('leaves evidence and requirement skills alone, in IndexedDB too', async () => {
+    let before = ok(addSkill(withRole, { name: 'React', group: 'framework' }));
+    before = ok(addRole(before, { employer: 'Acme', title: 'Engineer', start: '2021-01', end: '2023-03', kind: 'employee', stack: [] }));
+    const acme = before.roles.find((known) => known.employer === 'Acme')!.id;
+    before = ok(addFact(before, roleId, { text: 'Rebuilt the checkout in React and failed payments fell by 18%.', skills: ['React'] }));
+    before = ok(addFact(before, roleId, { text: 'Wrote the runbook.', skills: [] }));
+    const [fact] = before.facts;
+    const held: ApplicationRecord = {
+      folder: 'a',
+      posting: post,
+      brief: { requirements: [{ id: 'q1', kind: 'must', label: 'React', quote: 'React', skills: ['React'] }], knockouts: [], evidence: [{ requirementId: 'q1', factIds: [fact!.id], strength: 'backed' }] },
+      writtenAt: 1,
+    };
+    const merged = ok(mergeEntries(before, roleId, acme));
+    const split = ok(splitEntry(before, roleId, [fact!.id], { employer: 'Kettle', title: 'Designer', start: '2022-01', end: 'present', kind: 'employee', stack: [] }));
+    for (const after of [merged, split]) expect(bankRepair(before, after)!.each!(held)).toBeNull();
+    const idb = fakeIndexedDb({ data: { ...emptyData(), bank: before, formatVersion: 2, revision: 1 }, [recordKey('a')]: held });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    await saveData({ ...emptyData(), bank: merged }, 1, bankRepair(before, merged));
+    expect(idb.records.get(recordKey('a'))).toEqual(held);
   });
 });

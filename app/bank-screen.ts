@@ -210,3 +210,67 @@ export function startingTarget(entry: SuggestedEntry): TargetForm {
     existing: '',
   };
 }
+
+// Merging entries (FR-11.8, part 2c): what the screen names, worked out here so it can be tested.
+
+const entryWords = strings.bank.entries;
+
+/**
+ * A label for every role and project that tells twins apart: "title, employer" for a role and the name for a
+ * project, and when two of one kind would read the same, the role's dates or the project's date or link, then a
+ * number if they still match. A merge can't be undone, so its list must never offer two entries under one label.
+ */
+export function entryLabels(bank: Pick<Bank, 'roles' | 'projects'>): Map<string, string> {
+  const labels = new Map<string, string>();
+  const settle = <T extends { id: string }>(items: readonly T[], base: (item: T) => string, more: (item: T) => string) => {
+    const first = items.map((item) => ({ id: item.id, label: base(item) }));
+    const count = (list: { label: string }[], label: string) => list.filter((entry) => entry.label === label).length;
+    const second = first.map((entry, at) => (count(first, entry.label) > 1 && more(items[at]!) ? { ...entry, label: `${entry.label} (${more(items[at]!)})` } : entry));
+    const seen = new Map<string, number>();
+    for (const entry of second) {
+      if (count(second, entry.label) === 1) {
+        labels.set(entry.id, entry.label);
+        continue;
+      }
+      const n = (seen.get(entry.label) ?? 0) + 1;
+      seen.set(entry.label, n);
+      labels.set(entry.id, `${entry.label} #${n}`);
+    }
+  };
+  settle(bank.roles, (role) => `${role.title}, ${role.employer}`, (role) => entryWords.dates(role.start, role.end));
+  settle(bank.projects, (project) => project.name, (project) => project.date ?? project.link ?? '');
+  return labels;
+}
+
+/** The values a merge drops with the source entry, in the order the entry shows them; fields it doesn't hold are left out. */
+export function lostOnMerge(bank: Pick<Bank, 'roles' | 'projects'>, sourceId: string): string[] {
+  const role = bank.roles.find((known) => known.id === sourceId);
+  if (role) {
+    return [entryWords.dates(role.start, role.end), entryWords.kinds[role.kind], ...(role.link ? [role.link] : []), ...(role.stack.length > 0 ? [role.stack.join(', ')] : [])];
+  }
+  const project = bank.projects.find((known) => known.id === sourceId);
+  if (!project) return [];
+  return [
+    ...(project.tagline ? [project.tagline] : []),
+    ...(project.date ? [project.date] : []),
+    ...(project.link ? [project.link] : []),
+    ...(project.source ? [project.source] : []),
+    ...(project.stack.length > 0 ? [project.stack.join(', ')] : []),
+  ];
+}
+
+/** Where moved facts will show: the target's own name, with a role's dates. */
+export function shownUnder(bank: Pick<Bank, 'roles' | 'projects'>, targetId: string): string {
+  const role = bank.roles.find((known) => known.id === targetId);
+  if (role) return `${role.title}, ${role.employer}, ${entryWords.dates(role.start, role.end)}`;
+  return bank.projects.find((known) => known.id === targetId)?.name ?? '';
+}
+
+/**
+ * The entry a merge goes into, from what is offered now: the one picked while it is still offered, else the first,
+ * else none. The list is worked out again from the newest bank on every render, so a target another tab deleted
+ * or merged away is never kept, and the panel never sends a merge to something it doesn't show.
+ */
+export function mergeChoice<T extends { id: string }>(offered: readonly T[], picked: string): T | null {
+  return offered.find((item) => item.id === picked) ?? offered[0] ?? null;
+}

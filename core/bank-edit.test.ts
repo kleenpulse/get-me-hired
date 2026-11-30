@@ -11,6 +11,10 @@ import {
   editRole,
   entryReach,
   factReach,
+  mergeEntries,
+  mergeReach,
+  moveFactTo,
+  splitEntry,
   moveFact,
   numbersOf,
   removeAlias,
@@ -164,6 +168,9 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
       const start = sampleBank();
       const tagged = start.facts.findIndex((fact) => fact.skills.length > 0);
       let bank = tagged === -1 ? start : { ...start, facts: start.facts.map((fact, at) => (at === tagged ? { ...fact, skills: fact.skills.map((tag) => tag.toLowerCase()) } : fact)) };
+      // And one parent whose orders hold a gap and a tie, as a file may (part 2c, R3).
+      const gapped = bank.facts[0]?.parent;
+      bank = { ...bank, facts: bank.facts.map((fact) => (fact.parent === gapped ? { ...fact, order: fact.order === 0 ? 0 : 4 } : fact)) };
       for (let step = 0; step < 15; step++) {
         const parents = [...bank.roles, ...bank.projects].map((item) => item.id);
         const facts = bank.facts.map((fact) => fact.id);
@@ -171,7 +178,8 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
         const skills = bank.skills.filter(() => next() < 0.3).map((skill) => skill.name);
         const skillNames = bank.skills.map((skill) => skill.name);
         const aliased = bank.skills.filter((skill) => skill.aliases.length > 0);
-        const choice = Math.floor(next() * 13);
+        const choice = Math.floor(next() * 16);
+        const touched = new Set<string>();
         const result =
           choice === 0 ? addRole(bank, { ...role, employer: pick(['Acme', 'Tidewater', 'Kettle']) })
           : choice === 1 && parents.length > 0 ? addFact(bank, pick(parents), { text, skills })
@@ -185,8 +193,17 @@ describe('any sequence of edits leaves a bank that reads back, with no dangling 
           : choice === 9 && aliased.length > 0 ? (() => { const skill = pick(aliased); return removeAlias(bank, skill.name, pick(skill.aliases)); })()
           : choice === 10 && skillNames.length > 0 ? removeSkill(bank, pick(skillNames))
           : choice === 11 && skillNames.length > 0 ? setSkillGroup(bank, pick(skillNames), pick(['tool', 'language'] as const))
+          : choice === 12 && facts.length > 0 && parents.length > 0 ? (() => { const id = pick(facts); const to = pick(parents); touched.add(to).add(bank.facts.find((fact) => fact.id === id)!.parent); return moveFactTo(bank, id, to); })()
+          : choice === 13 && parents.length > 1 ? (() => { const from = pick(parents); const to = pick(parents); touched.add(to); return mergeEntries(bank, from, to); })()
+          : choice === 14 && facts.length > 0 ? (() => { const id = pick(facts); const from = bank.facts.find((fact) => fact.id === id)!.parent; touched.add(from); const input = bank.roles.some((known) => known.id === from) ? { ...role, employer: 'Split Co' } : { name: 'Split', tagline: '', stack: [] }; const result = splitEntry(bank, from, [id], input); if (result.kind === 'ok' && result.id) touched.add(result.id); return result; })()
           : addProject(bank, { name: pick(['Map Lint', 'Tide']), tagline: '', stack: [] });
         if (result.kind === 'ok') bank = result.bank;
+        else touched.clear();
+        // Every parent a move, merge or split touched holds its facts at exactly 0..n-1 (R3).
+        for (const parent of touched) {
+          const orders = bank.facts.filter((fact) => fact.parent === parent).map((fact) => fact.order).sort((a, b) => a - b);
+          expect(orders, `run ${run} step ${step}: ${parent}`).toEqual(orders.map((_, at) => at));
+        }
         const read = readBank(writeBank(bank));
         expect(read.kind, `run ${run} step ${step}`).toBe('ok');
         const factIds = new Set(bank.facts.map((fact) => fact.id));
@@ -428,5 +445,105 @@ describe('a fact tag spelled another way, from a file edited outside the app (re
     const bank = ok(removeAlias(read('React.js'), 'React', 'React.js'));
     expect(bank.facts[0]!.skills).toEqual(['React']);
     expect(bank.skills.find((skill) => skill.name === 'React')?.factIds).toEqual([bank.facts[0]!.id]);
+  });
+});
+
+describe('merging and splitting entries (FR-11.8, part 2c)', () => {
+  const roleB = { employer: 'Acme', title: 'Engineer', start: '2021-01', end: '2023-03', kind: 'contract' as const, stack: ['Go', 'Postgres'], link: 'https://acme.example' };
+  /** Two roles, X (Tidewater) with three facts and Y (Acme) with one; a project P with one fact. */
+  const start = () => {
+    let bank = ok(addRole(emptyBank(), role));
+    bank = ok(addRole(bank, roleB));
+    bank = ok(addProject(bank, { name: 'Tide chart', tagline: 'A chart', stack: [] }));
+    const [x, y] = bank.roles.map((known) => known.id) as [string, string];
+    const p = bank.projects[0]!.id;
+    for (const text of ['First thing.', 'Second thing.', 'Third thing.']) bank = ok(addFact(bank, x, { text, skills: [] }));
+    bank = ok(addFact(bank, y, { text: 'Acme thing.', skills: [] }));
+    bank = ok(addFact(bank, p, { text: 'Chart thing.', skills: [] }));
+    return { bank, x, y, p };
+  };
+  const under = (bank: Bank, parent: string) => bank.facts.filter((fact) => fact.parent === parent).sort((a, b) => a.order - b.order).map((fact) => [fact.text, fact.order]);
+  const sameFacts = (a: Bank, b: Bank) => {
+    // Ids, words, numbers, skills and sources never change; only parent and order may.
+    const strip = (bank: Bank) => bank.facts.map(({ parent: _p, order: _o, ...rest }) => rest).sort((m, n) => m.id.localeCompare(n.id));
+    expect(strip(b)).toEqual(strip(a));
+    expect(b.skills.map((skill) => skill.factIds)).toEqual(a.skills.map((skill) => skill.factIds));
+    expect(b.summaries).toEqual(a.summaries);
+  };
+
+  it('merges facts after the target\'s own, in their order, keeps the target\'s fields, and drops the source', () => {
+    const { bank, x, y } = start();
+    const merged = mergeEntries(bank, x, y);
+    expect(merged).toMatchObject({ kind: 'ok', id: y, count: 3 });
+    const after = ok(merged);
+    expect(under(after, y)).toEqual([['Acme thing.', 0], ['First thing.', 1], ['Second thing.', 2], ['Third thing.', 3]]);
+    expect(after.roles.map((known) => known.id)).toEqual([y]);
+    expect(after.roles[0]).toEqual(bank.roles.find((known) => known.id === y));
+    sameFacts(bank, after);
+    expect(mergeReach(bank, x)).toEqual({ facts: 3 });
+  });
+
+  it('refuses a merge across kinds, into itself, or with either side gone', () => {
+    const { bank, x, y, p } = start();
+    expect(mergeEntries(bank, x, p)).toMatchObject({ kind: 'invalid', code: 'kind' });
+    expect(mergeEntries(bank, x, x)).toMatchObject({ kind: 'invalid' });
+    expect(mergeEntries(bank, 'r_gone', y)).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(mergeEntries(bank, x, 'r_gone')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+  });
+
+  it('splits picked facts into a new entry in their order, numbers both again, and checks the input as an add', () => {
+    const { bank, x } = start();
+    const facts = bank.facts.filter((fact) => fact.parent === x);
+    const result = splitEntry(bank, x, [facts[2]!.id, facts[0]!.id], { ...role, employer: 'Kettle', title: 'Designer' });
+    expect(result).toMatchObject({ kind: 'ok', count: 2 });
+    const after = ok(result);
+    const made = (result as { id: string }).id;
+    expect(after.roles.find((known) => known.id === made)).toMatchObject({ employer: 'Kettle', title: 'Designer' });
+    expect(under(after, made)).toEqual([['First thing.', 0], ['Third thing.', 1]]);
+    expect(under(after, x)).toEqual([['Second thing.', 0]]);
+    sameFacts(bank, after);
+    expect(splitEntry(bank, x, [], role)).toMatchObject({ kind: 'invalid', code: 'empty' });
+    expect(splitEntry(bank, x, [facts[0]!.id], { name: 'Wrong kind', tagline: '', stack: [] })).toMatchObject({ kind: 'invalid', code: 'kind' });
+    expect(splitEntry(bank, x, [facts[0]!.id], { ...role, start: '2024-13' })).toMatchObject({ kind: 'invalid', code: 'not-a-month' });
+  });
+
+  it('moves one fact to the end of another entry, numbering both again; a role-to-project move is allowed there', () => {
+    const { bank, x, p } = start();
+    const first = bank.facts.find((fact) => fact.parent === x)!;
+    const after = ok(moveFactTo(bank, first.id, p));
+    expect(under(after, p)).toEqual([['Chart thing.', 0], ['First thing.', 1]]);
+    expect(under(after, x)).toEqual([['Second thing.', 0], ['Third thing.', 1]]);
+    expect(ok(moveFactTo(bank, first.id, x))).toBe(bank);
+  });
+
+  it('reads a file\'s gaps and ties by order then place, and leaves every parent it touches at 0..n-1 (R3)', () => {
+    const { bank, x, y } = start();
+    // As a file might hold them: X's orders 0, 5, 5 (a gap and a tie); Y's one fact at 7.
+    const orders = new Map([['First thing.', 0], ['Second thing.', 5], ['Third thing.', 5], ['Acme thing.', 7]]);
+    const read = readBank(writeBank({ ...bank, facts: bank.facts.map((fact) => ({ ...fact, order: orders.get(fact.text) ?? fact.order })) }));
+    if (read.kind !== 'ok') throw new Error('unreadable');
+    const file = read.bank;
+    expect(under(ok(mergeEntries(file, x, y)), y)).toEqual([['Acme thing.', 0], ['First thing.', 1], ['Second thing.', 2], ['Third thing.', 3]]);
+    const third = file.facts.find((fact) => fact.text === 'Third thing.')!;
+    const made = splitEntry(file, x, [third.id], { ...role, employer: 'Kettle' });
+    expect(under(ok(made), x)).toEqual([['First thing.', 0], ['Second thing.', 1]]);
+    expect(under(ok(made), (made as { id: string }).id)).toEqual([['Third thing.', 0]]);
+  });
+
+  it('refuses stale views on the newest data, and counts what really moved (R4)', () => {
+    const { bank, x, y } = start();
+    const facts = bank.facts.filter((fact) => fact.parent === x);
+    // Tab A merges X into Y; tab B, still showing X, splits X or merges into X.
+    const a = ok(mergeEntries(bank, x, y));
+    expect(splitEntry(a, x, [facts[0]!.id], role)).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(mergeEntries(a, y, x)).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    // Tab A splits one fact off X; tab B, whose confirm counted 3, merges X into Y: 2 move.
+    const split = ok(splitEntry(bank, x, [facts[0]!.id], { ...role, employer: 'Kettle' }));
+    expect(mergeEntries(split, x, y)).toMatchObject({ kind: 'ok', count: 2 });
+    // A split whose pick names a fact no longer under X fails whole.
+    expect(splitEntry(split, x, [facts[0]!.id, facts[1]!.id], role)).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    // A suggestion waiting on the Import tab whose target was merged away is refused, with the parent reason.
+    const entry = { file: 'write-ups/x.md', title: 'X', link: '', date: '', stack: [], dates: [], facts: [{ text: 'Shipped it.', heading: '', numbers: [], dates: [] }] };
+    expect(acceptSuggestion(a, entry, { target: { kind: 'existing', id: x }, facts: [{ kind: 'keep' }] }).kind).toBe('invalid');
   });
 });
