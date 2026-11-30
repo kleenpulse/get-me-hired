@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { BOMB_ZIP, BY_HAND_ZIP, NEWER_ZIP } from '@/fixtures/backup-zips';
+import { sampleBank } from '@/fixtures/bank';
+import { BANK_VERSION, writeBank } from '@/core/bank';
 import { LEADS_CSV_HEADER } from '@/core/leads-csv';
 import { NOTES_MAX } from '@/core/lead';
 import { emptyProfile, type Profile } from '@/core/profile';
@@ -65,7 +68,7 @@ describe('the backup (FR-9.2, AC-9.2)', () => {
     expect(restored.leads).toEqual(data.leads.filter((lead) => !lead.sample));
     expect(restored.profile).toEqual(data.profile);
     expect(restored.runs).toEqual(data.runs.filter((run) => !run.sample));
-    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0 });
+    expect(summary).toEqual({ added: data.leads.length - 1, alreadyHere: 0, profile: 'added', runsAdded: 1, needsReview: 0, blocked: 0, bank: 'none' });
   });
 
   it("writes the skill's files, with the leads.csv header exactly as FRD §11.2 says", async () => {
@@ -357,5 +360,116 @@ describe('the monthly cap in a backup (AC-4.13)', () => {
     expect((await read({ runs: [run(null)] })).runs[0]?.listCost).toBeNull();
     for (const bad of [-1, 1e9, '0.5', Number.NaN]) expect((await read({ runs: [run(bad)] })).runs[0]?.listCost).toBeNull();
     expect((await read({ runs: [{ ...run(0), list_cost: undefined }] })).runs[0]).not.toHaveProperty('listCost');
+  });
+});
+
+// The export of realData() at NOW, hashed from main before the fact bank joined the backup (bb7d454).
+const BEFORE_THE_BANK = {
+  zip: 'ab433d36ca7411acee22d116f84ea9707db511bee68c37c16542d1c0869b1e56',
+  files: {
+    'profile.md': '1d65684aa8bbe2cb941e6747c4d922b27c8db3f90e4d44850d29d61aa026a3fe',
+    'leads.csv': '94118072745d31117ef2df37ac854cbbec1cdd6b5ddbb3149d0a3ed1b5853e22',
+    'runs/2026-11-15.md': 'fe57fa455b22821749aa8ea47f6811183b01753221e68d4232c09af10f3b076e',
+    'get-me-hired.json': '38d412d0b2b8f0ddd45231167ecb5358b6db1fe242ab13cbfdc3a7098a5a1cbb',
+  },
+};
+
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+const extrasOf = (files: { name: string; data: Uint8Array }[]) =>
+  JSON.parse(dec.decode(files.find((file) => file.name === 'get-me-hired.json')?.data)) as { format_version: number };
+
+describe('the fact bank in the backup (FR-9.8, AC-16.3, FRD D24)', () => {
+  it('leaves a backup with no bank byte for byte as it was, file by file', () => {
+    const files = backupFiles(realData());
+    // One entry per file, so a failure names the file that changed.
+    expect(Object.fromEntries(files.map((file) => [file.name, sha(file.data)]))).toEqual(BEFORE_THE_BANK.files);
+    expect(sha(backupZip(realData(), NOW))).toBe(BEFORE_THE_BANK.zip);
+    expect(extrasOf(files).format_version).toBe(1);
+  });
+
+  it('writes bank.json before get-me-hired.json, at format version 2, only when there is a bank', () => {
+    const files = backupFiles({ ...realData(), bank: sampleBank() });
+    expect(files.map((file) => file.name)).toEqual(['profile.md', 'leads.csv', 'runs/2026-11-15.md', 'bank.json', 'get-me-hired.json']);
+    expect(dec.decode(files.find((file) => file.name === 'bank.json')?.data)).toBe(writeBank(sampleBank()));
+    expect(extrasOf(files).format_version).toBe(2);
+    // The other files are the same bytes as with no bank.
+    for (const [name, hash] of Object.entries(BEFORE_THE_BANK.files)) {
+      if (name !== 'get-me-hired.json') expect(sha(files.find((file) => file.name === name)!.data)).toBe(hash);
+    }
+    expect(backupFiles({ ...realData(), bank: null }).some((file) => file.name === 'bank.json')).toBe(false);
+  });
+
+  it('restores the bank into a fresh browser, after Delete everything (AC-16.3)', async () => {
+    const read = await readBackup(backupZip({ ...realData(), bank: sampleBank() }, NOW), inflateRaw);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.incoming.bankProblem).toBeNull();
+    const { data, summary } = mergeBackup(emptyData(), read.incoming, false);
+    expect(data.bank).toEqual(sampleBank());
+    expect(summary.bank).toBe('added');
+  });
+
+  it('never picks between two banks: yours is kept unless you say so, and the same bank is "same"', async () => {
+    const theirs = { ...sampleBank(), headlines: ['Design engineer'] };
+    const read = await readBackup(backupZip({ ...emptyData(), bank: theirs }, NOW), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const mine = { ...emptyData(), bank: sampleBank() };
+
+    const kept = mergeBackup(mine, read.incoming, false);
+    expect(kept.data.bank).toEqual(sampleBank());
+    expect(kept.summary.bank).toBe('kept');
+
+    const replaced = mergeBackup(mine, read.incoming, false, true);
+    expect(replaced.data.bank).toEqual(theirs);
+    expect(replaced.summary.bank).toBe('replaced');
+
+    const same = mergeBackup({ ...emptyData(), bank: theirs }, read.incoming, false, true);
+    expect(same.summary.bank).toBe('same');
+    expect(same.data.bank).toEqual(theirs);
+  });
+
+  it.each([
+    ['a newer bank.json', JSON.stringify({ version: BANK_VERSION + 1 }), 'newer'],
+    ['a damaged bank.json', '{ "version": 1, "roles": ', 'damaged'],
+    ['a bank.json that fails its checks', JSON.stringify({ ...JSON.parse(writeBank(sampleBank())), facts: [{ id: 'f_x', parent: 'r_nowhere' }] }), 'damaged'],
+  ] as const)('refuses %s alone: the rest of the backup comes in, and your bank stays', async (_label, bankJson, problem) => {
+    const files = backupFiles(realData()).map((file) => ({ name: file.name, data: file.data }));
+    const read = await readBackup(writeZip([...files, { name: 'bank.json', data: enc.encode(bankJson) }], NOW), inflateRaw);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.incoming.bank).toBeNull();
+    expect(read.incoming.bankProblem).toBe(problem);
+    const { data, summary } = mergeBackup({ ...emptyData(), bank: sampleBank() }, read.incoming, false, true);
+    expect(summary.bank).toBe(problem);
+    expect(data.bank).toEqual(sampleBank());
+    expect(data.leads.length).toBe(realData().leads.length - 1);
+  });
+
+  it('reads a ZIP that holds only bank.json as a backup', async () => {
+    const read = await readBackup(writeZip([{ name: 'bank.json', data: enc.encode(writeBank(sampleBank())) }], NOW), inflateRaw);
+    expect(read.ok && read.incoming.bank).toEqual(sampleBank());
+  });
+
+  it('holds bank.json to the same size limit as every other file', async () => {
+    const huge = new Uint8Array(21 * 1024 * 1024).fill(32);
+    const read = await readBackup(writeZip([{ name: 'bank.json', data: huge }], NOW), inflateRaw);
+    expect(read).toEqual({ ok: false, problem: 'too-big' });
+  });
+});
+
+describe('a backup whose bank.json holds a non-web address', () => {
+  it('is refused alone as damaged, so no screen gets the link, and the leads still come in', async () => {
+    const bank = sampleBank();
+    bank.facts[1]!.proof = 'javascript:alert(document.domain)';
+    const read = await readBackup(backupZip({ ...realData(), bank }, NOW), inflateRaw);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.incoming.bank).toBeNull();
+    expect(read.incoming.bankProblem).toBe('damaged');
+    const { data } = mergeBackup(emptyData(), read.incoming, false);
+    expect(data.bank).toBeNull();
+    expect(data.leads.length).toBe(realData().leads.length - 1);
   });
 });

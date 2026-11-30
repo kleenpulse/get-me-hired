@@ -3,6 +3,7 @@
 //   profile.md          the profile (FR-3.5)
 //   leads.csv           the 17 columns (FRD §11.2)
 //   runs/<date>.md      each hunt's report (FR-8.1)
+//   bank.json           the fact bank (FR-9.8, §11.6), only when there is one
 //   get-me-hired.json   everything the CSV can't hold (§11.3)
 //
 // Never in a backup: keys (they are stored apart, and this file never sees
@@ -24,7 +25,8 @@ import { isValidCadence, isValidDailyTarget, isValidMonthlyCap, isValidRetention
 import { looksLikeProfileMd, readProfileMd, writeProfileMd, type Profile } from '@/core/profile';
 import { isProviderId } from '@/core/providers';
 import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/zip';
-import { FORMAT_VERSION, type AppData, type RunRecord } from './data';
+import { readBank, writeBank, type Bank } from '@/core/bank';
+import { FORMAT_VERSION, formatVersionFor, type AppData, type RunRecord } from './data';
 import { readSources, type SourceSwitches } from './sources';
 
 export const APP_VERSION = '0.1.0';
@@ -32,11 +34,12 @@ export const APP_VERSION = '0.1.0';
 const PROFILE_PATH = 'profile.md';
 const LEADS_PATH = 'leads.csv';
 const EXTRAS_PATH = 'get-me-hired.json';
+const BANK_PATH = 'bank.json';
 const RUN_PATH = /^runs\/(\d{4}-\d{2}-\d{2}(?:-\d+)?\.md)$/;
 
 /** The only paths a backup is read from. Everything else in the ZIP is skipped unread. */
 function isBackupPath(name: string): boolean {
-  return name === PROFILE_PATH || name === LEADS_PATH || name === EXTRAS_PATH || RUN_PATH.test(name);
+  return name === PROFILE_PATH || name === LEADS_PATH || name === EXTRAS_PATH || name === BANK_PATH || RUN_PATH.test(name);
 }
 
 /** The extras for one lead in `get-me-hired.json` (§11.3), with the app's other fields. */
@@ -82,12 +85,17 @@ interface Extras {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** The files of a backup. Sample leads and runs are left out (FR-1.4), and there is nothing about keys. */
+/**
+ * The files of a backup. Sample leads and runs are left out (FR-1.4), and there
+ * is nothing about keys. `bank.json` is there only when there is a bank, and the
+ * format version is the one the contents need (FRD D24), so a backup with no
+ * CV data is byte for byte what it was before the CV half.
+ */
 export function backupFiles(data: AppData): ZipFile[] {
   const leads = data.leads.filter((lead) => !lead.sample);
   const runs = data.runs.filter((run) => !run.sample);
   const extras: Extras = {
-    format_version: FORMAT_VERSION,
+    format_version: formatVersionFor(data),
     app_version: APP_VERSION,
     settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: data.settings.sources, retention_days: data.settings.retentionDays },
     leads: Object.fromEntries(
@@ -130,6 +138,7 @@ export function backupFiles(data: AppData): ZipFile[] {
   for (const run of runs) {
     if (run.report && run.reportName) files.push({ name: `runs/${run.reportName}`, data: encoder.encode(run.report) });
   }
+  if (data.bank) files.push({ name: BANK_PATH, data: encoder.encode(writeBank(data.bank)) });
   files.push({ name: EXTRAS_PATH, data: encoder.encode(`${JSON.stringify(extras, null, 2)}\n`) });
   return files;
 }
@@ -154,6 +163,13 @@ export interface Incoming {
   needsReview: number;
   /** The backup's do-not-contact list, each line checked (FR-5.7). */
   doNotContact: BlockEntry[];
+  /** The backup's fact bank (FR-9.8), or null when it has none or it couldn't be used. */
+  bank: Bank | null;
+  /**
+   * Why the backup's bank.json wasn't used: from a newer version, or damaged. Only
+   * the bank is refused, and the rest of the backup still comes in.
+   */
+  bankProblem: 'newer' | 'damaged' | null;
 }
 
 export type ReadResult = { ok: true; incoming: Incoming } | { ok: false; problem: ImportProblem };
@@ -322,7 +338,8 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
   const leadsText = text(LEADS_PATH);
   const profileText = text(PROFILE_PATH);
   const extrasText = text(EXTRAS_PATH);
-  if (leadsText === null && profileText === null && extrasText === null) return { ok: false, problem: 'not-backup' };
+  const bankText = text(BANK_PATH);
+  if (leadsText === null && profileText === null && extrasText === null && bankText === null) return { ok: false, problem: 'not-backup' };
 
   let extras: Record<string, unknown> = {};
   if (extrasText !== null) {
@@ -335,7 +352,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
     }
     const version = extras.format_version;
     if (typeof version !== 'number' || !Number.isInteger(version)) return { ok: false, problem: 'not-backup' };
-    // A newer format is refused (FRD §11.4). Version 1 is the only one so far, so nothing needs migrating yet.
+    // A newer format is refused (FRD §11.4). Version 2 only adds bank.json, so version 1 needs no migrating.
     if (version > FORMAT_VERSION) return { ok: false, problem: 'newer' };
   }
 
@@ -365,6 +382,15 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
       return { at: `${date}T00:00:00.000Z`, date, status: 'completed', kept: 0, dropped: [], sample: false, report, reportName: name };
     });
 
+  // The bank is read on its own: a newer or damaged bank.json is refused alone (FRD D24).
+  let bank: Bank | null = null;
+  let bankProblem: Incoming['bankProblem'] = null;
+  if (bankText !== null) {
+    const read = readBank(bankText);
+    if (read.kind === 'ok') bank = read.bank;
+    else bankProblem = read.kind === 'newer' ? 'newer' : 'damaged';
+  }
+
   return {
     ok: true,
     incoming: {
@@ -374,6 +400,8 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
       settings: readSettings(extras.settings),
       needsReview,
       doNotContact: Array.isArray(extras.do_not_contact) ? extras.do_not_contact.flatMap((line) => readBlockLine(line, '') ?? []) : [],
+      bank,
+      bankProblem,
     },
   };
 }
@@ -387,15 +415,22 @@ export interface MergeSummary {
   needsReview: number;
   /** Leads left out because the do-not-contact list blocks their domain. */
   blocked: number;
+  /**
+   * The fact bank: `same` when the backup's is this browser's, byte for byte;
+   * `kept` when they differ and the user kept theirs; `newer` and `damaged` when
+   * the backup's bank.json was refused.
+   */
+  bank: 'added' | 'replaced' | 'kept' | 'same' | 'none' | 'newer' | 'damaged';
 }
 
 /**
  * Brings a backup into the data already here, by lead key (FR-6.8). A lead in
  * both keeps this browser's status, emailed marks and notes, and only gains the
  * history entries and sources it didn't have, so nothing moves backwards. The
- * profile is replaced only when the user says so.
+ * profile is replaced only when the user says so, and so is the fact bank: two
+ * banks that differ are never merged or picked between by the app (FRD D24).
  */
-export function mergeBackup(current: AppData, incoming: Incoming, replaceProfile: boolean): { data: AppData; summary: MergeSummary } {
+export function mergeBackup(current: AppData, incoming: Incoming, replaceProfile: boolean, replaceBank = false): { data: AppData; summary: MergeSummary } {
   const byKey = new Map(current.leads.map((lead) => [lead.key, lead]));
   let added = 0;
   let alreadyHere = 0;
@@ -436,18 +471,31 @@ export function mergeBackup(current: AppData, incoming: Incoming, replaceProfile
   const fresh = current.leads.length === 0 && current.profile === null && current.runs.length === 0;
   const profile =
     incoming.profile === null ? 'none' : current.profile === null ? 'added' : replaceProfile ? 'replaced' : 'kept';
+  const mine = current.bank ?? null;
+  const bank: MergeSummary['bank'] =
+    incoming.bankProblem ??
+    (incoming.bank === null
+      ? 'none'
+      : mine === null
+        ? 'added'
+        : writeBank(mine) === writeBank(incoming.bank)
+          ? 'same'
+          : replaceBank
+            ? 'replaced'
+            : 'kept');
 
   return {
     data: {
       ...current,
       profile: profile === 'added' || profile === 'replaced' ? incoming.profile : current.profile,
+      bank: bank === 'added' || bank === 'replaced' ? incoming.bank : mine,
       leads,
       doNotContact,
       runs: [...current.runs, ...newRuns].sort((a, b) => a.at.localeCompare(b.at)),
       // Settings come in only to a fresh browser, so a backup never quietly changes them.
       settings: fresh && incoming.settings ? { ...current.settings, ...incoming.settings } : current.settings,
     },
-    summary: { added, alreadyHere, profile, runsAdded: newRuns.length, needsReview: incoming.needsReview, blocked },
+    summary: { added, alreadyHere, profile, runsAdded: newRuns.length, needsReview: incoming.needsReview, blocked, bank },
   };
 }
 

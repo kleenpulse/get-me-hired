@@ -7,6 +7,8 @@
 // dropped in silence. Writing gives the same bytes for the same bank (AC-16.4),
 // with the fields in the order of §11.6.
 
+import { webAddress } from './profile-draft';
+
 export const BANK_VERSION = 1;
 
 export interface PersonLink {
@@ -311,6 +313,18 @@ export function bankProblems(bank: Bank): string[] {
     });
   bank.summaries.forEach((summary, index) => factRefs(summary.factIds, `bank.summaries[${index}].factIds`));
   bank.skills.forEach((skill, index) => factRefs(skill.factIds, `bank.skills[${index}].factIds`));
+
+  // Every address is a web address (http or https), so no screen is handed a javascript: or data: link from a file.
+  const web = (value: string | undefined, path: string) => {
+    if (value !== undefined && webAddress(value) === null) problems.push(`${path}: must be an http or https address`);
+  };
+  bank.person.links.forEach((link, index) => web(link.url, `bank.person.links[${index}].url`));
+  bank.roles.forEach((role, index) => web(role.link, `bank.roles[${index}].link`));
+  bank.projects.forEach((project, index) => {
+    web(project.link, `bank.projects[${index}].link`);
+    web(project.source, `bank.projects[${index}].source`);
+  });
+  bank.facts.forEach((fact, index) => web(fact.proof, `bank.facts[${index}].proof`));
 
   const names = new Map<string, string>();
   bank.skills.forEach((skill, index) => {

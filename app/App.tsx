@@ -18,6 +18,7 @@ import { strings } from './strings';
 const Board = lazy(() => import('./screens/Board').then((module) => ({ default: module.Board })));
 const Drafts = lazy(() => import('./screens/Drafts').then((module) => ({ default: module.Drafts })));
 const History = lazy(() => import('./screens/History').then((module) => ({ default: module.History })));
+const Bank = lazy(() => import('./screens/Bank').then((module) => ({ default: module.Bank })));
 const Profile = lazy(() => import('./screens/Profile').then((module) => ({ default: module.Profile })));
 const Data = lazy(() => import('./screens/Data').then((module) => ({ default: module.Data })));
 const Settings = lazy(() => import('./screens/Settings').then((module) => ({ default: module.Settings })));
@@ -29,6 +30,7 @@ const TITLES: Record<Route, string> = {
   board: strings.nav.board,
   drafts: strings.nav.drafts,
   history: strings.nav.history,
+  bank: strings.nav.bank,
   profile: strings.nav.profile,
   data: strings.nav.data,
   settings: strings.nav.settings,
@@ -154,6 +156,8 @@ export function App() {
               {route === 'board' && <Board key={reloads} />}
               {route === 'drafts' && <Drafts />}
               {route === 'history' && <History key={reloads} />}
+              {/* Not re-keyed when another tab saves: the import's choices stay, and the bank shown is always the newest. */}
+              {route === 'bank' && <Bank />}
               {route === 'profile' && <Profile key={profileKey.current} />}
               {route === 'data' && <Data key={reloads} />}
               {route === 'settings' && <Settings key={reloads} />}

@@ -2,7 +2,7 @@
 // Sizes are minimums, so they grow with the Text size setting.
 // Nothing here has a border: surfaces are told apart by fill, space and radius.
 
-import { Circle } from 'lucide-react';
+import { Circle, X } from 'lucide-react';
 import type { ButtonHTMLAttributes, ComponentProps, ComponentType, HTMLAttributes, ReactNode } from 'react';
 
 export type Icon = ComponentType<{ size?: number; strokeWidth?: number; className?: string; 'aria-hidden'?: boolean }>;
@@ -184,6 +184,21 @@ export function Banner({
       <p className="min-w-0 flex-1 basis-56 type-body">{children}</p>
       {action}
     </div>
+  );
+}
+
+/**
+ * One line of Small text under anything refused, starting with the cause
+ * (DESIGN.md, Reason line). `alert` is for a refusal that answers a button the
+ * user pressed: focus stays on the button, so a screen reader is told this way
+ * (WCAG 4.1.3). A line tied to a field by `aria-describedby` needs none.
+ */
+export function Reason({ id, alert, children }: { id?: string; alert?: boolean; children: ReactNode }) {
+  return (
+    <p id={id} role={alert ? 'alert' : undefined} className="flex items-start gap-1.5 type-small">
+      <X size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
+      {children}
+    </p>
   );
 }
 
