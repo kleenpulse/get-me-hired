@@ -11,9 +11,12 @@
 //   after that is built on the new data, so it carries the new generation. A
 //   write still carrying an older one was built before the read, from data that
 //   is gone: it is dropped, even though the revision would let it through.
+// - When another tab saved data in a newer format (FRD §11.4), this tab can't
+//   read it, so it must never write over it: it says so once, keeps what it
+//   shows, and from then on writes nothing.
 
 import { emptyData, type AppData } from './data';
-import { revisionOf, StaleDataError } from './storage';
+import { NewerDataError, revisionOf, StaleDataError } from './storage';
 
 export interface SyncStorage {
   load: () => Promise<AppData | null>;
@@ -26,9 +29,12 @@ export interface SyncEvents {
   replace: (data: AppData) => void;
   /** A change made here wasn't saved, because another tab saved first. */
   dropped: () => void;
+  /** Another tab saved data in a newer format: this tab must be reloaded. Fired once. */
+  newer: () => void;
 }
 
-export type WriteOutcome = 'saved' | 'dropped' | 'failed';
+/** `newer`: nothing was written, because the saved data is in a newer format (see `SyncEvents.newer`). */
+export type WriteOutcome = 'saved' | 'dropped' | 'failed' | 'newer';
 
 /** JSON with object keys in order, so two copies built in different ways compare equal. */
 function stable(value: unknown): string {
@@ -53,6 +59,8 @@ export function needsRekey(before: AppData, after: AppData): boolean {
 export class TabSync {
   private revision = 0;
   private generation = 0;
+  /** Set for good once the saved data is in a newer format. */
+  private outdated = false;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -86,6 +94,7 @@ export class TabSync {
   /** Writes a copy of the data. Never over another tab's newer save, and never a copy built before a reload. */
   write(data: AppData): Promise<WriteOutcome> {
     return this.run(async (): Promise<WriteOutcome> => {
+      if (this.outdated) return 'newer';
       if ((data.tabGeneration ?? 0) !== this.generation) {
         this.events.dropped();
         return 'dropped';
@@ -97,6 +106,7 @@ export class TabSync {
       } catch (error) {
         if (!(error instanceof StaleDataError)) return 'failed';
         await this.readNow();
+        if (this.outdated) return 'newer';
         this.events.dropped();
         return 'dropped';
       }
@@ -112,7 +122,17 @@ export class TabSync {
   }
 
   private async readNow(): Promise<void> {
-    const saved = await this.storage.load();
+    if (this.outdated) return;
+    let saved: AppData | null;
+    try {
+      saved = await this.storage.load();
+    } catch (error) {
+      if (!(error instanceof NewerDataError)) throw error;
+      // Kept as it is: this tab's copy stays on screen, and nothing is written over the newer data.
+      this.outdated = true;
+      this.events.newer();
+      return;
+    }
     // Same revision: nothing changed, including nothing stored yet on a first visit.
     if (revisionOf(saved) === this.revision) return;
     this.revision = revisionOf(saved);

@@ -4,6 +4,7 @@
 
 import { Ban, Check, Download, FileUp, FolderOpen, HardDrive, Save, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
+import { writeBank, type Bank } from '@/core/bank';
 import { applyBlockList, readTypedEntry, sameEntry, type BlockEntry } from '@/core/block';
 import { INPUT } from '@/components/fields';
 import { Banner, Button, Card, IconButton } from '@/components/ui';
@@ -143,6 +144,9 @@ function BlockCard() {
   );
 }
 
+/** Two banks are the same when they write the same bank.json (AC-16.4). */
+const sameBank = (a: Bank, b: Bank) => writeBank(a) === writeBank(b);
+
 /** A backup is a few megabytes at most. A bigger file is refused before it is read. */
 const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
@@ -168,14 +172,15 @@ function ImportConfirm({
 }) {
   const { data, actions } = useApp();
   const [replaceProfile, setReplaceProfile] = useState(false);
+  const [replaceBank, setReplaceBank] = useState(false);
 
   const bringIn = async () => {
     if (!pending) return;
-    const summary = await actions.importBackup(pending, replaceProfile);
+    const summary = await actions.importBackup(pending, replaceProfile, replaceBank);
     ref.current?.close();
     onDone({
       tone: 'info',
-      text: [b.done(summary.added, summary.alreadyHere, summary.runsAdded), b.profileDone[summary.profile], summary.needsReview > 0 ? b.reviewDone(summary.needsReview) : '']
+      text: [b.done(summary.added, summary.alreadyHere, summary.runsAdded), b.profileDone[summary.profile], b.bankDone[summary.bank], summary.needsReview > 0 ? b.reviewDone(summary.needsReview) : '']
         .filter(Boolean)
         .join(' '),
     });
@@ -187,6 +192,7 @@ function ImportConfirm({
       aria-labelledby="import-title"
       onClose={() => {
         setReplaceProfile(false);
+        setReplaceBank(false);
         onClose();
       }}
       className="on-float m-auto w-[min(480px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
@@ -216,6 +222,19 @@ function ImportConfirm({
               {words.replaceProfile}
             </label>
           )}
+          {/* Only asked when both sides hold a bank and they differ. Keeping yours is the default (FRD D24). */}
+          {pending.bank && data.bank && !sameBank(pending.bank, data.bank) && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
+              <input
+                type="checkbox"
+                checked={replaceBank}
+                onChange={(event) => setReplaceBank(event.target.checked)}
+                className="size-5 cursor-pointer accent-[var(--foreground)]"
+              />
+              {b.replaceBank}
+            </label>
+          )}
+          {pending.bankProblem && <p className="max-w-[68ch] type-small">{b.bankRefused[pending.bankProblem]}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => ref.current?.close()}>{b.cancel}</Button>
             <Button type="submit" variant="primary">
@@ -306,7 +325,7 @@ function FolderCard() {
       const result = await writeFolder(folder as unknown as WritableFolder, data, today);
       if (!result.ok) return setMessage({ tone: 'failure', text: f.writeProblems[result.problem] });
       // What the folder held comes into this browser too, by the same merge as Read.
-      if (result.incoming) await actions.importBackup(result.incoming, false);
+      if (result.incoming) await actions.importBackup(result.incoming, false, false);
       setMessage({
         tone: 'info',
         text:

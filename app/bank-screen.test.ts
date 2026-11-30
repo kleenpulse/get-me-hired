@@ -1,0 +1,223 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { sampleBank } from '@/fixtures/bank';
+import { emptyBank, readBank, writeBank, type Bank } from '@/core/bank';
+import type { FactDecision } from '@/core/bank-import';
+import type { WriteUpFile } from '@/core/write-ups';
+import {
+  acceptInto,
+  bankCounts,
+  canSettle,
+  conflictKey,
+  importView,
+  MAX_WRITE_UP_BYTES,
+  MAX_WRITE_UPS,
+  readMonth,
+  readWriteUpFiles,
+  settleInto,
+  settledKey,
+  startingTarget,
+  targetOf,
+  targetProblems,
+  type TargetForm,
+} from './bank-screen';
+import { emptyData, type AppData } from './data';
+import { revisionOf, StaleDataError } from './storage';
+import { TabSync } from './tab-sync';
+
+const folder = new URL('../fixtures/write-ups/', import.meta.url);
+const writeUps: WriteUpFile[] = readdirSync(folder).map((name) => ({ name: `write-ups/${name}`, text: readFileSync(new URL(name, folder), 'utf8') }));
+const entryFor = (name: string) => importView(null, writeUps).entries.find((entry) => entry.file.endsWith(name))!;
+const keepAll = (count: number): FactDecision[] => Array.from({ length: count }, () => ({ kind: 'keep' }));
+
+/** A bank whose Acme dates differ from the write-up's (Sep 2024 to Mar 2025). */
+function bankWithOtherDates(): Bank {
+  const bank = sampleBank();
+  return { ...bank, roles: bank.roles.map((role) => (role.id === 'r_acme' ? { ...role, start: '2024-10' } : role)) };
+}
+
+describe('the import view (FR-11.4, AC-11.1)', () => {
+  it('gives 3 suggested entries from the 3 write-ups, with no provider and no bank', () => {
+    const view = importView(null, writeUps);
+    expect(view.entries).toHaveLength(3);
+    expect(view.entries.map((entry) => entry.title).sort()).toEqual(['Checkout rebuild at Acme', 'Map Lint: a linter for GeoJSON', 'Tide Chart']);
+    expect(view.conflicts).toEqual([]);
+  });
+
+  it('raises a conflict when a write-up gives other dates than the bank, and the bank can take the pick (FR-11.7)', () => {
+    const bank = bankWithOtherDates();
+    const view = importView(bank, writeUps);
+    expect(view.conflicts).toHaveLength(1);
+    const conflict = view.conflicts[0]!;
+    expect(conflict.options.map((option) => option.value)).toEqual([
+      { field: 'dates', start: '2024-10', end: '2025-03' },
+      { field: 'dates', start: '2024-09', end: '2025-03' },
+    ]);
+    expect(conflict.options[1]?.claims[0]?.source).toEqual({ kind: 'portfolio', ref: 'write-ups/acme-checkout.md' });
+    expect(canSettle(bank, conflict)).toBe(true);
+    expect(canSettle(null, conflict)).toBe(false);
+    expect(conflictKey(conflict)).toBe('role|acme|frontend engineer|dates');
+  });
+
+  it('agrees with a bank that holds the same dates: no conflict', () => {
+    expect(importView(sampleBank(), writeUps).conflicts).toEqual([]);
+  });
+});
+
+describe('settling a conflict (FR-11.7)', () => {
+  const data = (): AppData => ({ ...emptyData(), bank: bankWithOtherDates() });
+  const conflict = () => importView(bankWithOtherDates(), writeUps).conflicts[0]!;
+
+  it('applies only the value the user picked, to that one role', () => {
+    const { data: next, result } = settleInto(data(), conflict(), { option: 1 });
+    expect(result).toEqual({ kind: 'ok' });
+    expect(next.bank?.roles.find((role) => role.id === 'r_acme')).toMatchObject({ start: '2024-09', end: '2025-03' });
+    expect(next.bank?.roles.find((role) => role.id === 'r_own')).toEqual(sampleBank().roles[1]);
+    expect(next.bank?.facts).toEqual(sampleBank().facts);
+  });
+
+  it('takes a value the user typed, through the same checks', () => {
+    const typed = settleInto(data(), conflict(), { typed: { field: 'dates', start: '2024-08', end: 'present' } });
+    expect(typed.data.bank?.roles.find((role) => role.id === 'r_acme')).toMatchObject({ start: '2024-08', end: 'present' });
+    const years = settleInto(data(), conflict(), { typed: { field: 'dates', start: '2024', end: '2025' } });
+    expect(years.result.kind).toBe('invalid');
+    expect(years.data).toEqual(data());
+  });
+
+  it('changes nothing when there is no bank', () => {
+    const empty = emptyData();
+    expect(settleInto(empty, conflict(), { option: 0 })).toEqual({ data: empty, result: { kind: 'invalid', problem: 'There is no bank yet.' } });
+  });
+});
+
+describe('adding a suggestion to the bank (FR-11.6)', () => {
+  it('starts a bank from nothing, and the bank reads back the same (AC-16.4)', () => {
+    const tide = entryFor('tide-chart.md');
+    const form = startingTarget(tide);
+    const { data, result } = acceptInto(emptyData(), tide, { target: targetOf(form), facts: keepAll(tide.facts.length) });
+    expect(result.kind).toBe('ok');
+    expect(data.bank?.projects).toEqual([{ id: 'p_tide-chart', name: 'Tide Chart', tagline: '', link: 'https://tide-chart.example', date: '2025-06', stack: ['TypeScript', 'React', 'D3', 'Vite'] }]);
+    const read = readBank(writeBank(data.bank!));
+    expect(read.kind === 'ok' && read.bank).toEqual(data.bank);
+  });
+
+  it('leaves no trace of a dropped fact (AC-11.4)', () => {
+    const tide = entryFor('tide-chart.md');
+    const decisions: FactDecision[] = tide.facts.map((_, index) => (index === 0 ? { kind: 'drop' } : { kind: 'keep' }));
+    const { data } = acceptInto(emptyData(), tide, { target: targetOf(startingTarget(tide)), facts: decisions });
+    expect(writeBank(data.bank!)).not.toContain('42 components');
+  });
+
+  it('gives the data back unchanged when the target is gone', () => {
+    const start: AppData = { ...emptyData(), bank: sampleBank() };
+    const tide = entryFor('tide-chart.md');
+    const { data, result } = acceptInto(start, tide, { target: { kind: 'existing', id: 'p_gone' }, facts: keepAll(tide.facts.length) });
+    expect(result.kind).toBe('invalid');
+    expect(data).toBe(start);
+  });
+
+  it("builds on another tab's bank, never over it (FRD D24)", async () => {
+    // One stored record shared by two tabs, with saveData's revision check.
+    let record: AppData | null = { ...emptyData(), bank: null, revision: 1 };
+    const storage = {
+      load: async () => record,
+      save: async (data: AppData, base: number) => {
+        if (revisionOf(record) !== base) throw new StaleDataError();
+        record = { ...data, revision: base + 1 };
+        return base + 1;
+      },
+    };
+    let shown: AppData | null = null;
+    const mine = new TabSync(storage, { replace: (data) => (shown = data), dropped: () => {}, newer: () => {} });
+    mine.start(record);
+
+    // The other tab adds the Acme write-up as a role.
+    const acme = entryFor('acme-checkout.md');
+    const theirs = acceptInto(emptyData(), acme, {
+      target: { kind: 'role', employer: 'Acme', title: 'Frontend engineer', start: '2024-09', end: '2025-03', roleKind: 'employee', stack: [] },
+      facts: keepAll(acme.facts.length),
+    });
+    record = { ...theirs.data, revision: 2 };
+
+    // This tab reads it in, then adds Tide Chart to the data it now holds.
+    await mine.reload();
+    expect(shown).not.toBeNull();
+    const tide = entryFor('tide-chart.md');
+    const { data } = acceptInto(shown!, tide, { target: targetOf(startingTarget(tide)), facts: keepAll(tide.facts.length) });
+    expect(await mine.write(data)).toBe('saved');
+    expect(record?.bank?.roles.map((role) => role.employer)).toEqual(['Acme']);
+    expect(record?.bank?.projects.map((project) => project.name)).toEqual(['Tide Chart']);
+    expect(record?.bank?.facts.length).toBe(acme.facts.length + tide.facts.length);
+  });
+});
+
+describe('the target form', () => {
+  const form = (change: Partial<TargetForm>): TargetForm => ({ ...startingTarget(entryFor('tide-chart.md')), ...change });
+
+  it('offers months from a write-up only when it holds one range with months at both ends', () => {
+    const acme = startingTarget(entryFor('acme-checkout.md'));
+    expect(acme.role).toMatchObject({ start: '2024-09', end: '2025-03', present: false });
+    // Tide Chart's range "November 2024 to June 2025" is its only one, and has months.
+    expect(startingTarget(entryFor('tide-chart.md')).role).toMatchObject({ start: '2024-11', end: '2025-06' });
+    expect(startingTarget({ ...entryFor('acme-checkout.md'), dates: [{ text: '2023 to 2024', start: '2023', end: '2024' }] }).role).toMatchObject({ start: '', end: '' });
+  });
+
+  it('names every problem by its field before anything is tried', () => {
+    expect(targetProblems(form({ project: { name: ' ', link: 'ftp://x.example', date: '', stack: [] } }), null)).toEqual({ name: 'empty', link: 'not-a-link' });
+    const role = { employer: 'Acme', title: 'Engineer', start: '2025-03', end: '2024-09', present: false, roleKind: 'employee' as const, stack: [] };
+    expect(targetProblems(form({ kind: 'role', role }), null)).toEqual({ end: 'end-before-start' });
+    expect(targetProblems(form({ kind: 'role', role: { ...role, start: 'March', end: '', employer: '' } }), null)).toEqual({ employer: 'empty', start: 'not-a-month', end: 'empty' });
+    expect(targetProblems(form({ kind: 'role', role: { ...role, end: '', present: true } }), null)).toEqual({});
+    expect(targetProblems(form({ kind: 'existing', existing: 'p_tide-chart' }), sampleBank())).toEqual({});
+    expect(targetProblems(form({ kind: 'existing', existing: 'p_gone' }), sampleBank())).toEqual({ existing: 'gone' });
+    expect(targetProblems(form({ kind: 'existing', existing: '' }), sampleBank())).toEqual({ existing: 'empty' });
+  });
+
+  it('reads a month only as YYYY-MM', () => {
+    expect(readMonth(' 2024-09 ')).toBe('2024-09');
+    expect(readMonth('2024-13')).toBeNull();
+    expect(readMonth('Sep 2024')).toBeNull();
+  });
+});
+
+describe('reading the picked files', () => {
+  it('reads Markdown files, and names the ones it skipped and why', async () => {
+    const read = await readWriteUpFiles([
+      new File(['# One\n\n- A fact.\n'], 'one.md'),
+      new File(['not markdown'], 'notes.txt'),
+      new File([new Uint8Array(MAX_WRITE_UP_BYTES + 1)], 'huge.md'),
+    ]);
+    expect(read.files).toEqual([{ name: 'one.md', text: '# One\n\n- A fact.\n' }]);
+    expect(read.skipped).toEqual([
+      { name: 'notes.txt', reason: 'not-markdown' },
+      { name: 'huge.md', reason: 'too-big' },
+    ]);
+    expect(read.overLimit).toBe(0);
+  });
+
+  it(`reads at most ${MAX_WRITE_UPS} files, and counts the rest`, async () => {
+    const many = Array.from({ length: MAX_WRITE_UPS + 3 }, (_, index) => new File(['- x\n'], `${index}.md`));
+    const read = await readWriteUpFiles(many);
+    expect(read.files).toHaveLength(MAX_WRITE_UPS);
+    expect(read.overLimit).toBe(3);
+  });
+});
+
+describe('the readout', () => {
+  it('counts the bank, and the facts with no proof link', () => {
+    expect(bankCounts(null)).toEqual({ roles: 0, projects: 0, facts: 0, skills: 0, noProof: 0 });
+    expect(bankCounts(sampleBank())).toEqual({ roles: 2, projects: 1, facts: 2, skills: 3, noProof: 1 });
+    expect(bankCounts(emptyBank())).toEqual({ roles: 0, projects: 0, facts: 0, skills: 0, noProof: 0 });
+  });
+});
+
+describe('remembering a settled conflict for the session', () => {
+  it('knows it again by its subject, field and values, and a new value makes it a new disagreement', () => {
+    const conflict = importView(bankWithOtherDates(), writeUps).conflicts[0]!;
+    expect(settledKey(conflict)).toBe('role|acme|frontend engineer|dates|2024-09..2025-03|2024-10..2025-03');
+    const reordered = { ...conflict, options: [...conflict.options].reverse() };
+    expect(settledKey(reordered)).toBe(settledKey(conflict));
+    const later = { ...conflict, options: [...conflict.options, { value: { field: 'dates' as const, start: '2024-08', end: '2025-03' }, claims: [] }] };
+    expect(settledKey(later)).not.toBe(settledKey(conflict));
+  });
+});

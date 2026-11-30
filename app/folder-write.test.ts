@@ -1,3 +1,4 @@
+import { sampleBank } from '@/fixtures/bank';
 import { describe, expect, it } from 'vitest';
 import { writeCsv } from '@/core/csv';
 import { rowToLead } from '@/core/lead-row';
@@ -130,6 +131,15 @@ describe('planning a save to a linked folder (FR-9.3)', () => {
     expect(new Map(plan.writes.map((file) => [file.name, dec(file.data)]))).toEqual(new Map(exported.map((file) => [file.name, dec(file.data)])));
     expect(plan.writes.map((file) => dec(file.data)).join('')).not.toContain('Sample Only Co');
     expect(plan.writes.map((file) => file.name).sort()).toEqual(['get-me-hired.json', 'leads.csv', 'profile.md']);
+  });
+
+  it('leaves the fact bank out of a folder, at format version 1, until the folder reads it back (FRD D24)', () => {
+    const plain = planFolderWrite([], appData());
+    const withBank = planFolderWrite([], { ...appData(), bank: sampleBank() });
+    expect(withBank.writes.map((file) => file.name)).toEqual(plain.writes.map((file) => file.name));
+    expect(new Map(withBank.writes.map((file) => [file.name, dec(file.data)]))).toEqual(new Map(plain.writes.map((file) => [file.name, dec(file.data)])));
+    const json = JSON.parse(dec(withBank.writes.find((file) => file.name === 'get-me-hired.json')?.data) ?? '{}') as { format_version: number };
+    expect(json.format_version).toBe(1);
   });
 
   it('never overwrites a report: a different one with the same name gets the next free name', () => {

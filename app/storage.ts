@@ -3,7 +3,7 @@
 
 import { isDamagedSealedKeys, isSealedKeys, type SealedKeys } from '@/core/key-crypto';
 import { isKeyId, type KeyId } from '@/core/providers';
-import { FORMAT_VERSION, withDefaults, type AppData } from './data';
+import { FORMAT_VERSION, formatVersionFor, withDefaults, type AppData } from './data';
 
 const DATABASE = 'get-me-hired';
 const STORE = 'app';
@@ -93,7 +93,7 @@ export function revisionOf(saved: unknown): number {
 
 /**
  * Saves the data over revision `base`, the one this tab last read or wrote,
- * and resolves with the new revision. The check and the write are one
+ * stamped with `formatVersionFor(data)`, and resolves with the new revision. The check and the write are one
  * transaction, so no other tab can save in between. When the stored revision
  * isn't `base`, nothing is written and it rejects with `StaleDataError`.
  */
@@ -112,7 +112,8 @@ export async function saveData(data: AppData, base: number): Promise<number> {
           transaction.abort();
           return;
         }
-        store.put({ ...data, revision: next }, RECORD);
+        // Stamped with the version its contents need, so an older app refuses data it would be blind to (FRD D24).
+        store.put({ ...data, formatVersion: formatVersionFor(data), revision: next }, RECORD);
       };
       transaction.oncomplete = () => resolve(next);
       transaction.onerror = () => reject(transaction.error ?? new Error('The save failed'));

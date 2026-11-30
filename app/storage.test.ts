@@ -2,7 +2,8 @@
 // which has no IndexedDB, so each test puts in a stand-in.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { emptyData, type AppData } from './data';
+import { sampleBank } from '@/fixtures/bank';
+import { emptyData, FORMAT_VERSION, type AppData } from './data';
 import { newPassphrase, sealKeys } from '@/core/key-crypto';
 import { loadData, loadKeyRecord, loadKeys, NewerDataError, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
 
@@ -219,5 +220,30 @@ describe('the keys record (FR-10.4)', () => {
     const sealed = await sealKeys({ gemini: 'test-key-not-real-0000' }, await newPassphrase('correct horse', 1_000));
     vi.stubGlobal('indexedDB', openWith(sealed));
     expect(await loadKeys()).toEqual({});
+  });
+});
+
+describe('the format version each save is stamped with (FRD §11.4, D24)', () => {
+  it('stamps 1 with no bank, 2 with one, and 1 again when the bank goes, whatever the copy in memory says', async () => {
+    const memory = memoryDatabase({ ...emptyData(), revision: 1 });
+    vi.stubGlobal('indexedDB', memory.factory);
+    await saveData({ ...emptyData(), formatVersion: 2 }, 1);
+    expect(memory.record()).toMatchObject({ formatVersion: 1 });
+    await saveData({ ...emptyData(), bank: sampleBank() }, 2);
+    expect(memory.record()).toMatchObject({ formatVersion: 2, bank: sampleBank() });
+    await saveData({ ...emptyData(), formatVersion: 2, bank: null }, 3);
+    expect(memory.record()).toMatchObject({ formatVersion: 1 });
+  });
+
+  it('opens data with a bank, and refuses data newer than this app reads', async () => {
+    vi.stubGlobal('indexedDB', openWith({ ...emptyData(), formatVersion: 2, bank: sampleBank() }));
+    expect((await loadData())?.bank).toEqual(sampleBank());
+    vi.stubGlobal('indexedDB', openWith({ ...emptyData(), formatVersion: FORMAT_VERSION + 1 }));
+    await expect(loadData()).rejects.toBeInstanceOf(NewerDataError);
+  });
+
+  it('reads data saved before the bank as having none', async () => {
+    vi.stubGlobal('indexedDB', openWith({ formatVersion: 1, leads: [], settings: {}, runs: [] }));
+    expect((await loadData())?.bank).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 // What the app keeps in the browser. Keys are never part of this (FRD §11.1).
 
+import type { Bank } from '@/core/bank';
 import type { BlockEntry } from '@/core/block';
 import type { SpendRecord } from '@/core/budget';
 import { DEFAULT_DISPLAY, isDisplay, type Display } from './display';
@@ -11,7 +12,14 @@ import type { ProviderId } from '@/core/providers';
 import { DEFAULT_RETENTION_DAYS, isValidMonthlyCap, isValidRetentionDays } from '@/core/settings-bounds';
 import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
 
-export const FORMAT_VERSION = 1;
+/**
+ * The newest format this app reads (FRD §11.4). Data is stamped with the version
+ * its contents need (`formatVersionFor`), not with this, so data that holds
+ * nothing new stays readable by an app that reads only version 1.
+ *   1: the hunt's data.
+ *   2: also the CV half's data: the fact bank (FR-9.8, FRD D24).
+ */
+export const FORMAT_VERSION = 2;
 export const DEFAULT_DAILY_TARGET = 20;
 /**
  * The monthly spending cap a new user starts with, in US dollars at the list
@@ -97,7 +105,8 @@ export interface RunRecord {
 }
 
 export interface AppData {
-  formatVersion: typeof FORMAT_VERSION;
+  /** The version the data was stamped with when saved: see `formatVersionFor`. */
+  formatVersion: number;
   /** `null` until the user saves a profile for the first time. */
   profile: Profile | null;
   leads: Lead[];
@@ -122,6 +131,11 @@ export interface AppData {
    */
   extraSpend?: SpendRecord[];
   /**
+   * The fact bank (FRD §6.11, §11.6), or null before the user adds anything to it.
+   * Never an empty bank kept for its own sake, so a backup holds no empty bank.json.
+   */
+  bank?: Bank | null;
+  /**
    * In this tab's memory only, never saved: which read of the data this copy was
    * built on (tab-sync.ts), so a copy built before another tab's data was read in
    * can't be written over it.
@@ -129,9 +143,20 @@ export interface AppData {
   tabGeneration?: number;
 }
 
+/**
+ * The format version data must be stamped with: 2 once it holds a bank, else 1
+ * (FRD D24). An app that reads only version 1 then refuses data it would be blind
+ * to, and data with nothing new, its backups included, stays as it was. When the
+ * bank goes back to null the data holds nothing a version 1 app can't read, so 1
+ * is right again.
+ */
+export function formatVersionFor(data: Pick<AppData, 'bank'>): number {
+  return data.bank ? 2 : 1;
+}
+
 export function emptyData(): AppData {
   return {
-    formatVersion: FORMAT_VERSION,
+    formatVersion: 1,
     profile: null,
     leads: [],
     settings: {
@@ -179,6 +204,7 @@ export function withDefaults(saved: AppData): AppData {
     doNotContact: Array.isArray(saved.doNotContact) ? saved.doNotContact : [],
     huntInProgress: isHuntCheckpoint(saved.huntInProgress) ? saved.huntInProgress : null,
     extraSpend: Array.isArray(saved.extraSpend) ? saved.extraSpend.filter(isSpendRecord) : undefined,
+    bank: typeof saved.bank === 'object' && saved.bank !== null ? saved.bank : null,
     settings: {
       ...fresh.settings,
       ...saved.settings,

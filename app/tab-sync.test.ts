@@ -1,18 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { emptyData, type AppData } from './data';
-import { revisionOf, StaleDataError } from './storage';
+import { NewerDataError, revisionOf, StaleDataError } from './storage';
 import { needsRekey, TabSync, type SyncStorage } from './tab-sync';
 
 /** One stored record shared by "tabs", with saveData's check: write only over the revision you have. */
 function sharedStorage(initial: AppData | null) {
   let record: AppData | null = initial;
   let gate: Promise<void> = Promise.resolve();
+  let newer = false;
+  let saves = 0;
   const storage: SyncStorage = {
     load: async () => {
       await gate;
+      // Like loadData on a record stamped with a version this app doesn't read.
+      if (newer) throw new NewerDataError();
       return record;
     },
     save: async (data, base) => {
+      saves += 1;
       if (revisionOf(record) !== base) throw new StaleDataError();
       record = { ...data, revision: base + 1 };
       return base + 1;
@@ -21,6 +26,13 @@ function sharedStorage(initial: AppData | null) {
   return {
     storage,
     record: () => record,
+    /** How many times a save reached storage. */
+    saves: () => saves,
+    /** Another tab, running a newer app, saves data in a format this one can't read. */
+    newerTabSaves: () => {
+      record = { ...(record ?? emptyData()), formatVersion: 99, revision: revisionOf(record) + 1 };
+      newer = true;
+    },
     /** Another tab saves. */
     otherTabSaves: (change: Partial<AppData>) => {
       record = { ...(record ?? emptyData()), ...change, revision: revisionOf(record) + 1 };
@@ -39,8 +51,9 @@ function sharedStorage(initial: AppData | null) {
 function tab(storage: SyncStorage) {
   const shown: AppData[] = [];
   let dropped = 0;
-  const sync = new TabSync(storage, { replace: (data) => shown.push(data), dropped: () => (dropped += 1) });
-  return { sync, shown, dropped: () => dropped };
+  let newer = 0;
+  const sync = new TabSync(storage, { replace: (data) => shown.push(data), dropped: () => (dropped += 1), newer: () => (newer += 1) });
+  return { sync, shown, dropped: () => dropped, newer: () => newer };
 }
 
 const at = (revision: number, dailyTarget = 20): AppData => ({
@@ -114,7 +127,7 @@ describe('one tab in step with the others (NFR-7)', () => {
     const mine = one.sync.start(at(4, 50))!;
     const cleared = sharedStorage(null);
     // The same tab, now reading a store that was cleared.
-    const sync = new TabSync(cleared.storage, { replace: (data) => one.shown.push(data), dropped: () => {} });
+    const sync = new TabSync(cleared.storage, { replace: (data) => one.shown.push(data), dropped: () => {}, newer: () => {} });
     sync.start(at(4, 50));
     await sync.reload();
     expect(one.shown.at(-1)?.settings.dailyTarget).toBe(emptyData().settings.dailyTarget);
@@ -149,5 +162,48 @@ describe("another tab's hunt progress (FR-4.15)", () => {
   it('does when anything a screen shows changed', () => {
     expect(needsRekey(base, { ...base, settings: { ...base.settings, dailyTarget: 33 } })).toBe(true);
     expect(needsRekey(base, { ...base, runs: [{ at: 'x', date: '2026-11-15', status: 'completed', kept: 0, dropped: [], sample: false }] })).toBe(true);
+  });
+});
+
+describe('another tab saved data in a newer format (FRD §11.4, D24)', () => {
+  it('says so once, writes nothing, and every later write comes back unsaved', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.newerTabSaves();
+    const before = shared.record();
+
+    expect(await mine.sync.write({ ...data, settings: { ...data.settings, dailyTarget: 30 } })).toBe('newer');
+    expect(mine.newer()).toBe(1);
+    expect(mine.dropped()).toBe(0);
+    expect(mine.shown).toEqual([]);
+    expect(shared.record()).toBe(before);
+
+    const saves = shared.saves();
+    expect(await mine.sync.write({ ...data, settings: { ...data.settings, dailyTarget: 40 } })).toBe('newer');
+    await mine.sync.reload();
+    expect(await mine.sync.write(data)).toBe('newer');
+    expect(mine.newer()).toBe(1);
+    expect(shared.saves()).toBe(saves);
+    expect(shared.record()).toBe(before);
+  });
+
+  it('says so once when a reload finds it, and the reload resolves', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.newerTabSaves();
+    await expect(mine.sync.reload()).resolves.toBeUndefined();
+    await mine.sync.reload();
+    expect(mine.newer()).toBe(1);
+    expect(await mine.sync.write(data)).toBe('newer');
+    expect(shared.saves()).toBe(0);
+  });
+
+  it('still fails a write for any other reason as before', async () => {
+    const mine = tab({ load: async () => null, save: async () => Promise.reject(new Error('disk full')) });
+    const data = mine.sync.start(null) ?? mine.sync.stamp(emptyData());
+    expect(await mine.sync.write(data)).toBe('failed');
+    expect(mine.newer()).toBe(0);
   });
 });

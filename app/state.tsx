@@ -65,6 +65,10 @@ import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntSources } from './sources';
 import { needsRekey, TabSync } from './tab-sync';
+import type { SettleResult } from './bank-screen';
+import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
+import type { Acceptance, AcceptResult } from '@/core/bank-import';
+import type { SuggestedEntry } from '@/core/write-ups';
 import { newPassphrase, openKeys, sealedKeyIds, sealKeys, unlock, WrongPassphraseError, type Unlocked } from '@/core/key-crypto';
 import { usd } from './format';
 import { strings } from './strings';
@@ -130,8 +134,19 @@ interface Actions {
   deletePerson: (key: string, personIndex: number, name: string, block: BlockEntry | null) => boolean;
   /** Downloads a backup ZIP of the real data, and notes the date (FR-9.2). */
   exportBackup: () => Promise<void>;
-  /** Brings a read backup in, merged by lead key (FR-6.8). Resolves with what happened. */
-  importBackup: (incoming: Incoming, replaceProfile: boolean) => Promise<MergeSummary>;
+  /**
+   * Brings a read backup in, merged by lead key (FR-6.8). The profile and the fact bank are
+   * replaced only when the user says so. Resolves with what happened.
+   */
+  importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean) => Promise<MergeSummary>;
+  /**
+   * Adds a suggested entry to the fact bank as the user decided (FR-11.6). It is applied to the
+   * newest data, so a bank another tab changed is built on, never written over (FRD D24). On a
+   * problem nothing changes, and the result says why.
+   */
+  acceptSuggestion: (entry: SuggestedEntry, acceptance: Acceptance) => Promise<AcceptResult>;
+  /** Applies the user's pick for a conflict to the fact bank (FR-11.7), to the newest data. */
+  settleConflict: (conflict: Conflict, pick: { option: number } | { typed: ClaimValue }) => Promise<SettleResult>;
   /**
    * Stores a key that passed its test. A provider's key also makes it the one hunts
    * use. Rejects if storage fails.
@@ -353,6 +368,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (unsavedScreen() === 'profile') setChangedElsewhere((current) => current || 'draft-kept');
         },
         dropped: () => setChangedElsewhere('dropped'),
+        // Another tab saved data in a newer format (FRD D24). This tab can't save any more, so a hunt
+        // running here stops before it spends more than it could record, and the app asks for a reload.
+        newer: () => {
+          huntControl.current?.abort();
+          setLoadFailed('newer');
+        },
       },
     );
   }
@@ -923,9 +944,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setData((current) => ({ ...current, settings: { ...current.settings, lastBackupOn: localDate(now) } }));
       },
 
-      importBackup: async (incoming, replaceProfile) => {
+      // Loaded with the screen that uses them, so the first page load doesn't pay for the bank's code.
+      acceptSuggestion: async (entry, acceptance) => {
+        const { acceptInto } = await import('./bank-screen');
+        // Worked out on the data React holds as it applies the change (commit), so the answer the screen
+        // shows is the one that was applied, even when another tab's save landed a moment before.
+        let result: AcceptResult | null = null;
+        await commit((current) => {
+          const change = acceptInto(current, entry, acceptance);
+          result = change.result;
+          return change.data;
+        });
+        return result ?? { kind: 'invalid', problems: [strings.bank.import.notApplied] };
+      },
+
+      settleConflict: async (conflict, pick) => {
+        const { settleInto } = await import('./bank-screen');
+        let result: SettleResult | null = null;
+        await commit((current) => {
+          const change = settleInto(current, conflict, pick);
+          result = change.result;
+          return change.data;
+        });
+        return result ?? { kind: 'invalid', problem: strings.bank.import.notApplied };
+      },
+
+      importBackup: async (incoming, replaceProfile, replaceBank) => {
         const { mergeBackup } = await import('./backup');
-        const { data: merged, summary } = mergeBackup(latest.current, incoming, replaceProfile);
+        const { data: merged, summary } = mergeBackup(latest.current, incoming, replaceProfile, replaceBank);
         latest.current = merged;
         setData(merged);
         return summary;
