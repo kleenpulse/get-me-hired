@@ -5,7 +5,9 @@ import { DEFAULT_CADENCE, setStatus, undoStatus } from '@/core/lifecycle';
 import { APPLICATIONS_CSV_HEADER, applicationLeadKey, type ApplicationRow } from '@/core/applications';
 import { emptyData, type AppApplication, type AppData } from './data';
 import type { ApplicationRecord } from './storage';
-import { deletePerson, erasePerson, nameIsCompany, namesPerson, postingErasure, scrubReport } from './erase';
+import { REMOVED } from '@/core/application-scrub';
+import { addressesAt, deletePerson, erasePerson, longerLeft, nameIsCompany, namesPerson, postingErasure, scrubReport } from './erase';
+import { strings } from './strings';
 import { writeRunReport } from './run-report';
 
 // Invented companies, people and addresses. "Ana" is also inside "Banana",
@@ -316,5 +318,87 @@ describe('deleting a person from the applications (FR-9.5, AC-9.5, FRD D24)', ()
   it('does nothing when the person at that place has changed', () => {
     expect(postingErasure(data, BANANA.key, 0, 'Bo Chen', '2026-12-01')).toBeNull();
     expect(postingErasure(data, 'no such lead', 0, 'Ana', '2026-12-01')).toBeNull();
+  });
+});
+
+// Deleting ana@bananalabs.example must never touch joana@bananalabs.example or ana@bananalabs.example.net (FRD D24).
+describe('only whole addresses are taken out (FRD D24)', () => {
+  const JOANA = person('Joana Reis', 'joana@bananalabs.example');
+  const LABS = lead('Banana Labs', 1, [ANA, JOANA], {
+    about: 'Banana Labs makes lab notebooks. Write to joana@bananalabs.example.',
+    fit: 'They use React. Their old address was joana@bananalabs.example.net.',
+    hooks: [
+      { text: 'Mail joana@bananalabs.example for the demo.', url: 'https://news.ycombinator.com/item?id=1' },
+      { text: 'Write to ana@bananalabs.example.', url: 'https://news.ycombinator.com/item?id=1' },
+    ],
+  });
+
+  it('writes the same stand-in as before: the report\'s word and core\'s are one', () => {
+    expect(strings.report.removed).toBe(REMOVED);
+    expect(REMOVED).toBe('(removed)');
+  });
+
+  it('erasePerson drops a line with theirs, and keeps one with only a longer address', () => {
+    const { lead: erased, droppedHooks } = erasePerson(LABS, 0);
+    expect(droppedHooks.map((hook) => hook.text)).toEqual(['Write to ana@bananalabs.example.']);
+    expect(erased.hooks.map((hook) => hook.text)).toEqual(['Mail joana@bananalabs.example for the demo.']);
+    expect(erased.about).toBe(LABS.about);
+    expect(erased.fit).toBe(LABS.fit);
+    expect(erased.people).toEqual([JOANA]);
+  });
+
+  it('scrubReport keeps a contact line and any line with only a longer address, byte for byte', () => {
+    const report = [
+      '### Banana Labs: Frontend Engineer',
+      '- Contact: Ana (Founder). ana@bananalabs.example',
+      '- Contact: Joana Reis (Founder). joana@bananalabs.example',
+      '- Hook: Mail joana@bananalabs.example for the demo. https://news.ycombinator.com/item?id=1',
+      '',
+      '## Notes',
+      '',
+      '- Wrote to ANA@BananaLabs.example and to joana@bananalabs.example and ana@bananalabs.example.net.',
+    ].join('\n');
+    expect(scrubReport(report, LABS, ANA, [])).toBe(
+      [
+        '### Banana Labs: Frontend Engineer',
+        strings.report.contactRemoved,
+        '- Contact: Joana Reis (Founder). joana@bananalabs.example',
+        '- Hook: Mail joana@bananalabs.example for the demo. https://news.ycombinator.com/item?id=1',
+        '',
+        '## Notes',
+        '',
+        '- Wrote to (removed) and to joana@bananalabs.example and ana@bananalabs.example.net.',
+      ].join('\n'),
+    );
+  });
+
+  it('deletePerson and postingErasure leave the longer addresses, and count each once', () => {
+    const blank = Object.fromEntries(APPLICATIONS_CSV_HEADER.map((column) => [column, ''])) as ApplicationRow;
+    const app: AppApplication = { row: { ...blank, company: 'Other Co', role: 'Engineer', status: 'draft', folder: '2026-11-30-other-co-engineer', found_via: 'joana@bananalabs.example, ana@bananalabs.example' }, extraFields: [], needsReview: [] };
+    const saved: AppData = {
+      ...emptyData(),
+      leads: [LABS],
+      runs: [{ at: '2026-11-15T10:00:00.000Z', date: '2026-11-15', status: 'completed', kept: 1, dropped: [], sample: false, report: '- Wrote to JOANA@bananalabs.example.' }],
+      applications: [app],
+    };
+    const addresses = addressesAt(saved, LABS.key, 0, 'Ana');
+    expect(addresses).toEqual(['ana@bananalabs.example']);
+    expect(addressesAt(saved, LABS.key, 0, 'Bo Chen')).toEqual([]);
+    const after = deletePerson(saved, LABS.key, 0, 'Ana')!;
+    expect(after.applications?.[0]?.row.found_via).toBe('joana@bananalabs.example, (removed)');
+    expect(after.runs[0]?.report).toBe('- Wrote to JOANA@bananalabs.example.');
+    expect(longerLeft(after, LABS.key, addresses).sort()).toEqual(['joana@bananalabs.example', 'joana@bananalabs.example.net']);
+    expect(longerLeft(after, LABS.key, [])).toEqual([]);
+
+    const left = new Set<string>();
+    const each = postingErasure(saved, LABS.key, 0, 'Ana', '2026-12-01', left)!;
+    const record: ApplicationRecord = {
+      folder: app.row.folder,
+      posting: { link: 'https://jobs.example/apply?ref=jo.ana%40bananalabs.example', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text: 'Write to joana@bananalabs.example.' },
+      writtenAt: 1,
+    };
+    // Nothing of theirs in the post: it is not written, and what it holds is still counted.
+    expect(each(record)).toBeNull();
+    expect([...left].sort()).toEqual(['jo.ana@bananalabs.example', 'joana@bananalabs.example']);
   });
 });

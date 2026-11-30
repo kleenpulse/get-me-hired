@@ -15,10 +15,19 @@
 // - A posting that changed says so (`changed`), so it is never shown as
 //   received.
 //
+// - An address is matched whole, never inside a longer one: deleting
+//   ana@okoro.example leaves joana@okoro.example, jo.ana@okoro.example and
+//   ana@okoro.example.net as they are (see addressMatches for the edges).
+//
 // The property, tested with seeded random input (application-scrub.test.ts):
 // after the scrub, the text names the person nowhere (namesPerson is false)
-// and holds none of their addresses, whatever the text and the name, even a
-// name like "removed"; and it always ends.
+// and holds no whole address of theirs, whatever the text and the name, even a
+// name like "removed"; a longer address that contains theirs is left as it is,
+// byte for byte, and counted (longerAddresses) so the user can be told; and it
+// always ends. Code can't tell a longer address from theirs run into a word:
+// "Contactana@okoro.example" (a space lost when a PDF was pasted) is left, and
+// so are two copies run together ("ana@okoro.exampleana@okoro.example"), since
+// each spoils the other's edge. Both are counted as longer addresses left.
 
 import { APPLICATIONS_CSV_HEADER, type ApplicationRow } from './applications';
 import type { Bank } from './bank';
@@ -57,21 +66,55 @@ function lowerWithMap(original: string): { text: string; from: { start: number; 
   return { text, from };
 }
 
-/** Where the addresses sit in the text, as spans of the original, in order, overlaps joined. */
-function addressSpans(text: string, addresses: readonly string[]): { start: number; end: number }[] {
-  const { text: lower, from } = lowerWithMap(text);
-  const found: { start: number; end: number }[] = [];
-  for (const address of addresses) {
-    const wanted = lowerWithMap(address.trim()).text;
-    if (!wanted) continue;
-    for (let at = lower.indexOf(wanted); at !== -1; at = lower.indexOf(wanted, at + 1)) {
-      const first = from[at];
-      const last = from[at + wanted.length - 1];
-      if (first && last) found.push({ start: first.start, end: last.end });
-    }
+type Span = { start: number; end: number };
+
+/**
+ * What may stand right before an address for it to be matched whole: not a
+ * character of an address's local part (a letter, a digit, ".", "_", "%", "+"
+ * or "-"; "%" is one, as in "a%b@x.y", so "%40" before an address is not an
+ * edge), and not any other letter, digit or combining mark. So "mailto:", "<",
+ * "(", a space or the start of the text count; "joana@", "jo.ana@" and
+ * "x+ana@" don't.
+ */
+const GLUED_BEFORE = /[A-Za-z0-9._%+\-\p{L}\p{N}\p{M}]/u;
+/**
+ * What may not stand right after it: a letter, a digit, a combining mark or
+ * "-", which would carry its domain on ("examples", "example-x"). A "." carries
+ * it on only before a letter or digit (".example.net"), so a sentence's last
+ * "." is an edge, and so are ">" and ")".
+ */
+const GLUED_AFTER = /[A-Za-z0-9\-\p{L}\p{N}\p{M}]/u;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+/** The whole code point that ends at `at`, or "" at the start. A lone surrogate is read as itself. */
+function codePointBefore(text: string, at: number): string {
+  if (at <= 0) return '';
+  const low = text.charCodeAt(at - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && at >= 2) {
+    const high = text.charCodeAt(at - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return text.slice(at - 2, at);
   }
+  return text.charAt(at - 1);
+}
+
+/** The whole code point that starts at `at`, or "" at the end. */
+function codePointAt(text: string, at: number): string {
+  const point = text.codePointAt(at);
+  return point === undefined ? '' : String.fromCodePoint(point);
+}
+
+/** True when nothing of an address can stand on either side of original[start, end): it is a whole address there. */
+function wholeAt(original: string, start: number, end: number): boolean {
+  if (GLUED_BEFORE.test(codePointBefore(original, start))) return false;
+  const after = codePointAt(original, end);
+  if (GLUED_AFTER.test(after)) return false;
+  return !(after === '.' && LETTER_OR_DIGIT.test(codePointAt(original, end + 1)));
+}
+
+/** Spans in order, overlaps joined. */
+function joined(found: Span[]): Span[] {
   found.sort((a, b) => a.start - b.start || b.end - a.end);
-  const spans: { start: number; end: number }[] = [];
+  const spans: Span[] = [];
   for (const span of found) {
     const last = spans.at(-1);
     if (last && span.start < last.end) last.end = Math.max(last.end, span.end);
@@ -80,13 +123,101 @@ function addressSpans(text: string, addresses: readonly string[]): { start: numb
   return spans;
 }
 
-/** True when the text holds one of the addresses, case aside. */
+/**
+ * Where the addresses sit in the text, as spans of the original, in order,
+ * overlaps joined; and apart, the matches that sit inside a longer address and
+ * are left (none of them inside a span that is cut). Both are read on the
+ * original text's code points, never on UTF-16 units or on the lower-cased copy:
+ * a match that starts or ends inside one original character (a letter that
+ * lower-cases to two) is glued to that character, so it is not whole.
+ */
+function addressMatches(text: string, addresses: readonly string[]): { spans: Span[]; longer: Span[] } {
+  const { text: lower, from } = lowerWithMap(text);
+  const found: Span[] = [];
+  const rejected: Span[] = [];
+  for (const address of addresses) {
+    const wanted = lowerWithMap(address.trim()).text;
+    if (!wanted) continue;
+    for (let at = lower.indexOf(wanted); at !== -1; at = lower.indexOf(wanted, at + 1)) {
+      const first = from[at];
+      const last = from[at + wanted.length - 1];
+      if (!first || !last) continue;
+      const before = from[at - 1];
+      const after = from[at + wanted.length];
+      const split = (before !== undefined && before.start === first.start) || (after !== undefined && after.start === last.start);
+      const span = { start: first.start, end: last.end };
+      (!split && wholeAt(text, span.start, span.end) ? found : rejected).push(span);
+    }
+  }
+  const spans = joined(found);
+  // Both lists are in order and hold no overlaps, so one walk through them together finds what is cut (linear).
+  const longer: Span[] = [];
+  let next = 0;
+  for (const span of joined(rejected)) {
+    while (next < spans.length && (spans[next]?.end ?? 0) <= span.start) next++;
+    const cut = spans[next];
+    if (!cut || cut.start >= span.end) longer.push(span);
+  }
+  return { spans, longer };
+}
+
+function addressSpans(text: string, addresses: readonly string[]): Span[] {
+  return addressMatches(text, addresses).spans;
+}
+
+/**
+ * The text as written and, when it holds percent-escapes, with each run of them
+ * decoded once. Run by run, so a stray "42%" elsewhere can't stop an encoded
+ * address from being read.
+ */
+export function percentReadings(value: string): string[] {
+  if (!value.includes('%')) return [value];
+  const decoded = value.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+  return decoded === value ? [value] : [value, decoded];
+}
+
+/** What can make up an address and the word it is run into, for naming a longer address left. */
+const ADDRESS_PART = /[\p{L}\p{N}\p{M}._%+@\-]/u;
+
+/**
+ * The longer addresses, in lower case and each once, that hold one of the
+ * addresses inside them and so are left as they are (as written, or with its
+ * percent-escapes decoded once). For telling the user what a delete left;
+ * never used to cut anything.
+ */
+export function longerAddresses(text: string, addresses: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const reading of percentReadings(text)) {
+    // The spans are in order: one that starts inside the word grown last is in that same word, so it is skipped,
+    // and each character is grown over once (a run of glued copies stays linear).
+    let grownTo = 0;
+    for (const span of addressMatches(reading, addresses).longer) {
+      if (span.start < grownTo) continue;
+      let start = span.start;
+      for (let point = codePointBefore(reading, start); point && ADDRESS_PART.test(point); point = codePointBefore(reading, start)) start -= point.length;
+      let end = span.end;
+      for (let point = codePointAt(reading, end); point && ADDRESS_PART.test(point); point = codePointAt(reading, end)) end += point.length;
+      grownTo = end;
+      const word = percentReadings(reading.slice(start, end)).at(-1) ?? '';
+      out.add(word.trim().replace(/^\.+|\.+$/g, '').toLowerCase());
+    }
+  }
+  return [...out];
+}
+
+/** True when the text holds one of the addresses whole, case aside (see addressMatches). */
 export function holdsAddress(text: string, addresses: readonly string[]): boolean {
   return addressSpans(text, addresses).length > 0;
 }
 
 /**
- * The text with every one of the addresses replaced, case aside. Found and cut
+ * The text with every whole match of the addresses replaced, case aside. Found and cut
  * by the same reading of the text (`addressSpans`), so what is found is always
  * cut; and a pass that changes nothing ends the loop, whatever the text.
  */
@@ -128,7 +259,17 @@ export function withoutName(text: string, name: string, plain = false): string {
   }
 }
 
-/** A link with the addresses out, written or percent-encoded, or "" when what is left isn't a web address. */
+/**
+ * A link with the addresses out, written or percent-encoded, or "" when what is
+ * left isn't a web address. An encoded address glued to another escape
+ * ("?q=%20ana%40okoro.example": the "0" of "%20" sits right before it) is not
+ * whole in the raw link, so it isn't cut there; the decoded link still holds it
+ * whole, so the whole link is emptied. That is intended: a link is never kept
+ * holding the address. A link holding only a longer address
+ * ("joana%40okoro.example") is kept whole. A stated limit: "%" is an edge after
+ * an address, so one followed by an encoded letter ("ana@okoro.example%73",
+ * decoded "...examples") is cut; nobody encodes letters in a link.
+ */
 export function scrubLink(link: string, addresses: readonly string[]): string {
   const decoded = (() => {
     try {

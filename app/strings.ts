@@ -623,6 +623,8 @@ export const strings = {
     notesSaved: 'Notes saved.',
     peopleRemoved: 'The people on this lead were removed after it ended, as set in Settings → Keeping data.',
     deleted: (name: string) => `${name} was deleted.`,
+    longerLeft: (count: number) =>
+      `${plural(count, 'longer address', 'longer addresses')} that ${count === 1 ? 'contains theirs was left as it is' : 'contain theirs were left as they are'}. It may be someone else’s address, or theirs run into a word. Check this lead, your reports and your applications.`,
     deletedAndBlocked: (name: string) => `${name} was deleted and added to your do-not-contact list.`,
     notDeleted: (name: string) => `${name} was not deleted: another tab saved changes at the same moment. Try again.`,
     markFollowup: (number: number) => `Mark follow-up ${number} as sent`,

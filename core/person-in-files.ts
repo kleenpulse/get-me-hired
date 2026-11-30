@@ -4,7 +4,8 @@
 // A file is read as its values, never as raw text: a CSV as its cells (with the
 // formula guard's leading ' off), a JSON file as every string in it, a Markdown
 // file as its text. A value holds the person when it holds one of their
-// addresses (case aside, as written or percent-encoded once) or, unless their
+// addresses whole (case aside, as written or percent-encoded once; never inside
+// a longer address such as joana@ for ana@) or, unless their
 // name is the company's, their whole name (core/name-match.ts: case, accents and
 // spacing aside, whole words). The same rules "Delete a person" uses.
 //
@@ -12,7 +13,7 @@
 // with markup inside it ("Ana **Okoro**"); a name made of one common word is
 // found wherever that word is. A file that is not UTF-8 can't be checked.
 
-import { holdsAddress } from './application-scrub';
+import { holdsAddress, percentReadings } from './application-scrub';
 import { parseCsv } from './csv';
 import { namesPerson } from './name-match';
 
@@ -53,24 +54,8 @@ export function valuesOf(path: string, text: string): string[] | null {
   return [text];
 }
 
-/**
- * The value as written and, when it holds percent-escapes, with each run of them decoded once. Run by run, so a
- * stray "42%" elsewhere in a report can't stop an encoded address from being read.
- */
-function readings(value: string): string[] {
-  if (!value.includes('%')) return [value];
-  const decoded = value.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      return run;
-    }
-  });
-  return decoded === value ? [value] : [value, decoded];
-}
-
 export function valueHoldsPerson(value: string, person: PersonToFind): boolean {
-  return readings(value).some((text) => holdsAddress(text, person.addresses) || (person.byName && namesPerson(text, person.name)));
+  return percentReadings(value).some((text) => holdsAddress(text, person.addresses) || (person.byName && namesPerson(text, person.name)));
 }
 
 /** Whether a file's bytes hold the person. Bytes that aren't UTF-8, or that its kind can't parse, are "unreadable". */

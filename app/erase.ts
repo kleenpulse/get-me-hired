@@ -9,6 +9,10 @@
 //   contact line for the person becomes "(removed)", and a hook or fit line that
 //   names them goes. Their addresses are taken out of every line. A name is never
 //   replaced blindly, so "Ana" leaves "Banana" and other leads alone.
+// - An address is matched whole (core/application-scrub.ts, the one rule for
+//   every erasure): deleting ana@okoro.example leaves joana@okoro.example and
+//   ana@okoro.example.net as they are, and the longer addresses left are
+//   counted (longerLeft) so the user is told.
 // - A name that is also the company's (an HN poster named "quillstack" at
 //   Quillstack) is matched only by the person's addresses, so the company's own
 //   facts stay.
@@ -17,7 +21,7 @@
 
 import { companyDomain } from '@/core/block';
 import { foldName, namesPerson } from '@/core/name-match';
-import { scrubBrief, scrubPosting, scrubRow } from '@/core/application-scrub';
+import { holdsAddress, longerAddresses, scrubBrief, scrubPosting, scrubRow, withoutAddresses } from '@/core/application-scrub';
 import { writeBrief } from '@/core/brief';
 import { applicationLeadKey } from '@/core/applications';
 import type { ApplicationRecord, RecordPatch } from './storage';
@@ -61,19 +65,6 @@ function addressesOf(person: Person): string[] {
     .filter((contact) => contact.method === 'email')
     .map((contact) => one(contact.value).toLowerCase())
     .filter((value) => value.length > 0);
-}
-
-function holdsAddress(text: string, addresses: readonly string[]): boolean {
-  const lower = text.toLowerCase();
-  return addresses.some((address) => lower.includes(address));
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function withoutAddresses(line: string, addresses: readonly string[]): string {
-  return addresses.reduce((text, address) => text.replace(new RegExp(escapeRegExp(address), 'gi'), r.removed), line);
 }
 
 /** The lead without the person, and the hooks that went with them. */
@@ -149,6 +140,29 @@ export function deletePerson(data: AppData, key: string, index: number, name: st
   };
 }
 
+/** The email addresses of the person at that place, read before a delete; [] when they aren't there. */
+export function addressesAt(data: AppData, key: string, index: number, name: string): string[] {
+  const person = data.leads.find((entry) => entry.key === key)?.people[index];
+  return person && person.name === name ? addressesOf(person) : [];
+}
+
+/**
+ * The longer addresses that hold one of the person's addresses, each once,
+ * that a delete left as they are in what it scrubs here: the lead's hooks,
+ * about and fit line, every report and every application row. Read on the data
+ * after the delete; job posts and briefs are read by postingErasure's `left`.
+ */
+export function longerLeft(data: AppData, key: string, addresses: readonly string[]): string[] {
+  if (addresses.length === 0) return [];
+  const lead = data.leads.find((entry) => entry.key === key);
+  const texts = [
+    ...(lead ? [...lead.hooks.map((hook) => hook.text), lead.about, lead.fit] : []),
+    ...data.runs.map((run) => run.report ?? ''),
+    ...(data.applications ?? []).flatMap((application) => [...Object.values(application.row), ...application.extraFields]),
+  ];
+  return [...new Set(texts.flatMap((text) => longerAddresses(text, addresses)))];
+}
+
 /**
  * What deleting the person does to each stored job post (FRD D24), for the
  * storage to apply to every application record in the save's own transaction.
@@ -157,7 +171,15 @@ export function deletePerson(data: AppData, key: string, index: number, name: st
  * (lead_source_url), and never when the name is the company's. Null when the
  * person isn't at that place.
  */
-export function postingErasure(data: AppData, key: string, index: number, name: string, today: string): ((record: ApplicationRecord) => RecordPatch | null) | null {
+export function postingErasure(
+  data: AppData,
+  key: string,
+  index: number,
+  name: string,
+  today: string,
+  /** Gets each longer address the delete left in a post, its link or its brief (see longerLeft). */
+  left?: Set<string>,
+): ((record: ApplicationRecord) => RecordPatch | null) | null {
   const lead = data.leads.find((entry) => entry.key === key);
   const person = lead?.people[index];
   if (!lead || !person || person.name !== name) return null;
@@ -171,6 +193,10 @@ export function postingErasure(data: AppData, key: string, index: number, name: 
     // The brief loses the person the same way, and every quote is checked against the post as it is now.
     const brief = record.brief ? scrubBrief(record.brief, scrubbed, named, posting.text, bank) : undefined;
     const briefChanged = record.brief !== undefined && brief !== undefined && writeBrief(brief) !== writeBrief(record.brief);
+    if (left) {
+      const kept = [posting.text, posting.link, ...(brief ? [writeBrief(brief)] : [])];
+      for (const word of kept.flatMap((text) => longerAddresses(text, scrubbed.addresses))) left.add(word);
+    }
     if (posting === record.posting && !briefChanged) return null;
     return { ...(posting !== record.posting ? { posting } : {}), ...(briefChanged ? { brief } : {}) };
   };

@@ -2,7 +2,7 @@
 // contacts with their labels, hooks and sources. A field that is not known
 // says so. It is never left blank.
 
-import { Banknote, Briefcase, Check, Clock, Copy, Mail, MapPin, ThumbsUp } from 'lucide-react';
+import { Banknote, Briefcase, Check, Clock, Copy, Info, Mail, MapPin, ThumbsUp } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { personEntry } from '@/core/block';
 import { cleanNotes, emailedCount, NOTES_MAX, type Contact, type Lead, type Person, type Signal } from '@/core/lead';
@@ -18,7 +18,7 @@ import { createNotesSaver, type NotesSaver } from '@/app/notes-saver';
 import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
 import { ContactLabelPill, LeadTile, TierChip } from './lead-parts';
-import { Button, Card, cx, IconButton, Reason, StatPill, Tag, UnverifiedTag } from './ui';
+import { Banner, Button, Card, cx, IconButton, Reason, StatPill, Tag, UnverifiedTag } from './ui';
 
 const t = strings.lead;
 
@@ -136,8 +136,11 @@ function PersonBlock({
   person: Person;
   index: number;
   /** Called after a delete, with what to tell screen readers. */
-  /** `failed`: nothing was deleted, and the message says why. `offer`: a folder is linked, so its copies can be cleared. */
-  onDeleted: (message: string, failed?: boolean, offer?: ClearOffer) => void;
+  /**
+   * `failed`: nothing was deleted, and the message says why. `offer`: a folder is linked, so its copies can be
+   * cleared. `left`: what to say about longer addresses holding theirs that were left as they are.
+   */
+  onDeleted: (message: string, failed?: boolean, offer?: ClearOffer, left?: string) => void;
 }) {
   const { actions, data, today } = useApp();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -160,8 +163,9 @@ function PersonBlock({
       addresses: person.contacts.filter((contact) => contact.method === 'email').map((contact) => contact.value.trim()).filter(Boolean),
       byName: !nameIsCompany(person.name, lead),
     };
-    const outcome = await actions.deletePerson(lead.key, index, person.name, block ? blockThem : null);
-    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name), false, folder ? { person: find, folder } : undefined);
+    const { outcome, longerLeft } = await actions.deletePerson(lead.key, index, person.name, block ? blockThem : null);
+    const left = longerLeft > 0 ? t.longerLeft(longerLeft) : undefined;
+    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name), false, folder ? { person: find, folder } : undefined, left);
     // Another tab saved first: nothing was deleted, and the user is told so in those words.
     else if (outcome === 'not-saved') onDeleted(t.notDeleted(person.name), true);
   };
@@ -413,6 +417,8 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
   const [deleted, setDeleted] = useState('');
   // Shown, not only read out: the person is still on screen, so the user must see why.
   const [notDeleted, setNotDeleted] = useState('');
+  // Shown after a delete that left longer addresses holding theirs (FRD D24): check first.
+  const [leftNote, setLeftNote] = useState('');
   // After a delete with a folder linked: the offer to clear the folder's copies that still hold the person.
   const [clearOffer, setClearOffer] = useState<ClearOffer | null>(null);
   const people = useRef<HTMLDivElement>(null);
@@ -483,6 +489,11 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
           {deleted}
         </p>
         {notDeleted && <Reason alert>{notDeleted}</Reason>}
+        {leftNote && (
+          <Banner tone="warning" icon={Info}>
+            {leftNote}
+          </Banner>
+        )}
         <SectionLabel aside={total > 0 ? t.peopleProgress(emailedCount(lead), total) : undefined}>
           {t.peopleLabel}
         </SectionLabel>
@@ -498,9 +509,10 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
                 lead={lead}
                 person={person}
                 index={index}
-                onDeleted={(message, failed, offer) => {
-                  setDeleted(failed ? '' : message);
+                onDeleted={(message, failed, offer, left) => {
+                  setDeleted(failed ? '' : left ? `${message} ${left}` : message);
                   setNotDeleted(failed ? message : '');
+                  setLeftNote(failed ? '' : (left ?? ''));
                   setClearOffer(offer ?? null);
                   // The person's block is gone, so focus moves to the section it was in.
                   if (!offer) people.current?.focus();

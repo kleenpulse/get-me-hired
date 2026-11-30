@@ -26,8 +26,17 @@ describe('one value', () => {
     expect(valueHoldsPerson('write to ana@okoro.example', company)).toBe(true);
   });
 
-  it('finds an address inside a longer one: a stated limit, the erasure\'s rule too', () => {
-    expect(valueHoldsPerson('joana@okoro.example', ana)).toBe(true);
+  it('never finds an address inside a longer one, the erasure\'s rule too (FRD D24)', () => {
+    for (const text of ['joana@okoro.example', 'jo.ana@okoro.example', 'ana@okoro.example.net', 'mailto:joana%40okoro.example', 'Contactana@okoro.example']) {
+      expect(valueHoldsPerson(text, { ...ana, byName: false }), text).toBe(false);
+    }
+    expect(valueHoldsPerson('joana@okoro.example, ana@okoro.example.', { ...ana, byName: false })).toBe(true);
+    // A space written as %20 right before it: decoded once, it is whole.
+    expect(valueHoldsPerson('q=%20ana%40okoro.example', { ...ana, byName: false })).toBe(true);
+    // The copy scan: a copy that holds only a longer address is not one that holds them.
+    expect(check('leads.csv', writeCsv([['email'], ['joana@okoro.example']]), { ...ana, byName: false })).toBe('clear');
+    expect(check('runs/2026-11-28.md', '- Contact: Jo (Founder). joana@okoro.example', { ...ana, byName: false })).toBe('clear');
+    expect(check('runs/2026-11-28.md', '- Contact: Ana (Founder). ana@okoro.example', { ...ana, byName: false })).toBe('holds');
   });
 });
 
