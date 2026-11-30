@@ -1,0 +1,229 @@
+// The applications list (FRD §6.19, §11.7, §8.4): one row per job the user
+// starts in the CV half, in `applications.csv`. Rows are read the way
+// leads-csv.ts reads leads: the header must match exactly, and an odd row
+// still loads, marked for review, with any fields past the last column kept,
+// so nothing from the file is lost.
+//
+// Status moves follow §8.4. The app never marks an application `applied` on its
+// own (§8.5): moveApplication runs only on the user's action. A long-quiet
+// `applied` is only suggested as `no-reply`; the user confirms.
+//
+// Reading of §8.4 to confirm: `withdrawn` is a closed status, but no row of the
+// table lists a move into it. Here the user may withdraw a live application:
+// from `applied`, `reply` or `interview`.
+//
+// §11.7 says ";" separates items inside a field, but none of its columns holds
+// a list today, so a ";" is kept as part of the text, like any other character.
+// Like leads.csv, nothing is done about a cell a spreadsheet might take for a
+// formula (one starting with "=", "+", "-" or "@"): it is written as data.
+// Guarding against that would change both files, so it is the owner's call.
+
+import { parseCsv, writeCsv } from './csv';
+import { slug } from './bank-import';
+import { leadKey } from './lead-key';
+
+export const APPLICATIONS_CSV_HEADER = [
+  'created_on',
+  'company',
+  'role',
+  'posting_url',
+  'found_via',
+  'ats',
+  'status',
+  'applied_on',
+  'folder',
+  'musts',
+  'musts_backed',
+  'lines_changed',
+  'touch',
+  'template',
+  'pages',
+  'outcome',
+  'outcome_on',
+  'next_action_on',
+  'lead_source_url',
+] as const;
+
+export type ApplicationColumn = (typeof APPLICATIONS_CSV_HEADER)[number];
+export type ApplicationRow = Record<ApplicationColumn, string>;
+
+export const APPLICATION_STATUSES = ['draft', 'ready', 'applied', 'reply', 'interview', 'offer', 'rejected', 'no-reply', 'withdrawn', 'skipped'] as const;
+export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+export const FOUND_VIA = ['google', 'wellfound', 'linkedin', 'get-me-hired', 'referral', 'other'] as const;
+export const ATS = ['greenhouse', 'ashby', 'lever', 'workday', 'other', 'unknown'] as const;
+export const TOUCH = ['choose-order', 'reword'] as const;
+/** An outcome, in order: each one is further than the one before. */
+export const OUTCOMES = ['reply', 'interview', 'offer'] as const;
+export type Outcome = (typeof OUTCOMES)[number];
+
+/** Where each status may move (§8.4). Closed statuses move nowhere. */
+export const APPLICATION_MOVES: Record<ApplicationStatus, readonly ApplicationStatus[]> = {
+  draft: ['ready', 'skipped'],
+  ready: ['applied', 'draft'],
+  applied: ['reply', 'interview', 'rejected', 'no-reply', 'withdrawn'],
+  reply: ['interview', 'rejected', 'withdrawn'],
+  interview: ['offer', 'rejected', 'withdrawn'],
+  offer: [],
+  rejected: [],
+  'no-reply': [],
+  withdrawn: [],
+  skipped: ['draft'],
+};
+
+/** Why a row is marked "Needs review" on import. The row still loads. */
+export type ApplicationReview =
+  | 'field-count'
+  | 'unknown-status'
+  | 'unknown-found-via'
+  | 'unknown-ats'
+  | 'unknown-touch'
+  | 'unknown-outcome'
+  | 'bad-date'
+  | 'bad-count';
+
+export interface ImportedApplication {
+  row: ApplicationRow;
+  /** Empty when the row is fine. */
+  needsReview: ApplicationReview[];
+  /** 1-based row number in the file, counting the header as row 1. */
+  rowNumber: number;
+  /** Fields past the last column, kept so nothing from the file is lost. */
+  extraFields: string[];
+}
+
+export type ApplicationsCsvResult =
+  | { ok: true; applications: ImportedApplication[] }
+  | { ok: false; reason: 'empty' | 'wrong-header'; found: string[] };
+
+const isOneOf = <T extends string>(values: readonly T[], value: string): value is T => (values as readonly string[]).includes(value);
+
+/** A real calendar date written YYYY-MM-DD. */
+export function isDay(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return date.toISOString().slice(0, 10) === value;
+}
+
+const DATE_COLUMNS = ['created_on', 'applied_on', 'outcome_on', 'next_action_on'] as const;
+const COUNT_COLUMNS = ['musts', 'musts_backed', 'lines_changed', 'pages'] as const;
+
+function review(row: ApplicationRow, fieldCount: number): ApplicationReview[] {
+  const reasons: ApplicationReview[] = [];
+  if (fieldCount !== APPLICATIONS_CSV_HEADER.length) reasons.push('field-count');
+  if (!isOneOf(APPLICATION_STATUSES, row.status)) reasons.push('unknown-status');
+  if (row.found_via && !isOneOf(FOUND_VIA, row.found_via)) reasons.push('unknown-found-via');
+  if (row.ats && !isOneOf(ATS, row.ats)) reasons.push('unknown-ats');
+  if (row.touch && !isOneOf(TOUCH, row.touch)) reasons.push('unknown-touch');
+  if (row.outcome && !isOneOf(OUTCOMES, row.outcome)) reasons.push('unknown-outcome');
+  // created_on is required; the other dates may be empty.
+  if (DATE_COLUMNS.some((column) => (row[column] || column === 'created_on') && !isDay(row[column]))) reasons.push('bad-date');
+  if (COUNT_COLUMNS.some((column) => row[column] !== '' && !/^\d+$/.test(row[column]))) reasons.push('bad-count');
+  return reasons;
+}
+
+/** Reads `applications.csv` (§11.7). The header must match exactly (spaces around names are allowed). */
+export function parseApplicationsCsv(text: string): ApplicationsCsvResult {
+  const [header, ...records] = parseCsv(text);
+  if (!header) return { ok: false, reason: 'empty', found: [] };
+  const found = header.map((name) => name.trim());
+  const matches = found.length === APPLICATIONS_CSV_HEADER.length && APPLICATIONS_CSV_HEADER.every((name, index) => found[index] === name);
+  if (!matches) return { ok: false, reason: 'wrong-header', found };
+  return {
+    ok: true,
+    applications: records.map((fields, index) => {
+      const row = Object.fromEntries(APPLICATIONS_CSV_HEADER.map((name, column) => [name, fields[column] ?? ''])) as ApplicationRow;
+      return { row, needsReview: review(row, fields.length), rowNumber: index + 2, extraFields: fields.slice(APPLICATIONS_CSV_HEADER.length) };
+    }),
+  };
+}
+
+/** Writes `applications.csv`: the header, then each row, with any extra fields it was read with kept at the end. */
+export function writeApplicationsCsv(rows: readonly { row: ApplicationRow; extraFields?: readonly string[] }[]): string {
+  return writeCsv([[...APPLICATIONS_CSV_HEADER], ...rows.map(({ row, extraFields }) => [...APPLICATIONS_CSV_HEADER.map((name) => row[name]), ...(extraFields ?? [])])]);
+}
+
+/** An application's folder (§11.1): `<created date>-<company slug>-<role slug>`. */
+export function applicationFolder(createdOn: string, company: string, role: string): string {
+  return `${createdOn}-${slug(company)}-${slug(role)}`;
+}
+
+export type MoveResult = { kind: 'ok'; row: ApplicationRow } | { kind: 'refused'; reason: string };
+
+/**
+ * The row after the user moves it to `to` (§8.4), on `today` (YYYY-MM-DD).
+ * Moving to `applied` sets `applied_on` when it is empty. Reaching `reply`,
+ * `interview` or `offer` records the outcome and its date when it is further
+ * than the one recorded (FR-19.4): an outcome is never taken back by a later
+ * move, since it happened. The row passed in is not changed.
+ */
+export function moveApplication(row: ApplicationRow, to: ApplicationStatus, today: string): MoveResult {
+  if (!isDay(today)) return { kind: 'refused', reason: `"${today}" is not a date.` };
+  if (!isOneOf(APPLICATION_STATUSES, row.status)) return { kind: 'refused', reason: `"${row.status}" is not a status this app knows: fix the row first.` };
+  if (!APPLICATION_MOVES[row.status].includes(to)) return { kind: 'refused', reason: `An application can't move from ${row.status} to ${to}.` };
+  const next: ApplicationRow = { ...row, status: to };
+  if (to === 'applied' && !next.applied_on) next.applied_on = today;
+  if (isOneOf(OUTCOMES, to)) {
+    const was = isOneOf(OUTCOMES, row.outcome) ? OUTCOMES.indexOf(row.outcome) : -1;
+    if (OUTCOMES.indexOf(to) > was) {
+      next.outcome = to;
+      next.outcome_on = today;
+    }
+  }
+  return { kind: 'ok', row: next };
+}
+
+/** Days from `from` to `to`, both YYYY-MM-DD. */
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/**
+ * The rows `applied` for at least `days` days, to suggest as `no-reply` (§8.5).
+ * A suggestion only: the user confirms each one. A row with no `applied_on`
+ * can't be timed, so it is never suggested.
+ */
+export function noReplySuggestions(rows: readonly ApplicationRow[], today: string, days = 21): ApplicationRow[] {
+  return rows.filter((row) => row.status === 'applied' && isDay(row.applied_on) && daysBetween(row.applied_on, today) >= days);
+}
+
+/** A name with case and spacing set aside. */
+const sameName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+/** A link with case, scheme, `www.`, a trailing slash, the query and the fragment set aside, to spot the same posting. */
+const sameLink = (url: string) =>
+  url
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '');
+
+export interface DuplicateWarnings {
+  /** Applications with the same posting link. */
+  sameLink: ApplicationRow[];
+  /** Applications with the same company and role. */
+  sameRole: ApplicationRow[];
+  /** How many applications this company already has: a third or later one is worth a second thought (RESEARCH §10). */
+  toCompany: number;
+}
+
+/** What the list already holds that looks like this new application (FR-19.5). It warns; it never blocks. */
+export function duplicateWarnings(rows: readonly ApplicationRow[], next: Pick<ApplicationRow, 'company' | 'role' | 'posting_url'>): DuplicateWarnings {
+  const company = sameName(next.company);
+  const link = next.posting_url ? sameLink(next.posting_url) : '';
+  return {
+    sameLink: link ? rows.filter((row) => row.posting_url && sameLink(row.posting_url) === link) : [],
+    sameRole: rows.filter((row) => sameName(row.company) === company && sameName(row.role) === sameName(next.role)),
+    toCompany: rows.filter((row) => sameName(row.company) === company).length,
+  };
+}
+
+/**
+ * The key of the lead an application came from (§11.2), by the lead key's own
+ * rule, or null when it names none. A lead the list no longer holds is not an
+ * error: the caller looks the key up and may find nothing.
+ */
+export function applicationLeadKey(row: ApplicationRow): string | null {
+  return row.lead_source_url.trim() ? leadKey(row.lead_source_url, row.company) : null;
+}
