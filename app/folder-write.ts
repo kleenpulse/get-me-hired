@@ -31,6 +31,7 @@ import { writeBrief } from '@/core/brief';
 import { writePostingMd } from '@/core/posting';
 import { hashAll, rowText, sha256 } from './folder-sync';
 import { emptyBase, type ApplicationRecord, type FolderBase } from './storage';
+import { applyInMemory } from './memory-records';
 import type { AppApplication, AppData } from './data';
 import type { Lead } from '@/core/lead';
 import { collectFolderFiles, RUN_FILE, TOP_FILES, type FolderFile, type FolderHandle } from './folder';
@@ -554,6 +555,7 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
   if (!collected.ok) return { ok: false, problem: collected.problem, incoming: null };
 
   let data = current;
+  let records = cv.records ?? [];
   let incoming: Incoming | null = null;
   let summary: MergeSummary | null = null;
   if (collected.files.some((file) => (TOP_FILES as readonly string[]).includes(file.name) || CV_PATH.test(file.name))) {
@@ -565,6 +567,14 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     data = merged.data;
     incoming = read.incoming;
     summary = merged.summary;
+    // The plan writes the records as they will be once the folder is brought in here: a bank the folder adds
+    // reads the evidence held here across it (FRD D24), so no brief.json goes out with links about to be dropped.
+    const each = merged.records.each;
+    if (each) {
+      const asTheyWillBe = new Map((cv.records ?? []).map((record) => [record.folder, record]));
+      applyInMemory(asTheyWillBe, { each });
+      records = [...asTheyWillBe.values()];
+    }
   }
 
   // The plan looks hashes up at once, so they are worked out first. A pass that asks for one not known yet is
@@ -576,6 +586,7 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     const known = hashes;
     const attempt = planFolderWrite(collected.files, data, {
       ...cv,
+      records,
       hashOf: (text) => {
         const found = known.get(text);
         if (found === undefined) missing.add(text);

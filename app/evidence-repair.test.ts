@@ -44,8 +44,7 @@ describe('a fact deleted in the bank leaves stored evidence in the same save', (
     const removed = ok(removeFact(bank, fact.id));
     await saveData({ ...emptyData(), bank: removed }, 1, evidenceRepair(bank, removed));
     const [a, b, c] = await loadApplicationRecords();
-    expect(a!.brief!.evidence).toEqual([{ requirementId: 'q1', factIds: [], strength: null }]);
-    expect(a!.writtenAt).toBe(2);
+    expect(a).toEqual({ ...record('a', [fact.id]), brief: { ...brief([fact.id]), evidence: [{ requirementId: 'q1', factIds: [], strength: null }] }, writtenAt: 2 });
     // "f_other" was never in the bank, so it was dropped too: no stored link names an id the bank lacks.
     expect(b!.brief!.evidence).toEqual([{ requirementId: 'q1', factIds: [], strength: null }]);
     expect(c).toMatchObject({ writtenAt: 1 });

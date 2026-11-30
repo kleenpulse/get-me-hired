@@ -17,6 +17,7 @@ import { readZip, writeZip } from '@/core/zip';
 import { backupFiles, backupZip, mergeBackup, readBackup } from './backup';
 import { emptyData, type AppData, type RunRecord } from './data';
 import { inflateRaw } from './inflate';
+import { applyInMemory } from './memory-records';
 
 const NOW = new Date('2026-11-15T12:00:00Z');
 const KEY = 'test-key-not-real-0000';
@@ -718,5 +719,122 @@ describe('evidence in a backup (FRD D24)', () => {
     const merged = mergeBackup(emptyData(), read.incoming, false);
     expect(merged.records.create?.[0]?.brief?.evidence).toEqual([{ requirementId: 'q1', factIds: [], strength: null }]);
     expect(merged.summary.applications.reset).toBe(1);
+  });
+});
+
+describe('evidence across a bank from somewhere else (FRD D24, PR 8)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const HELD = '2026-11-29-tidewater-engineer';
+  const POST: Posting = { link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text: 'We need 3+ years of React.' };
+  const req = { id: 'q1', kind: 'must' as const, label: '3+ years of React', quote: '3+ years of React', skills: [] };
+  const backed = (id: string): Brief => ({ requirements: [req], knockouts: [], evidence: [{ requirementId: 'q1', factIds: [id], strength: 'backed' }] });
+  const UNDECIDED = [{ requirementId: 'q1', factIds: [], strength: null }];
+  const bankOf = (facts: [string, string][]) => ({
+    ...sampleBank(),
+    facts: facts.map(([id, text], order) => ({ id, parent: sampleBank().roles[0]!.id, text, skills: [], numbers: [], from: { kind: 'self' as const, ref: '' }, flags: {}, order })),
+    summaries: [],
+    skills: [],
+  });
+  const OLD = bankOf([['f_x', 'Rebuilt the checkout in React.']]);
+  const NEW = bankOf([['f_x', 'Wrote the onboarding guide.']]);
+  const held = (folder: string, brief?: Brief): ApplicationRecord => ({ folder, posting: POST, ...(brief ? { brief } : {}), writtenAt: 1 });
+  const zipWith = async (bank: ReturnType<typeof bankOf> | null, brief: Brief) => {
+    const read = await readBackup(backupZip({ ...emptyData(), bank }, NOW, [{ folder: FOLDER, posting: POST, brief, writtenAt: 1 }]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    return read.incoming;
+  };
+
+  it('a brief taken from an older backup, the bank kept: a link to an id another fact took here is dropped, counted', async () => {
+    const incoming = await zipWith(OLD, backed('f_x'));
+    const merged = mergeBackup({ ...emptyData(), bank: NEW }, incoming, false, false, { records: [held(FOLDER)], replace: true });
+    expect(merged.summary.bank).toBe('kept');
+    expect(merged.records.replace?.[0]?.brief?.evidence).toEqual(UNDECIDED);
+    expect(merged.summary.applications.reset).toBe(1);
+  });
+
+  it('the same backup with its bank taken too: the link is kept', async () => {
+    const incoming = await zipWith(OLD, backed('f_x'));
+    const merged = mergeBackup({ ...emptyData(), bank: NEW }, incoming, false, true, { records: [held(FOLDER)], replace: true });
+    expect(merged.summary.bank).toBe('replaced');
+    expect(merged.records.replace?.[0]?.brief?.evidence).toEqual(backed('f_x').evidence);
+    expect(merged.summary.applications.reset).toBe(0);
+  });
+
+  it('a brief.json with no bank.json beside it: nothing vouches for its ids, so its links are dropped', async () => {
+    const incoming = await zipWith(null, backed('f_x'));
+    const merged = mergeBackup({ ...emptyData(), bank: OLD }, incoming, false);
+    expect(merged.records.create?.[0]?.brief?.evidence).toEqual(UNDECIDED);
+    expect(merged.summary.applications.reset).toBe(1);
+  });
+
+  it('your own export restored after Delete everything keeps every strength', async () => {
+    const incoming = await zipWith(OLD, backed('f_x'));
+    const merged = mergeBackup(emptyData(), incoming, false);
+    expect(merged.summary.bank).toBe('added');
+    expect(merged.records.create?.[0]?.brief?.evidence).toEqual(backed('f_x').evidence);
+    expect(merged.summary.applications.reset).toBe(0);
+  });
+
+  it('a bank replaced whole reads the records held here across it, and leaves the ones taken from the backup', async () => {
+    const incoming = await zipWith(NEW, backed('f_x'));
+    const mine = held(HELD, backed('f_x'));
+    const same = held('2026-11-28-same-words', backed('f_y'));
+    const current = { ...emptyData(), bank: bankOf([['f_x', 'Rebuilt the checkout in React.'], ['f_y', 'Wrote the onboarding guide.']]) };
+    const theirsBank = bankOf([['f_x', 'Wrote the onboarding guide.'], ['f_y', 'Wrote the onboarding guide.']]);
+    const merged = mergeBackup(current, { ...incoming, bank: theirsBank }, false, true, { records: [mine, same], replace: false });
+    const each = merged.records.each!;
+    expect(each(mine)).toEqual({ brief: { ...mine.brief!, evidence: UNDECIDED } });
+    expect(each(same)).toBeNull();
+    const taken = merged.records.create?.[0];
+    expect(taken?.folder).toBe(FOLDER);
+    expect(each({ ...taken!, writtenAt: 1 } as ApplicationRecord)).toBeNull();
+    expect(merged.summary.applications.reset).toBe(1);
+  });
+
+  it("a record replaced with this browser's own brief is read across the new bank", async () => {
+    // The backup has another post for the folder and no brief: the brief held here is kept, under the backup's bank.
+    const read = await readBackup(backupZip({ ...emptyData(), bank: NEW }, NOW, [{ folder: FOLDER, posting: { ...POST, text: 'We need 3+ years of React. Remote.' }, writtenAt: 1 }]), inflateRaw);
+    if (!read.ok) throw new Error('unreadable');
+    const merged = mergeBackup({ ...emptyData(), bank: OLD }, read.incoming, false, true, { records: [held(FOLDER, backed('f_x'))], replace: true });
+    expect(merged.records.replace?.[0]?.brief?.evidence).toEqual(UNDECIDED);
+    expect(merged.summary.applications.reset).toBe(1);
+  });
+
+  it('a bank added where there was none drops every held link: they could only dangle', async () => {
+    const incoming = await zipWith(OLD, backed('f_x'));
+    const merged = mergeBackup(emptyData(), incoming, false, false, { records: [held(HELD, backed('f_x'))], replace: false });
+    expect(merged.records.each!(held(HELD, backed('f_x')))).toEqual({ brief: { ...backed('f_x'), evidence: UNDECIDED } });
+  });
+
+  it('a bank kept carries no change to the records held here', async () => {
+    const incoming = await zipWith(OLD, backed('f_x'));
+    const merged = mergeBackup({ ...emptyData(), bank: NEW }, incoming, false, false, { records: [held(HELD, backed('f_x'))], replace: false });
+    expect(merged.records.each).toBeUndefined();
+  });
+
+  it('in IndexedDB, the save repairs the held record and never rewrites the one taken from the backup', async () => {
+    const incoming = await zipWith(NEW, backed('f_x'));
+    const mine = held(HELD, backed('f_x'));
+    const idb = fakeIndexedDb({ data: { ...emptyData(), bank: OLD, formatVersion: 2, revision: 1 }, [`application/${HELD}`]: mine });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    try {
+      const merged = mergeBackup({ ...emptyData(), bank: OLD }, incoming, false, true, { records: [mine], replace: false });
+      await saveData(merged.data, 1, merged.records);
+      expect(idb.records.get(`application/${HELD}`)).toEqual({ ...mine, brief: { ...mine.brief!, evidence: UNDECIDED }, writtenAt: 2 });
+      expect(idb.records.get(`application/${FOLDER}`)).toMatchObject({ brief: { evidence: backed('f_x').evidence }, writtenAt: 1 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('in memory, the same', async () => {
+    const incoming = await zipWith(NEW, backed('f_x'));
+    const mine = held(HELD, backed('f_x'));
+    const records = new Map([[HELD, mine]]);
+    const merged = mergeBackup({ ...emptyData(), bank: OLD }, incoming, false, true, { records: [mine], replace: false });
+    expect(applyInMemory(records, merged.records)).toBe(true);
+    expect(records.get(HELD)).toEqual({ ...mine, brief: { ...mine.brief!, evidence: UNDECIDED }, writtenAt: 2 });
+    expect(records.get(FOLDER)).toMatchObject({ brief: { evidence: backed('f_x').evidence }, writtenAt: 1 });
   });
 });

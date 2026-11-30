@@ -269,3 +269,27 @@ describe('stored evidence follows the bank (FRD D24, review FIX)', () => {
     expect(evidenceAfterBankChange(evidence, bank, ok(addSkill(bank, { name: 'Go', group: 'language' })))).toBeNull();
   });
 });
+
+describe('evidence across a bank replaced whole (FRD D24, PR 8)', () => {
+  const fact = (id: string, text: string, notForCv = false) => ({ id, parent: 'r_a', text, skills: [], numbers: [], from: { kind: 'self' as const, ref: '' }, flags: notForCv ? { notForCv: true } : {}, order: 0 });
+  const linked = [{ requirementId: 'q1', factIds: ['f_x'], strength: 'backed' as const }];
+  const UNDECIDED = [{ requirementId: 'q1', factIds: [], strength: null }];
+
+  it('keeps a link to a fact with the same words under the same id', () => {
+    expect(evidenceAfterBankChange(linked, { facts: [fact('f_x', 'Wrote the guide.')] }, { facts: [fact('f_x', 'Wrote the guide.')] }, 'replace')).toBeNull();
+  });
+
+  it('drops a link when the id names other words, compared exactly as stored', () => {
+    expect(evidenceAfterBankChange(linked, { facts: [fact('f_x', 'Wrote the guide.')] }, { facts: [fact('f_x', 'Wrote the onboarding guide.')] }, 'replace')).toEqual({ evidence: UNDECIDED, reset: 1 });
+    expect(evidenceAfterBankChange(linked, { facts: [fact('f_x', 'Wrote the guide.')] }, { facts: [fact('f_x', 'Wrote the guide. ')] }, 'replace')?.evidence).toEqual(UNDECIDED);
+  });
+
+  it('drops a link to a fact not for CVs in the new bank, and every link when nothing vouches for the ids', () => {
+    expect(evidenceAfterBankChange(linked, { facts: [fact('f_x', 'Wrote the guide.')] }, { facts: [fact('f_x', 'Wrote the guide.', true)] }, 'replace')?.evidence).toEqual(UNDECIDED);
+    expect(evidenceAfterBankChange(linked, { facts: [] }, { facts: [fact('f_x', 'Wrote the guide.')] }, 'replace')?.evidence).toEqual(UNDECIDED);
+  });
+
+  it('keeps a reworded fact linked on a hand edit, where the id is the same fact', () => {
+    expect(evidenceAfterBankChange(linked, { facts: [fact('f_x', 'Wrote the guide.')] }, { facts: [fact('f_x', 'Wrote the onboarding guide.')] })).toBeNull();
+  });
+});
