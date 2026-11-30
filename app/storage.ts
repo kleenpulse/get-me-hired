@@ -363,21 +363,24 @@ export interface FolderBase {
   rows: Record<string, string>;
   /** Each posting.md, by its folder name. */
   posts: Record<string, string>;
+  /** Each brief.json, by its folder name, in the form it was read (before checkBrief). */
+  briefs: Record<string, string>;
 }
 
-export const emptyBase = (): FolderBase => ({ bank: null, rows: {}, posts: {} });
+export const emptyBase = (): FolderBase => ({ bank: null, rows: {}, posts: {}, briefs: {} });
 
 export function isFolderBase(value: unknown): value is FolderBase {
   if (typeof value !== 'object' || value === null) return false;
   const base = value as Partial<FolderBase>;
   const isMap = (map: unknown) => typeof map === 'object' && map !== null && Object.values(map).every((hash) => typeof hash === 'string');
-  return (base.bank === null || typeof base.bank === 'string') && isMap(base.rows) && isMap(base.posts);
+  // A base stored before briefs were carried has none: read as {} (loadFolderBase).
+  return (base.bank === null || typeof base.bank === 'string') && isMap(base.rows) && isMap(base.posts) && (base.briefs === undefined || isMap(base.briefs));
 }
 
 /** What this browser last settled with the linked folder (folder-sync.ts). Never in a backup. */
 export async function loadFolderBase(): Promise<FolderBase> {
   const saved = await transact<unknown>('readonly', (store) => store.get(FOLDER_SYNC_RECORD));
-  return isFolderBase(saved) ? saved : emptyBase();
+  return isFolderBase(saved) ? { ...saved, briefs: saved.briefs ?? {} } : emptyBase();
 }
 
 /** Drops what was settled with a folder, for a newly linked one. */

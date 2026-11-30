@@ -11,8 +11,8 @@
 // opened. Files are capped like ZIP entries are.
 //
 // The CV half's files (FRD D24): bank.json and applications.csv at the top, and
-// under applications/ only the posting.md of a directory whose listed name
-// passes isApplicationFolder, one level down. A name that fails it, a plain
+// under applications/ only the posting.md and brief.json of a directory whose
+// listed name passes isApplicationFolder, one level down. A name that fails it, a plain
 // file there, and every other file inside a known directory are never opened.
 // isApplicationFolder names start with a date and hold only lower-case letters,
 // digits and dashes, so none is a name Windows refuses (CON, NUL, COM1 and the
@@ -48,6 +48,7 @@ export const TOP_FILES = ['profile.md', 'leads.csv', 'get-me-hired.json'] as con
 export const CV_TOP_FILES = ['bank.json', 'applications.csv'] as const;
 export const APPLICATIONS_DIR = 'applications';
 export const POSTING_FILE = 'posting.md';
+export const BRIEF_FILE = 'brief.json';
 export const RUN_FILE = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 /**
  * How many entries of runs/ are looked at in all, reports or not, before the
@@ -139,6 +140,7 @@ export async function collectFolderFiles(folder: FolderHandle): Promise<Collecte
         if (count > ZIP_LIMITS.entries) throw new FolderTooBig();
         const dir = await applications.getDirectoryHandle(entry.name);
         add(`${APPLICATIONS_DIR}/${entry.name}/${POSTING_FILE}`, await readOne(dir.getFileHandle(POSTING_FILE)));
+        add(`${APPLICATIONS_DIR}/${entry.name}/${BRIEF_FILE}`, await readOne(dir.getFileHandle(BRIEF_FILE)));
       }
     }
   } catch (error) {

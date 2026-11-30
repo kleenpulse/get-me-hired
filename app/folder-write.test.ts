@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { sampleBank } from '@/fixtures/bank';
 import { APPLICATIONS_CSV_HEADER, writeApplicationsCsv, type ApplicationRow } from '@/core/applications';
 import { writeBank } from '@/core/bank';
-import { writePostingMd, type Posting } from '@/core/posting';
+import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
+import { quoteInPost, readBrief, writeBrief, type Brief } from '@/core/brief';
+import { mergeBackup } from './backup';
 import { readFolder } from './folder';
 import { baseAfterRead, rowText } from './folder-sync';
 import { emptyBase, type ApplicationRecord, type FolderBase } from './storage';
@@ -421,7 +423,7 @@ describe('the CV files in a linked folder (FR-9.8, FRD D24)', () => {
     const exported = new Map(backupFiles(cvData(), records).map((file) => [file.name, dec(file.data)]));
     for (const name of [POST_PATH, 'bank.json', 'applications.csv']) expect(dec(plan.writes.find((file) => file.name === name)?.data)).toBe(exported.get(name));
     expect(JSON.parse(dec(plan.writes.find((file) => file.name === 'get-me-hired.json')?.data) ?? '{}')).toMatchObject({ format_version: 2 });
-    expect(plan.nextBase).toEqual({ bank: hash(writeBank(sampleBank())), rows: { [FOLDER]: hash(rowText(app())) }, posts: { [FOLDER]: hash(writePostingMd(post('We are hiring a frontend engineer.'))) } });
+    expect(plan.nextBase).toEqual({ bank: hash(writeBank(sampleBank())), rows: { [FOLDER]: hash(rowText(app())) }, posts: { [FOLDER]: hash(writePostingMd(post('We are hiring a frontend engineer.'))) }, briefs: {} });
   });
 
   describe('bank.json, written only over the copy this browser last settled', () => {
@@ -594,5 +596,128 @@ describe('the CV files in a linked folder (FR-9.8, FRD D24)', () => {
     if (!second.ok) throw new Error(second.problem);
     expect(dec(files.get(POST_PATH))).toBe(writePostingMd(post('First change.')));
     expect(second.cvLeft).toBe(1);
+  });
+});
+
+describe('brief.json in a linked folder, decided with its post (FRD D24)', () => {
+  const FOLDER = '2026-11-30-acme-frontend-engineer';
+  const POST_PATH = `applications/${FOLDER}/posting.md`;
+  const BRIEF_PATH = `applications/${FOLDER}/brief.json`;
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const post = (text: string): Posting => ({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text });
+  const ORIGINAL = post('Contact Jane Doe. We need 3+ years of React and strong TypeScript.');
+  const ERASED = post('Contact (removed). We need 3+ years of React and strong TypeScript.');
+  const brief = (label: string, quote = '3+ years of React'): Brief => ({ requirements: [{ id: 'q1', kind: 'must', label, quote, skills: [] }], knockouts: [] });
+  const record = (posting: Posting, theBrief?: Brief): ApplicationRecord => ({ folder: FOLDER, posting, ...(theBrief ? { brief: theBrief } : {}), writtenAt: 1 });
+  const settled = (posting: Posting, theBrief?: Brief): FolderBase => ({
+    ...emptyBase(),
+    posts: { [FOLDER]: hash(writePostingMd(posting)) },
+    briefs: theBrief ? { [FOLDER]: hash(writeBrief(theBrief)) } : {},
+  });
+  const folderOf = (posting: Posting, theBrief?: Brief) =>
+    new Map<string, Uint8Array>([[POST_PATH, enc(writePostingMd(posting))], ...(theBrief ? [[BRIEF_PATH, enc(writeBrief(theBrief))] as [string, Uint8Array]] : [])]);
+  const data = () => appData({ applications: [], bank: null });
+
+  /** The property of every save: each unmarked quote in a folder's brief.json is in that folder's posting.md. */
+  function pairHolds(files: Map<string, Uint8Array>) {
+    const briefText = dec(files.get(BRIEF_PATH));
+    const postText = dec(files.get(POST_PATH));
+    if (!briefText || !postText) return;
+    const read = readBrief(briefText);
+    if (read.kind !== 'ok') return;
+    const text = readPostingMd(postText);
+    if (text.kind !== 'ok') return;
+    for (const item of [...read.brief.requirements, ...read.brief.knockouts]) {
+      if (!item.needsReview) expect(quoteInPost(text.posting.text, item.quote), item.quote).not.toBeNull();
+    }
+  }
+
+  it('writes brief.json into an empty folder, as the export writes it', async () => {
+    const files = new Map<string, Uint8Array>();
+    const { folder } = memFolder(files);
+    const result = await writeFolder(folder, data(), DAY, { records: [record(ORIGINAL, brief('React'))] });
+    if (!result.ok) throw new Error(result.problem);
+    expect(dec(files.get(BRIEF_PATH))).toBe(writeBrief(brief('React')));
+    expect(result.nextBase.briefs[FOLDER]).toBe(hash(writeBrief(brief('React'))));
+    pairHolds(files);
+  });
+
+  it('leaves the brief with its post when the post was changed elsewhere, counts it, and keeps its base', async () => {
+    // Browser B deleted a person: the folder's post changed. Here, the brief is still the settled one.
+    const files = folderOf(ERASED, brief('React'));
+    const { folder } = memFolder(files);
+    const base = settled(ORIGINAL, brief('React'));
+    const result = await writeFolder(folder, data(), DAY, { records: [record(ORIGINAL, brief('React, changed here', 'Contact Jane Doe'))], base });
+    if (!result.ok) throw new Error(result.problem);
+    expect(dec(files.get(BRIEF_PATH))).toBe(writeBrief(brief('React')));
+    expect(dec(files.get(POST_PATH))).toBe(writePostingMd(ERASED));
+    expect(result.cvLeft).toBe(2);
+    expect(result.nextBase.briefs[FOLDER]).toBe(base.briefs[FOLDER]);
+    pairHolds(files);
+  });
+
+  it('counts a brief left under a post that was written', async () => {
+    const files = folderOf(ORIGINAL, brief('Edited elsewhere'));
+    const { folder } = memFolder(files);
+    const result = await writeFolder(folder, data(), DAY, { records: [record(ERASED, brief('Mine'))], base: settled(ORIGINAL, brief('Settled')) });
+    if (!result.ok) throw new Error(result.problem);
+    expect(dec(files.get(POST_PATH))).toBe(writePostingMd(ERASED));
+    expect(dec(files.get(BRIEF_PATH))).toBe(writeBrief(brief('Edited elsewhere')));
+    expect(result.cvLeft).toBe(1);
+  });
+
+  it('writes both when both are the settled copies, the old bytes copied first', async () => {
+    const files = folderOf(ORIGINAL, brief('React'));
+    const { folder } = memFolder(files);
+    const result = await writeFolder(folder, data(), DAY, { records: [record(ERASED, brief('React, after the deletion'))], base: settled(ORIGINAL, brief('React')) });
+    if (!result.ok) throw new Error(result.problem);
+    expect(dec(files.get(POST_PATH))).toBe(writePostingMd(ERASED));
+    expect(dec(files.get(BRIEF_PATH))).toBe(writeBrief(brief('React, after the deletion')));
+    expect([...files.values()].map(dec)).toContain(writeBrief(brief('React')));
+    expect(result.cvLeft).toBe(0);
+    pairHolds(files);
+  });
+
+  it('writes an emptied brief by the same rule, so a removal here reaches the folder', async () => {
+    const files = folderOf(ORIGINAL, brief('React'));
+    const { folder } = memFolder(files);
+    const empty: Brief = { requirements: [], knockouts: [] };
+    await writeFolder(folder, data(), DAY, { records: [record(ORIGINAL, empty)], base: settled(ORIGINAL, brief('React')) });
+    expect(dec(files.get(BRIEF_PATH))).toBe(writeBrief(empty));
+  });
+
+  it('never writes over a brief.json it can\'t read, and counts one this browser never took in', async () => {
+    const unreadable = folderOf(ORIGINAL);
+    unreadable.set(BRIEF_PATH, enc('{ broken'));
+    const first = await writeFolder(memFolder(unreadable).folder, data(), DAY, { records: [record(ORIGINAL, brief('Mine'))], base: settled(ORIGINAL) });
+    if (!first.ok) throw new Error(first.problem);
+    expect(dec(unreadable.get(BRIEF_PATH))).toBe('{ broken');
+    expect(first.cvLeft).toBe(1);
+
+    const theirs = folderOf(ORIGINAL, brief('Only in the folder'));
+    const second = await writeFolder(memFolder(theirs).folder, data(), DAY, { records: [record(ORIGINAL)], base: settled(ORIGINAL) });
+    if (!second.ok) throw new Error(second.problem);
+    expect(dec(theirs.get(BRIEF_PATH))).toBe(writeBrief(brief('Only in the folder')));
+    expect(second.cvLeft).toBe(1);
+  });
+
+  it('reads a base stored before briefs were carried', async () => {
+    const files = folderOf(ORIGINAL);
+    const { folder } = memFolder(files);
+    const old = { bank: null, rows: {}, posts: { [FOLDER]: hash(writePostingMd(ORIGINAL)) } } as unknown as FolderBase;
+    const result = await writeFolder(folder, data(), DAY, { records: [record(ORIGINAL, brief('React'))], base: old });
+    if (!result.ok) throw new Error(result.problem);
+    expect(dec(files.get(BRIEF_PATH))).toBe(writeBrief(brief('React')));
+  });
+
+  it('reads a brief from the folder and checks it against its post: a forged quote comes in marked', async () => {
+    const files = folderOf(ORIGINAL, brief('Rust', '5 years of Rust'));
+    const read = await readFolder(memFolder(files).folder);
+    if (!read.ok) throw new Error(read.problem);
+    const merged = mergeBackup(emptyData(), read.incoming, false);
+    expect(merged.records.create?.[0]?.brief?.requirements[0]).toMatchObject({ quote: '5 years of Rust', needsReview: true });
+    // The base takes the brief as it was read, before the mark: the next Save writes the marked one back.
+    const settledBase = await baseAfterRead(read.incoming, emptyBase());
+    expect(settledBase.briefs[FOLDER]).toBe(hash(writeBrief(brief('Rust', '5 years of Rust'))));
   });
 });

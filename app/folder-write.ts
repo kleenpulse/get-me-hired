@@ -27,6 +27,7 @@ import type { ZipFile } from '@/core/zip';
 import { backupFiles, mergeBackup, readBackupFiles, type ImportProblem, type Incoming, type MergeSummary } from './backup';
 import { isApplicationFolder, writeApplicationsCsv } from '@/core/applications';
 import { writeBank } from '@/core/bank';
+import { writeBrief } from '@/core/brief';
 import { writePostingMd } from '@/core/posting';
 import { hashAll, rowText, sha256 } from './folder-sync';
 import { emptyBase, type ApplicationRecord, type FolderBase } from './storage';
@@ -79,7 +80,7 @@ export interface FolderPlan {
   /** What the folder base becomes once every write is done. */
   nextBase: FolderBase;
   /** Which base entry each write sets. */
-  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts'; folder: string }>;
+  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts' | 'briefs'; folder: string }>;
 }
 
 const decoder = new TextDecoder();
@@ -174,11 +175,12 @@ interface CvPlan {
   /** The base once every write is done. */
   nextBase: FolderBase;
   /** Which settled entry each write sets, so a write that can't be made leaves its entry as it was. */
-  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts'; folder: string }>;
+  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts' | 'briefs'; folder: string }>;
 }
 
-const CV_PATH = /^(?:bank\.json|applications\.csv|applications\/[^/]+\/posting\.md)$/;
+const CV_PATH = /^(?:bank\.json|applications\.csv|applications\/[^/]+\/(?:posting\.md|brief\.json))$/;
 const POST_PATH = (folder: string) => `applications/${folder}/posting.md`;
+const BRIEF_PATH = (folder: string) => `applications/${folder}/brief.json`;
 const reviewed = (entry: AppApplication) => entry.needsReview.includes('bad-folder') || entry.needsReview.includes('shared-folder');
 
 /**
@@ -197,7 +199,7 @@ function decide(folderText: string | undefined, appText: string, settled: string
 function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): CvPlan {
   const hashOf = cv.hashOf ?? ((text: string) => text);
   const base = cv.base ?? emptyBase();
-  const nextBase: FolderBase = { bank: base.bank, rows: { ...base.rows }, posts: { ...base.posts } };
+  const nextBase: FolderBase = { bank: base.bank, rows: { ...base.rows }, posts: { ...base.posts }, briefs: { ...(base.briefs ?? {}) } };
   const plan: CvPlan = { writes: [], preserve: [], left: 0, keptAsWritten: 0, nextBase, sets: new Map() };
   const raw = new Map(existing.filter((file) => CV_PATH.test(file.name)).map((file) => [file.name, file.data]));
   const read = raw.size > 0 ? readBackupFiles([...raw].map(([name, bytes]) => ({ name, data: bytes }))) : null;
@@ -211,6 +213,7 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
   };
 
   // The posts: one per record, under a folder name the app makes.
+  const postMine = new Set<string>();
   const postsHere = new Map((folder?.postings ?? []).map(({ folder: name, posting }) => [name, writePostingMd(posting)]));
   for (const record of cv.records ?? []) {
     if (!isApplicationFolder(record.folder)) continue;
@@ -225,7 +228,39 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
     if (choice === 'leave') plan.left += 1;
     else {
       nextBase.posts[record.folder] = hashOf(appText);
+      postMine.add(record.folder);
       if (choice === 'write') put(path, appText, { kind: 'posts', folder: record.folder });
+    }
+  }
+
+  // The briefs: decided with their posts. A brief is written only beside this browser's post (written now, or
+  // already the same), since its quotes were checked against that post and no other: a brief.json never sits on
+  // disk beside a post it wasn't checked against, unmarked (FRD D24).
+  const briefsHere = new Map((folder?.briefs ?? []).map(({ folder: name, brief }) => [name, writeBrief(brief)]));
+  for (const record of cv.records ?? []) {
+    if (!isApplicationFolder(record.folder)) continue;
+    const path = BRIEF_PATH(record.folder);
+    if (!record.brief) {
+      // The folder has a brief this browser never took in: it stays, and a deletion here can't reach it.
+      if (raw.has(path)) plan.left += 1;
+      continue;
+    }
+    const appText = writeBrief(record.brief);
+    // A brief.json that is there but couldn't be read is never written over.
+    if (raw.has(path) && !briefsHere.has(record.folder)) {
+      plan.left += 1;
+      continue;
+    }
+    if (!postMine.has(record.folder)) {
+      // Its post was left as the folder has it, so the brief stays with it.
+      if (briefsHere.get(record.folder) !== appText) plan.left += 1;
+      continue;
+    }
+    const choice = decide(briefsHere.get(record.folder), appText, base.briefs?.[record.folder], hashOf);
+    if (choice === 'leave') plan.left += 1;
+    else {
+      nextBase.briefs[record.folder] = hashOf(appText);
+      if (choice === 'write') put(path, appText, { kind: 'briefs', folder: record.folder });
     }
   }
 
@@ -551,7 +586,9 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     else hashes = new Map([...known, ...(await hashAll(missing))]);
   }
   const read = new Set(collected.files.map((file) => file.name));
-  const nextBase: FolderBase = { bank: plan.nextBase.bank, rows: { ...plan.nextBase.rows }, posts: { ...plan.nextBase.posts } };
+  const nextBase: FolderBase = { bank: plan.nextBase.bank, rows: { ...plan.nextBase.rows }, posts: { ...plan.nextBase.posts }, briefs: { ...plan.nextBase.briefs } };
+  // A post that couldn't be written at write time takes its brief with it: the pair stays together.
+  const postSkipped = new Set<string>();
   const before = cv.base ?? emptyBase();
   let cvLeft = plan.cvLeft;
   let wrote = 0;
@@ -562,12 +599,15 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     for (const file of plan.preserve) await preserveToday(folder, day, file, await sha256(file.data));
     for (const file of plan.writes) {
       // A file that is there but was never read (another case of a name, on a disk that ignores case) is never written over.
-      if (!read.has(file.name) && (await existsAt(folder, file.name))) {
+      const entry = plan.sets.get(file.name);
+      const pairLeft = entry?.kind === 'briefs' && postSkipped.has(entry.folder);
+      if (pairLeft || (!read.has(file.name) && (await existsAt(folder, file.name)))) {
         cvLeft += 1;
-        const entry = plan.sets.get(file.name);
+        if (entry?.kind === 'posts') postSkipped.add(entry.folder);
         if (entry?.kind === 'bank') nextBase.bank = before.bank;
         else if (entry) {
-          const was = before[entry.kind][entry.folder];
+          // A base stored before briefs were carried has none.
+          const was = (before[entry.kind] ?? {})[entry.folder];
           if (was === undefined) delete nextBase[entry.kind][entry.folder];
           else nextBase[entry.kind][entry.folder] = was;
         }
