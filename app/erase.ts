@@ -18,8 +18,14 @@
 //   facts stay.
 // - The user's own notes stay as written. The screen says they may still mention
 //   the person.
+// - A report the scrub leaves still mentioning them (one the skill wrote, or a
+//   line the report writer didn't make for this lead) is listed before the
+//   delete (reportsStillNaming), and deleted from this browser only when the
+//   user ticks it (deleteShownReports). The run stays, with its report's name
+//   and no text (`reportDeleted`), so the folder's copy never comes back.
 
 import { companyDomain } from '@/core/block';
+import { valueHoldsPerson, type PersonToFind } from '@/core/person-in-files';
 import { foldName, namesPerson } from '@/core/name-match';
 import { holdsAddress, longerAddresses, scrubBrief, scrubPosting, scrubRow, withoutAddresses } from '@/core/application-scrub';
 import { writeBrief } from '@/core/brief';
@@ -138,6 +144,70 @@ export function deletePerson(data: AppData, key: string, index: number, name: st
     // Their addresses come out of every application row too (FRD D24). A row's company and role stay: they are the company's.
     applications: (data.applications ?? []).map((application) => scrubRow(application, addressesOf(person)).application),
   };
+}
+
+/** The person as the copy scan and the report list look for them, read before a delete; null when they aren't there. */
+export function personToFind(data: AppData, key: string, index: number, name: string): PersonToFind | null {
+  const lead = data.leads.find((entry) => entry.key === key);
+  const person = lead?.people[index];
+  if (!lead || !person || person.name !== name) return null;
+  return { name: person.name, addresses: addressesOf(person), byName: !nameIsCompany(person.name, lead) };
+}
+
+/** A saved report as the delete dialog showed it: its run and file name (two loose reports of one day share an `at`), and its stored text then. */
+export interface ShownReport {
+  at: string;
+  reportName: string;
+  date: string;
+  /** The stored text when it was shown, before this delete's scrub. */
+  text: string;
+}
+
+/** True when a run's report holds the person by the copy scan's rule (core/person-in-files.ts). Sample runs never. */
+function namesThem(run: RunRecord, find: PersonToFind): boolean {
+  return !run.sample && Boolean(run.report) && Boolean(run.reportName) && valueHoldsPerson(run.report ?? '', find);
+}
+
+/**
+ * The saved reports that would still mention the person after the delete: the
+ * delete is worked out on `data` (nothing is changed), then every report it
+ * leaves is read by the copy scan's rule. Each comes with its stored text now.
+ */
+export function reportsStillNaming(data: AppData, key: string, index: number, name: string): ShownReport[] {
+  const find = personToFind(data, key, index, name);
+  const after = deletePerson(data, key, index, name);
+  if (!find || !after) return [];
+  // deletePerson maps the runs one to one, so the same place is the same run.
+  return after.runs.flatMap((run, at) => {
+    const was = data.runs[at];
+    return namesThem(run, find) && was?.report && run.reportName ? [{ at: run.at, reportName: run.reportName, date: run.date, text: was.report }] : [];
+  });
+}
+
+/** The reports that still mention the person, by date and file name. */
+export function reportsNaming(data: AppData, find: PersonToFind): { date: string; reportName: string }[] {
+  return data.runs.flatMap((run) => (namesThem(run, find) && run.reportName ? [{ date: run.date, reportName: run.reportName }] : []));
+}
+
+/**
+ * `after` (the delete applied to `before`) with the reports the user ticked
+ * deleted. Only a report that is still the one shown is deleted: the same run
+ * and file name, the same stored text in `before`, and still mentioning them in
+ * `after`. Any other is kept, so nothing is deleted that the user didn't see.
+ * The run stays, with its report's name, no text and `reportDeleted`.
+ */
+export function deleteShownReports(before: AppData, after: AppData, find: PersonToFind, shown: readonly ShownReport[]): { data: AppData; deleted: number } {
+  if (shown.length === 0 || before.runs.length !== after.runs.length) return { data: after, deleted: 0 };
+  let deleted = 0;
+  const runs = after.runs.map((run, at) => {
+    const was = before.runs[at];
+    const seen = shown.some((item) => item.at === run.at && item.reportName === run.reportName && was?.at === run.at && was.report === item.text);
+    if (!seen || !namesThem(run, find)) return run;
+    deleted += 1;
+    const { report: _report, ...kept } = run;
+    return { ...kept, reportDeleted: true as const };
+  });
+  return deleted > 0 ? { data: { ...after, runs }, deleted } : { data: after, deleted: 0 };
 }
 
 /** The email addresses of the person at that place, read before a delete; [] when they aren't there. */

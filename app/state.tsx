@@ -52,7 +52,7 @@ import {
 } from './storage';
 import type { Incoming, MergeSummary } from './backup';
 import { downloadBlob } from './download';
-import { addressesAt, deletePerson, longerLeft } from './erase';
+import { addressesAt, deletePerson, deleteShownReports, longerLeft, personToFind, reportsNaming, type ShownReport } from './erase';
 import { capAllowsStart, capState, spendRecords, type CapState } from './cap';
 import { addFound, applyBlocks } from './found';
 import { browserLocks, HUNT_LOCK, withHuntLock } from './hunt-lock';
@@ -154,8 +154,18 @@ interface Actions {
    * Resolves `deleted`, `gone` when that person isn't at that place any more, or `not-saved` when
    * another tab saved first and nothing was deleted.
    */
-  /** `longerLeft`: how many longer addresses holding one of theirs the delete left as they are (FRD D24). */
-  deletePerson: (key: string, personIndex: number, name: string, block: BlockEntry | null) => Promise<{ outcome: 'deleted' | 'gone' | 'not-saved'; longerLeft: number }>;
+  /**
+   * `dropReports`: the reports the dialog showed and the user ticked to delete too (FRD D24). The result says what
+   * happened: how many of them were deleted, the reports that still mention the person, and how many longer
+   * addresses holding one of theirs were left as they are.
+   */
+  deletePerson: (
+    key: string,
+    personIndex: number,
+    name: string,
+    block: BlockEntry | null,
+    dropReports?: readonly ShownReport[],
+  ) => Promise<{ outcome: 'deleted' | 'gone' | 'not-saved'; longerLeft: number; reportsDeleted: number; reportsStill: { date: string; reportName: string }[] }>;
   /** Downloads a backup ZIP of the real data, and notes the date (FR-9.2). */
   exportBackup: () => Promise<void>;
   /**
@@ -1008,28 +1018,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return applyBlocks(latest.current, entries).removed;
       },
 
-      deletePerson: async (key, personIndex, name, block) => {
+      deletePerson: async (key, personIndex, name, block, dropReports = []) => {
         // Worked out on the newest data, with the job posts changed in the same transaction (FRD D24).
         let found = false;
         let posts: ReturnType<typeof postingErasure> = null;
         // The longer addresses the delete left, each once, gathered from the data and from every post as it is written.
         const left = new Set<string>();
+        let reportsDeleted = 0;
+        let reportsStill: { date: string; reportName: string }[] = [];
         const today = localDate(new Date());
         const outcome = await commit(
           (current) => {
             left.clear();
             posts = postingErasure(current, key, personIndex, name, today, left);
             const addresses = addressesAt(current, key, personIndex, name);
+            const find = personToFind(current, key, personIndex, name);
             const erased = deletePerson(current, key, personIndex, name);
             found = erased !== null;
-            if (!erased) return current;
-            for (const word of longerLeft(erased, key, addresses)) left.add(word);
-            return block ? applyBlocks(erased, [block]).data : erased;
+            if (!erased || !find) return current;
+            // Only the reports the user saw and ticked, and only while each is still the one shown.
+            const dropped = deleteShownReports(current, erased, find, dropReports);
+            reportsDeleted = dropped.deleted;
+            reportsStill = reportsNaming(dropped.data, find);
+            // Counted after the reports are deleted, so a deleted report adds nothing to the count.
+            for (const word of longerLeft(dropped.data, key, addresses)) left.add(word);
+            return block ? applyBlocks(dropped.data, [block]).data : dropped.data;
           },
           () => (posts ? { each: posts } : undefined),
         );
-        if (!found) return { outcome: 'gone', longerLeft: 0 };
-        return { outcome: outcome === 'saved' || outcome === 'memory' ? 'deleted' : 'not-saved', longerLeft: left.size };
+        if (!found) return { outcome: 'gone', longerLeft: 0, reportsDeleted: 0, reportsStill: [] };
+        const done = outcome === 'saved' || outcome === 'memory';
+        return done
+          ? { outcome: 'deleted', longerLeft: left.size, reportsDeleted, reportsStill }
+          : { outcome: 'not-saved', longerLeft: 0, reportsDeleted: 0, reportsStill: [] };
       },
 
       unblock: (entry) =>

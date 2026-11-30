@@ -48,7 +48,7 @@ function RunCard({ run }: { run: RunRecord }) {
           </pre>
         </>
       ) : (
-        <p className="text-ink-2 type-small">{run.reportExpired ? t.reportExpired(retentionDays) : t.noReport}</p>
+        <p className="text-ink-2 type-small">{run.reportDeleted ? t.reportDeleted : run.reportExpired ? t.reportExpired(retentionDays) : t.noReport}</p>
       )}
     </Card>
   );
@@ -69,7 +69,8 @@ export function History() {
       ) : (
         <ol className="flex flex-col gap-gutter">
           {runs.map((run) => (
-            <li key={run.at}>
+            // Two reports the skill wrote on one day come in with the same `at`: the file name tells them apart.
+            <li key={`${run.at}|${run.reportName ?? ''}`}>
               <RunCard run={run} />
             </li>
           ))}

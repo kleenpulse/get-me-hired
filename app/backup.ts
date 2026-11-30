@@ -87,6 +87,8 @@ interface RunExtras {
   report_name: string | null;
   /** True when the report was deleted under retention (FR-9.7). */
   report_expired?: boolean;
+  /** True when the user deleted the report (FR-9.5, FRD D24). report_name stays, and no file is written. */
+  report_deleted?: boolean;
   /** The run's cost at the list price in US dollars, for the monthly cap. `null` when the model's price isn't known. */
   list_cost?: number | null;
   unreported?: number;
@@ -150,10 +152,11 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
       dropped: run.dropped,
       provider: run.provider ?? null,
       problem: run.problem ?? null,
-      report_name: run.report && run.reportName ? run.reportName : null,
+      report_name: run.report && run.reportName ? run.reportName : deletedReport(run) ? run.reportName : null,
       ...(run.listCost !== undefined ? { list_cost: run.listCost } : {}),
       ...(run.unreported !== undefined ? { unreported: run.unreported } : {}),
       ...(run.reportExpired ? { report_expired: true } : {}),
+      ...(deletedReport(run) ? { report_deleted: true } : {}),
     })),
     do_not_contact: data.doNotContact.map(blockEntryText),
   };
@@ -292,12 +295,19 @@ function isRunCost(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MONTHLY_CAP_RANGE.max;
 }
 
+/** A run whose report the user deleted, with a name a report file can have; its name is what keeps the file away. */
+function deletedReport(run: RunRecord): run is RunRecord & { reportName: string } {
+  return run.reportDeleted === true && !run.report && typeof run.reportName === 'string' && RUN_PATH.test(`runs/${run.reportName}`);
+}
+
 function readRun(value: unknown, reports: Map<string, string>): RunRecord | null {
   if (!isObject(value) || !isString(value.at) || !isDay(value.date)) return null;
   const status = value.status === 'completed' || value.status === 'cancelled' || value.status === 'failed' ? value.status : null;
   if (!status) return null;
   const reportName = isString(value.report_name) ? value.report_name : null;
-  const report = reportName ? reports.get(reportName) : undefined;
+  // A report the user deleted stays deleted, even with its file there: the name is kept, the file is never read.
+  const deleted = value.report_deleted === true && reportName !== null && RUN_PATH.test(`runs/${reportName}`);
+  const report = reportName && !deleted ? reports.get(reportName) : undefined;
   const provider = isProviderId(value.provider) ? value.provider : null;
   return {
     at: value.at,
@@ -318,7 +328,7 @@ function readRun(value: unknown, reports: Map<string, string>): RunRecord | null
     // can cost more than the highest cap, so a bigger figure is not believed either.
     ...(value.list_cost === undefined ? {} : { listCost: isRunCost(value.list_cost) ? value.list_cost : null }),
     ...(Number.isInteger(value.unreported) && (value.unreported as number) >= 0 ? { unreported: value.unreported as number } : {}),
-    ...(report && reportName ? { report, reportName } : value.report_expired === true ? { reportExpired: true } : {}),
+    ...(deleted ? { reportName, reportDeleted: true as const } : report && reportName ? { report, reportName } : value.report_expired === true ? { reportExpired: true } : {}),
   };
 }
 
@@ -685,6 +695,7 @@ export interface MergeSummary {
   /** Leads already here. This browser's status, marks and notes were kept. */
   alreadyHere: number;
   profile: 'added' | 'replaced' | 'kept' | 'none';
+  /** Runs added; a run whose report the user deleted elsewhere is not counted as a report added. */
   runsAdded: number;
   needsReview: number;
   /** Leads left out because the do-not-contact list blocks their domain. */
@@ -804,7 +815,7 @@ export function mergeBackup(
       // Settings come in only to a fresh browser, so a backup never quietly changes them.
       settings: fresh && incoming.settings ? { ...current.settings, ...incoming.settings } : current.settings,
     },
-    summary: { added, alreadyHere, profile, runsAdded: newRuns.length, needsReview: incoming.needsReview, blocked, bank, applications: apps.summary },
+    summary: { added, alreadyHere, profile, runsAdded: newRuns.filter((run) => !run.reportDeleted).length, needsReview: incoming.needsReview, blocked, bank, applications: apps.summary },
   };
 }
 
