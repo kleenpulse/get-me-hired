@@ -659,7 +659,7 @@ const asWhole = (text: string) => (/^\d{1,4}$/.test(text.trim()) ? Number(text.t
 
 /** FR-10.2: the daily target, and the follow-up rules (FRD §8.2), within their ranges. */
 function DayCard() {
-  const { data, today, now, actions } = useApp();
+  const { data, actions } = useApp();
   const d = t.day;
   const settings = data.settings;
   const [target, setTarget] = useState(String(settings.dailyTarget));
@@ -799,7 +799,7 @@ function DayCard() {
  * A shorter period clears data at once, so it asks first, like the follow-up rules.
  */
 function RetentionCard() {
-  const { data, today, actions } = useApp();
+  const { data, actions } = useApp();
   const r = t.retention;
   const [text, setText] = useState(String(data.settings.retentionDays));
   const value = asWhole(text);

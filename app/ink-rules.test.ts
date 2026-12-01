@@ -156,6 +156,34 @@ describe('Ink rules', () => {
     expect(styled).toEqual([]);
   });
 
+  describe('asking the user', () => {
+    // Every file of app code, scripts too: an ask can hide in a .ts helper.
+    const allCode = import.meta.glob(['./**/*.{ts,tsx}', '../components/**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    }) as Record<string, string>;
+    /** The browser's own confirm, called in any spelling. Not a `.confirm(` of our own, like a sentence builder. */
+    const BROWSER_CONFIRM = /\b(?:window|globalThis|self)\.confirm\s*\(|(?<![.\w$])confirm\s*\(/;
+
+    it('finds the browser confirm however it is called, and nothing of ours', () => {
+      for (const call of ['window.confirm(text)', 'globalThis.confirm(text)', 'self.confirm(text)', 'confirm(text)', 'if (!confirm (text))']) {
+        expect(BROWSER_CONFIRM.test(call)).toBe(true);
+      }
+      for (const ours of ['askConfirm(options)', 'r.confirm(1, 2)', 'strings.confirm.leave', '{ confirm: words.verb }']) {
+        expect(BROWSER_CONFIRM.test(ours)).toBe(false);
+      }
+    });
+
+    it('never calls the browser confirm: every ask is askConfirm or askLeave (app/confirm.ts)', () => {
+      expect(Object.keys(allCode).length).toBeGreaterThan(Object.keys(sources).length);
+      const found = Object.entries(allCode)
+        .filter(([, text]) => BROWSER_CONFIRM.test(code(text)))
+        .map(([file]) => file);
+      expect(found).toEqual([]);
+    });
+  });
+
   describe('checkboxes', () => {
     /** A checkbox input in any spelling: double, single or back quotes, with or without braces, any case. */
     const CHECKBOX_INPUT = /\btype\s*=\s*\{?\s*["'`]checkbox["'`]\s*\}?/i;

@@ -1683,6 +1683,8 @@ export const strings = {
     closesLeads: { title: 'Move emailed leads to No reply', verb: 'Save rules' },
     retention: { title: 'Clear old details now', verb: 'Clear now' },
     dontContact: { title: 'Block this person', verb: 'Block' },
+    /** Unsaved words: the body is the screen's own sentence. "Discard" where the user pressed a form's Cancel. */
+    leave: { title: 'Unsaved changes', keep: 'Keep editing', verb: 'Leave', discard: 'Discard' },
   },
   errors: {
     title: 'Something went wrong',

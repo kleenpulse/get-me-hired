@@ -35,7 +35,7 @@ import {
   type EducationInput,
 } from '@/core/bank-edit';
 import { beforeRowChange, linkableFacts, startingLinks, summaryMarks } from '../bank-screen';
-import { askConfirm } from '../confirm';
+import { askConfirm, askLeave } from '../confirm';
 import { strings } from '../strings';
 import { useEdit, useLeaveGuard } from './BankEdit';
 
@@ -90,8 +90,10 @@ function FormCard({ title, dirty, busy, reason, onSave, onCancel, children }: { 
           {w.save}
         </Button>
         <Button
-          onClick={() => {
-            if (dirty && !window.confirm(w.leave)) return;
+          onClick={async (event) => {
+            // Read before the ask: the event's target is gone once the handler has awaited.
+            const origin = event.currentTarget;
+            if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
             onCancel();
           }}
         >
@@ -261,8 +263,8 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
   const onDirty = useCallback((dirty: boolean) => {
     formDirty.current = dirty;
   }, []);
-  const switchTo = (next: Open) => {
-    if (formDirty.current && !window.confirm(w.leave)) return;
+  const switchTo = async (next: Open) => {
+    if (formDirty.current && !(await askLeave(w.leave))) return;
     formDirty.current = false;
     setNotice(null);
     setOpen(next);
@@ -276,8 +278,9 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
   };
   const formProps = (section: Section): FormProps => ({ onDone: (said) => close(section, said), onCancel: () => close(section), onDirty });
   // A delete or a move shifts the places an open edit form on that list names: close it first, asking if it holds words.
-  const clearPlaces = (section: Section): boolean => {
-    const step = beforeRowChange(open, section, formDirty.current, () => window.confirm(w.leave));
+  const clearPlaces = async (section: Section): Promise<boolean> => {
+    // beforeRowChange reads `open` before it asks; after the ask only setters run.
+    const step = await beforeRowChange(open, section, formDirty.current, () => askLeave(w.leave));
     if (step === 'stay') return false;
     if (step === 'close-and-go') {
       formDirty.current = false;
@@ -287,7 +290,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
   };
   // A deleted row is gone, so the focus goes to the line that says so.
   const remove = async (what: string, section: Section, change: (current: FactBank) => EditResult, origin: Element) => {
-    if (!clearPlaces(section)) return;
+    if (!(await clearPlaces(section))) return;
     const words = strings.confirm.removePart;
     if (!(await askConfirm({ title: words.title, body: p.removeConfirm(what), confirm: words.verb, tone: 'destructive', origin }))) return;
     const result = await run(change);
@@ -296,7 +299,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     requestAnimationFrame(() => document.getElementById(statusId)?.focus());
   };
   const move = async (index: number, text: string, way: 'up' | 'down') => {
-    if (!clearPlaces('headlines')) return;
+    if (!(await clearPlaces('headlines'))) return;
     const result = await run((current) => moveHeadline(current, index, text, way));
     if (result?.kind !== 'ok') return;
     setNotice(null);

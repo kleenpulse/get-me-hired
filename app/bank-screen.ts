@@ -437,11 +437,11 @@ export function holdsTyping(): boolean {
 
 /**
  * Switching Bank tabs: a tab's forms are gone once another tab shows, so with typed words in them the user is asked
- * first (`ask`, once). `stay`: nothing moves, not the selected tab and not focus.
+ * first (`ask`, once, in the app's dialog). `stay`: nothing moves, not the selected tab and not focus.
  */
-export function tabSwitch<T>(current: T, next: T, typingNow: boolean, ask: () => boolean): 'go' | 'stay' {
+export async function tabSwitch<T>(current: T, next: T, typingNow: boolean, ask: () => Promise<boolean>): Promise<'go' | 'stay'> {
   if (next === current) return 'stay';
-  if (typingNow && !ask()) return 'stay';
+  if (typingNow && !(await ask())) return 'stay';
   return 'go';
 }
 
@@ -450,8 +450,13 @@ export function tabSwitch<T>(current: T, next: T, typingNow: boolean, ask: () =>
  * place, so it is closed first, after asking when it holds typed words. `stay`: the user kept their words, so the
  * change doesn't run. A form on another list, a summary's (named by id) or a new row's is left open.
  */
-export function beforeRowChange(open: { section: string; kind: string; index?: number } | null, section: string, dirty: boolean, ask: () => boolean): 'go' | 'close-and-go' | 'stay' {
+export async function beforeRowChange(
+  open: { section: string; kind: string; index?: number } | null,
+  section: string,
+  dirty: boolean,
+  ask: () => Promise<boolean>,
+): Promise<'go' | 'close-and-go' | 'stay'> {
   if (!open || open.section !== section || open.kind !== 'edit' || open.index === undefined) return 'go';
-  if (dirty && !ask()) return 'stay';
+  if (dirty && !(await ask())) return 'stay';
   return 'close-and-go';
 }

@@ -39,6 +39,7 @@ import { PartsPanel } from './BankParts';
 import { SkillsPanel } from './BankSkills';
 import { useApp } from '../state';
 import { strings } from '../strings';
+import { askLeave } from '../confirm';
 
 const t = strings.bank;
 const e = t.entries;
@@ -87,7 +88,7 @@ export function Bank() {
   // Leaving with suggestions not yet added or skipped loses the choices made on them: ask first.
   useEffect(() => {
     if (pending.length === 0) return;
-    const stopGuard = setLeaveGuard(() => window.confirm(im.leave), 'bank');
+    const stopGuard = setLeaveGuard((origin) => askLeave(im.leave, origin), 'bank');
     const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onUnload);
     return () => {
@@ -102,8 +103,8 @@ export function Bank() {
   const announce = (text: string, saved: boolean) => setStatus({ text, saved, at: Date.now() });
 
   // A tab's forms are gone once another tab shows: with typed words in them, ask once first. True when it switched.
-  const switchTo = (next: Tab): boolean => {
-    if (tabSwitch(tab, next, holdsTyping(), () => window.confirm(t.leaveTab)) === 'stay') return false;
+  const switchTo = async (next: Tab, origin?: Element | null): Promise<boolean> => {
+    if ((await tabSwitch(tab, next, holdsTyping(), () => askLeave(t.leaveTab, origin))) === 'stay') return false;
     setTab(next);
     return true;
   };
@@ -147,8 +148,9 @@ export function Bank() {
             action={
               <Button
                 variant="primary"
-                onClick={() => {
-                  if (!switchTo('import')) return;
+                onClick={async (event) => {
+                  const origin = event.currentTarget;
+                  if (!(await switchTo('import', origin))) return;
                   // The button goes with the panel: focus moves to the tab now shown, not to the page.
                   requestAnimationFrame(() => document.getElementById(`${tabsId}-import`)?.focus());
                 }}
@@ -220,12 +222,13 @@ export function Bank() {
   };
 
   const order: Tab[] = ['entries', 'person', 'skills', 'parts', 'import'];
-  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+  const onTabKey = async (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
+    const origin = event.currentTarget;
     const next = order[(order.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length] ?? 'entries';
     // Asked before anything moves: when the user stays, the selected tab and focus stay where they are.
-    if (!switchTo(next)) return;
+    if (!(await switchTo(next, origin))) return;
     document.getElementById(`${tabsId}-${next}`)?.focus();
   };
 
@@ -246,7 +249,7 @@ export function Bank() {
             aria-selected={tab === name}
             aria-controls={`${tabsId}-${name}-panel`}
             tabIndex={tab === name ? 0 : -1}
-            onClick={() => switchTo(name)}
+            onClick={(event) => void switchTo(name, event.currentTarget)}
             onKeyDown={onTabKey}
             className={cx(
               'inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-pill px-4 type-button transition-[background-color,color] duration-150 ease-out-quint',

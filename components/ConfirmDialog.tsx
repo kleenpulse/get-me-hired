@@ -205,7 +205,7 @@ export function ConfirmHost() {
           </div>
           <div className="flex shrink-0 flex-wrap justify-end gap-2">
             <Button ref={cancel} onClick={() => decide(false)}>
-              {t.cancel}
+              {request.keep ?? t.cancel}
             </Button>
             <Button variant={destructive ? 'destructive' : 'primary'} onClick={() => decide(true)}>
               {request.confirm}

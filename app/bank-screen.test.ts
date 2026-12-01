@@ -309,24 +309,24 @@ describe('the CV parts tab (part 2b)', () => {
 
 describe('a delete or a move with an edit form open on the CV parts tab (review FIX 1)', () => {
   const asked: string[] = [];
-  const ask = (answer: boolean) => () => (asked.push('asked'), answer);
+  const ask = (answer: boolean) => async () => (asked.push('asked'), answer);
   const headlineForm = { section: 'headlines', kind: 'edit', index: 2 };
 
-  it('closes an edit form on the same list first, asking only when it holds typed words', () => {
+  it('closes an edit form on the same list first, asking only when it holds typed words', async () => {
     asked.length = 0;
-    expect(beforeRowChange(headlineForm, 'headlines', true, ask(false))).toBe('stay');
-    expect(beforeRowChange(headlineForm, 'headlines', true, ask(true))).toBe('close-and-go');
+    expect(await beforeRowChange(headlineForm, 'headlines', true, ask(false))).toBe('stay');
+    expect(await beforeRowChange(headlineForm, 'headlines', true, ask(true))).toBe('close-and-go');
     expect(asked).toHaveLength(2);
-    expect(beforeRowChange(headlineForm, 'headlines', false, ask(false))).toBe('close-and-go');
+    expect(await beforeRowChange(headlineForm, 'headlines', false, ask(false))).toBe('close-and-go');
     expect(asked).toHaveLength(2);
   });
 
-  it('leaves alone a form on another list, a new row\'s form, a summary\'s form and no form', () => {
+  it('leaves alone a form on another list, a new row\'s form, a summary\'s form and no form', async () => {
     asked.length = 0;
-    expect(beforeRowChange(headlineForm, 'awards', true, ask(false))).toBe('go');
-    expect(beforeRowChange({ section: 'headlines', kind: 'new' }, 'headlines', true, ask(false))).toBe('go');
-    expect(beforeRowChange({ section: 'summaries', kind: 'edit' }, 'summaries', true, ask(false))).toBe('go');
-    expect(beforeRowChange(null, 'headlines', true, ask(false))).toBe('go');
+    expect(await beforeRowChange(headlineForm, 'awards', true, ask(false))).toBe('go');
+    expect(await beforeRowChange({ section: 'headlines', kind: 'new' }, 'headlines', true, ask(false))).toBe('go');
+    expect(await beforeRowChange({ section: 'summaries', kind: 'edit' }, 'summaries', true, ask(false))).toBe('go');
+    expect(await beforeRowChange(null, 'headlines', true, ask(false))).toBe('go');
     expect(asked).toHaveLength(0);
   });
 });
@@ -346,19 +346,19 @@ describe('Bank tabs ask first when a form holds typed words (FRD D24)', () => {
     expect(holdsTyping()).toBe(false);
   });
 
-  it('asks once, and only with typed words; staying moves nothing', () => {
+  it('asks once, and only with typed words; staying moves nothing', async () => {
     let asked = 0;
-    const ask = (answer: boolean) => () => {
+    const ask = (answer: boolean) => async () => {
       asked += 1;
       return answer;
     };
-    expect(tabSwitch('entries', 'skills', false, ask(false))).toBe('go');
+    expect(await tabSwitch('entries', 'skills', false, ask(false))).toBe('go');
     expect(asked).toBe(0);
-    expect(tabSwitch('entries', 'skills', true, ask(true))).toBe('go');
+    expect(await tabSwitch('entries', 'skills', true, ask(true))).toBe('go');
     expect(asked).toBe(1);
-    expect(tabSwitch('entries', 'skills', true, ask(false))).toBe('stay');
+    expect(await tabSwitch('entries', 'skills', true, ask(false))).toBe('stay');
     expect(asked).toBe(2);
-    expect(tabSwitch('entries', 'entries', true, ask(true))).toBe('stay');
+    expect(await tabSwitch('entries', 'entries', true, ask(true))).toBe('stay');
     expect(asked).toBe(2);
   });
 });
