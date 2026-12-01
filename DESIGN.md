@@ -434,7 +434,7 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 | **Key field** | A field in Data style, hidden by default, with show, paste and Test (FR-2.4) |
 | **Chip field** | For lists such as roles and skills. Chosen items sit above the field as 36px nested pills, each with a remove button. Enter or a comma adds an item. Under the help line, "Ideas:" and nested pills with a plus icon add an example with one tap (FR-3.4) |
 | **Select** | `components/Select.tsx`: shadcn's Select pattern on Base UI (`@base-ui/react`), because a native select's open list is drawn by the browser and can't take Ink. The button is a field (`min-h-10 rounded-pill bg-card-nested`) with a chevron in `ink-2`. The list is a float below it, at least as wide as the button: 40px pill rows, the highlighted row one step on the fill ladder, the selected row inverse with a check. Arrows, a letter to jump, Enter and Escape work; focus returns to the button. Inside `CSPProvider disableStyleElements`, so it adds no `<style>` element |
-| **Checkbox** (CV half, not built) | The reference's box, drawn as an icon: an empty rounded square at icon stroke weight in `ink-2`, or an inverse filled square with a tick. It is a glyph, not a border. |
+| **Checkbox** | `components/Checkbox.tsx`; never a native-looking `<input type="checkbox">`. The reference's box, drawn as an icon: an empty rounded square at icon stroke weight (1.75) in `ink-2`, or an inverse filled square with a tick in `inverse-foreground`, both 20px with 5px corners. It is a glyph, not a border. The real input lies on top of it, see-through, so the label, Space and screen readers work as before and the focus ring follows the 5px corners. Controlled only: the glyph follows `checked`. In forced colours the browser's own box comes back and the glyph is hidden, so the system colours draw both states. No disabled look yet: `disabled` is not accepted until one is designed |
 | **Accept / Undo** (CV half, not built) | A checkbox labelled "Accept" on each change row, as the reference's "Done". Unticking it is undo. |
 | **Touch level** (CV half, not built) | A two-option pill tab: "Choose and order" / "Also reword". One line under it says what the choice allows. |
 | **Page budget** (CV half, not built) | A two-option pill tab: "1 page" / "2 pages". |
@@ -1188,7 +1188,10 @@ Measured 2026-11-29 with the WCAG relative luminance formula.
 | `inverse-foreground` on `inverse` | 21.00 | 21.00 | Pass |
 | Rail items at 70% white on the rail | 10.02 | 9.39 | Pass |
 | Focus ring on background / card | 21.00 / 19.09 | 21.00 / 18.42 | Pass |
-| Empty checkbox glyph (`ink-2`) on card | 6.78 | 8.02 | Pass |
+| Empty checkbox glyph (`ink-2`) on background / card / nested | 7.46 / 6.78 / 6.14 | 9.14 / 8.02 / 7.18 | Pass |
+| Empty checkbox glyph (`ink-2`) on float / float card / float nested | 7.46 / 6.78 / 6.14 | 7.18 / 6.25 / 5.34 | Pass |
+| Ticked checkbox (`inverse` fill) on background / card / nested | 21.00 / 19.09 / 17.30 | 21.00 / 18.42 / 16.48 | Pass |
+| Ticked checkbox (`inverse` fill) on float / float card / float nested | 21.00 / 19.09 / 17.30 | 16.48 / 14.35 / 12.27 | Pass |
 | `on-tint` (black) on lime / peach / lilac / rose | 19.98 / 18.83 / 19.43 / 18.04 | the same | Pass |
 | `on-tint` on the deep tints | 17.23 / 15.69 / 16.07 / 15.34 | the same | Pass |
 | `ink-2` light value (`#555555`) on the deep tints | 6.12 / 5.57 / 5.71 / 5.45 | the same | Pass. Small text on a tint may use it. |

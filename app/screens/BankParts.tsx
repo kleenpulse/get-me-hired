@@ -13,6 +13,7 @@ import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, TriangleAlert, X } from 'luci
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { INPUT, TextField } from '@/components/fields';
 import { Button, Card, cx, IconButton, IconTile } from '@/components/ui';
+import { Checkbox } from '@/components/Checkbox';
 import type { Bank as FactBank, Education, Summary } from '@/core/bank';
 import {
   addAward,
@@ -184,11 +185,10 @@ function SummaryForm({ bank, open, onDone, onCancel, onDirty }: FormProps & { ba
               <legend className="text-ink-2 type-eyebrow">{group.label}</legend>
               {group.facts.map((fact) => (
                 <label key={fact.id} className="flex min-h-11 cursor-pointer items-start gap-3 py-2 type-body">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={draft.value.factIds.includes(fact.id)}
                     onChange={(event) => toggle(fact.id, event.target.checked)}
-                    className="mt-0.5 size-5 shrink-0 cursor-pointer accent-[var(--foreground)]"
+                    top
                   />
                   <span className="min-w-0 break-words">{fact.text}</span>
                 </label>

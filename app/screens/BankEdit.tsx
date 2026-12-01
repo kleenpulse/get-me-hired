@@ -10,6 +10,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { ChipField, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Button, Card, cx, Eyebrow, IconButton, Reason } from '@/components/ui';
+import { Checkbox } from '@/components/Checkbox';
 import { ROLE_KINDS, SKILL_GROUPS, type Bank as FactBank, type Fact, type Person, type RoleKind, type SkillGroup } from '@/core/bank';
 import {
   addFact,
@@ -266,14 +267,13 @@ function EntryForm({
           <p className="max-w-[68ch] text-ink-2 type-small">{mg.splitPickHelp}</p>
           {split.facts.map((fact) => (
             <label key={fact.id} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-tile bg-background p-3 type-body">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={picks.includes(fact.id)}
                 onChange={(event) => {
                   setPicks((current) => (event.target.checked ? [...current, fact.id] : current.filter((known) => known !== fact.id)));
                   setDirty(true);
                 }}
-                className="mt-0.5 size-5 shrink-0 cursor-pointer accent-[var(--foreground)]"
+                top
               />
               {fact.text}
             </label>
@@ -290,7 +290,7 @@ function EntryForm({
               <TextField label={t.import.fields.end} required placeholder="2025-03" inputMode="numeric" value={draft.end} onChange={(end) => set({ end })} help={t.import.fields.monthHelp} />
             )}
             <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <input type="checkbox" checked={draft.present} onChange={(event) => set({ present: event.target.checked })} className="size-5 cursor-pointer accent-[var(--foreground)]" />
+              <Checkbox checked={draft.present} onChange={(event) => set({ present: event.target.checked })} />
               {t.import.fields.present}
             </label>
           </div>
@@ -459,11 +459,11 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
       </fieldset>
       <div className="flex flex-col gap-1">
         <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-          <input type="checkbox" checked={notForCv} onChange={(event) => touch(setNotForCv)(event.target.checked)} className="size-5 cursor-pointer accent-[var(--foreground)]" />
+          <Checkbox checked={notForCv} onChange={(event) => touch(setNotForCv)(event.target.checked)} />
           {e.notForCv}
         </label>
         <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-          <input type="checkbox" checked={alwaysShow} onChange={(event) => touch(setAlwaysShow)(event.target.checked)} className="size-5 cursor-pointer accent-[var(--foreground)]" />
+          <Checkbox checked={alwaysShow} onChange={(event) => touch(setAlwaysShow)(event.target.checked)} />
           {e.alwaysShow}
         </label>
       </div>

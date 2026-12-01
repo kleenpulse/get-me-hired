@@ -155,4 +155,32 @@ describe('Ink rules', () => {
       .map(([file]) => file);
     expect(styled).toEqual([]);
   });
+
+  describe('checkboxes', () => {
+    /** A checkbox input in any spelling: double, single or back quotes, with or without braces, any case. */
+    const CHECKBOX_INPUT = /\btype\s*=\s*\{?\s*["'`]checkbox["'`]\s*\}?/i;
+    const isCheckbox = (file: string) => file.endsWith('/components/Checkbox.tsx');
+
+    it('finds a checkbox input however its type is spelled', () => {
+      for (const spelling of ['type="checkbox"', "type='checkbox'", 'type={"checkbox"}', "type={'checkbox'}", 'type={`checkbox`}', 'type = "CheckBox"']) {
+        expect(CHECKBOX_INPUT.test(spelling)).toBe(true);
+      }
+      expect(CHECKBOX_INPUT.test('type="radio"')).toBe(false);
+    });
+
+    it('draws every checkbox with components/Checkbox.tsx: no other file holds a checkbox input', () => {
+      const found = Object.entries(sources)
+        .filter(([file, text]) => !isCheckbox(file) && CHECKBOX_INPUT.test(code(text)))
+        .map(([file]) => file);
+      expect(found).toEqual([]);
+    });
+
+    it('gives the browser its own box back in forced colours, and hides the glyph there', () => {
+      const entry = Object.entries(sources).find(([file]) => isCheckbox(file));
+      expect(entry).toBeDefined();
+      const text = code(entry?.[1] ?? '');
+      expect(text).toMatch(/className="[^"]*\bappearance-none\b[^"]*\bforced-colors:appearance-auto\b[^"]*"/);
+      expect(text).toMatch(/<svg[^>]*\bforced-colors:hidden\b/);
+    });
+  });
 });

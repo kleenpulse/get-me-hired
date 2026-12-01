@@ -8,6 +8,7 @@ import { writeBank, type Bank } from '@/core/bank';
 import { applyBlockList, readTypedEntry, sameEntry, type BlockEntry } from '@/core/block';
 import { INPUT } from '@/components/fields';
 import { Banner, Button, Card, IconButton } from '@/components/ui';
+import { Checkbox } from '@/components/Checkbox';
 import type { Incoming } from '../backup';
 import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFolder } from '../folder';
 import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, saveFolderBase, saveFolderHandle } from '../storage';
@@ -219,11 +220,9 @@ function ImportConfirm({
           {/* Only asked when there is a profile on both sides. Keeping yours is the default. */}
           {pending.profile && data.profile && (
             <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={replaceProfile}
                 onChange={(event) => setReplaceProfile(event.target.checked)}
-                className="size-5 cursor-pointer accent-[var(--foreground)]"
               />
               {words.replaceProfile}
             </label>
@@ -231,11 +230,9 @@ function ImportConfirm({
           {/* Only asked when both sides hold a bank and they differ. Keeping yours is the default (FRD D24). */}
           {pending.bank && data.bank && !sameBank(pending.bank, data.bank) && (
             <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={replaceBank}
                 onChange={(event) => setReplaceBank(event.target.checked)}
-                className="size-5 cursor-pointer accent-[var(--foreground)]"
               />
               {b.replaceBank}
             </label>
@@ -244,11 +241,9 @@ function ImportConfirm({
           {/* Asked only when both sides hold applications. Keeping yours is the default (FRD D24). */}
           {(pending.applications.length > 0 || pending.postings.length > 0) && (data.applications?.length ?? 0) > 0 && (
             <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={replaceApplications}
                 onChange={(event) => setReplaceApplications(event.target.checked)}
-                className="size-5 cursor-pointer accent-[var(--foreground)]"
               />
               {b.replaceApplications}
             </label>

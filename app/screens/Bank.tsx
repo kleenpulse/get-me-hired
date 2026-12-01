@@ -12,6 +12,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { ChipField, ChoicePills, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Banner, Button, Card, cx, Eyebrow, EmptyState, IconTile, Reason } from '@/components/ui';
+import { Checkbox } from '@/components/Checkbox';
 import { emptyBank, ROLE_KINDS, type Bank as FactBank, type Fact, type RoleKind } from '@/core/bank';
 import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
 import type { FactDecision } from '@/core/bank-import';
@@ -514,11 +515,9 @@ function SuggestionCard({
               />
             )}
             <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.role.present}
                 onChange={(event) => setRole({ present: event.target.checked })}
-                className="size-5 cursor-pointer accent-[var(--foreground)]"
               />
               {im.fields.present}
             </label>
@@ -744,11 +743,9 @@ function ConflictCard({ conflict, settleable, onSettled }: { conflict: Conflict;
                   <TextField label={im.typedEnd} inputMode="numeric" placeholder="2025-03" help={im.fields.monthHelp} value={typed.end} onChange={(end) => setTyped({ ...typed, end })} />
                 )}
                 <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={typed.present}
                     onChange={(event) => setTyped({ ...typed, present: event.target.checked })}
-                    className="size-5 cursor-pointer accent-[var(--foreground)]"
                   />
                   {im.typedPresent}
                 </label>
