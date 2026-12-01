@@ -1366,6 +1366,30 @@ export const strings = {
       gapHasLinks: 'Unlink the facts first: a gap has none.',
       toCheck: (count: number) => `${plural(count, 'requirement is', 'requirements are')} no longer in the post as written, so ${count === 1 ? 'it is' : 'they are'} not linked or counted. Check ${count === 1 ? 'it' : 'them'} in the brief.`,
     },
+    skills: {
+      title: 'Skills',
+      intro: 'The skills from your bank that this post names. Only names your bank knows can be found. Case is ignored, so a short name like Go can match an ordinary word.',
+      /** `noProof` counts the skills in both groups that have no fact at all. */
+      readout: (c: { marked: number; also: number; noProof: number }) =>
+        [`${c.marked} in your requirements`, `${c.also} also matched in the post`, `${c.noProof} listed, no proof`].join(' · '),
+      marked: 'In your requirements',
+      also: 'Also matched in the post',
+      alsoNote: 'Found by name in the post’s text, not in a requirement you marked. Check the post.',
+      notChecked: 'Not checked',
+      noneOfYours: 'Requirements that name none of your skills',
+      noneOfYoursNote: 'Requirements you marked whose words name no skill in your bank. If one is a skill you have, add it in the Bank.',
+      kinds: (k: { must: number; nice: number; duty: number }) =>
+        [k.must > 0 ? plural(k.must, 'must', 'musts') : '', k.nice > 0 ? `${k.nice} nice to have` : '', k.duty > 0 ? plural(k.duty, 'duty', 'duties') : '']
+          .filter(Boolean)
+          .join(' · '),
+      facts: (count: number) => plural(count, 'fact', 'facts'),
+      notForCv: (count: number) => `${plural(count, 'fact', 'facts')}, marked not for CVs`,
+      noProof: 'Listed, no proof',
+      noSkills: 'Your bank has no skills yet. Add them in the Bank first.',
+      nothing: 'This post names none of your bank’s skills.',
+      toCheck: (count: number) =>
+        `${plural(count, 'requirement is', 'requirements are')} no longer in the post as written, so ${count === 1 ? 'its' : 'their'} skills are not shown. Check ${count === 1 ? 'it' : 'them'} in the brief.`,
+    },
     created: (company: string) => `Started an application for ${company}.`,
     moved: (status: string) => `Moved to ${status}.`,
     gone: 'This application is no longer here.',

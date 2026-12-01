@@ -35,6 +35,7 @@ import {
   type Strength,
 } from '@/core/brief';
 import type { Bank as FactBank, Fact } from '@/core/bank';
+import { listedNoProof, noProofCount, skillsGap, type SkillFacts } from '@/core/skills-gap';
 import {
   APPLICATION_MOVES,
   APPLICATION_STATUSES,
@@ -552,6 +553,7 @@ function OpenApplication({
           <FitCard record={record} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
           <BriefCard record={record} postRef={postRef} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
           <EvidenceCard record={record} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
+          <SkillsCard record={record} />
         </>
       )}
     </div>
@@ -1131,6 +1133,117 @@ function EvidenceCard({ record, onRecord, onReload }: { record: ApplicationRecor
       </ul>
       {marked.length > 0 && <p className="max-w-[68ch] text-ink-2 type-small">{e.toCheck(marked.length)}</p>}
       {reason}
+    </Card>
+  );
+}
+
+/** A skill's facts in three states, never two: facts a CV may use, none at all ("listed, no proof"), or only ones marked not for CVs. */
+function SkillFactsWord({ skill }: { skill: SkillFacts }) {
+  const s = t.skills;
+  if (skill.facts > 0) return <span className="shrink-0 text-ink-2 type-readout tabular">{s.facts(skill.facts)}</span>;
+  if (listedNoProof(skill))
+    return (
+      <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-pill bg-card-nested px-2.5 type-readout">
+        <CircleDashed size={13} strokeWidth={1.75} aria-hidden />
+        {s.noProof}
+      </span>
+    );
+  // Small, not readout: the readout's capitals would turn "CVs" into "CVS".
+  return <span className="shrink-0 text-ink-2 type-small">{s.notForCv(skill.notForCv)}</span>;
+}
+
+/**
+ * The skills gap view (FR-13.7), built in part and read only: the bank's skills
+ * named by a requirement the user marked, apart from those only matched
+ * elsewhere in the post, and the requirements that name none of the bank's
+ * skills. There is no CV page yet, so nothing here says what is on one. Every
+ * name shown is the bank's own; opening this card writes nothing.
+ */
+function SkillsCard({ record }: { record: ApplicationRecord }) {
+  const { data } = useApp();
+  const s = t.skills;
+  const id = useId();
+  const bank = data.bank ?? null;
+  const gap = useMemo(() => skillsGap(record.brief, record.posting.text, bank), [record.brief, record.posting.text, bank]);
+  const hasSkills = (bank?.skills.length ?? 0) > 0;
+  const named = gap.marked.length + gap.also.length > 0;
+  const row = 'flex flex-wrap items-baseline justify-between gap-2 rounded-tile bg-background p-3';
+
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 id={`${id}-title`} className="type-card-title">
+          {s.title}
+        </h2>
+        <p className="max-w-[68ch] text-ink-2 type-body">{s.intro}</p>
+      </div>
+      {!hasSkills ? (
+        <p className="text-ink-2 type-body">{s.noSkills}</p>
+      ) : (
+        <>
+          {named ? (
+            <p className="type-readout tabular">{s.readout({ marked: gap.marked.length, also: gap.also.length, noProof: noProofCount(gap) })}</p>
+          ) : (
+            <p className="text-ink-2 type-body">{s.nothing}</p>
+          )}
+          {gap.marked.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 id={`${id}-marked`} className="type-body-strong">
+                {s.marked}
+              </h3>
+              <ul aria-labelledby={`${id}-marked`} className="flex flex-col gap-2">
+                {gap.marked.map((skill) => (
+                  <li key={skill.name} className={row}>
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="break-words type-body-strong">{skill.name}</span>
+                      <span className="text-ink-2 type-small">{s.kinds(skill.kinds)}</span>
+                    </div>
+                    <SkillFactsWord skill={skill} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {gap.also.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 id={`${id}-also`} className="type-body-strong">
+                  {s.also}
+                </h3>
+                <span className="inline-flex h-6 items-center gap-1.5 rounded-pill bg-card-nested px-2.5 type-readout">
+                  <Circle size={13} strokeWidth={1.75} aria-hidden />
+                  {s.notChecked}
+                </span>
+              </div>
+              <p className="max-w-[68ch] text-ink-2 type-small">{s.alsoNote}</p>
+              <ul aria-labelledby={`${id}-also`} className="flex flex-col gap-2">
+                {gap.also.map((skill) => (
+                  <li key={skill.name} className={row}>
+                    <span className="min-w-0 break-words type-body-strong">{skill.name}</span>
+                    <SkillFactsWord skill={skill} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {gap.unnamed.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 id={`${id}-unnamed`} className="type-body-strong">
+                {s.noneOfYours}
+              </h3>
+              <p className="max-w-[68ch] text-ink-2 type-small">{s.noneOfYoursNote}</p>
+              <ul aria-labelledby={`${id}-unnamed`} className="flex flex-col gap-2">
+                {gap.unnamed.map((requirement) => (
+                  <li key={requirement.id} className={row}>
+                    <span className="min-w-0 break-words type-body">{requirement.label}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+      {gap.toCheck > 0 && <p className="max-w-[68ch] text-ink-2 type-small">{s.toCheck(gap.toCheck)}</p>}
     </Card>
   );
 }
