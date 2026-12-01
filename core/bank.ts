@@ -102,6 +102,18 @@ export interface Skill {
   factIds: string[];
 }
 
+/** One line of text: line breaks and runs of space folded to one space, ends trimmed. */
+export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** A skill name or tag as compared: one line, lowercase. */
+export const nameKey = (text: string) => oneLine(text).toLowerCase();
+
+/** Whether a fact's tag names this skill: its name or another name, case and spacing aside. */
+export function ownsTag(skill: Pick<Skill, 'name' | 'aliases'>, tag: string): boolean {
+  const key = nameKey(tag);
+  return [skill.name, ...skill.aliases].some((known) => nameKey(known) === key);
+}
+
 export interface Education {
   school: string;
   field: string;
