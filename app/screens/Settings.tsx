@@ -23,7 +23,6 @@ import {
 } from '@/core/providers';
 import { FIRECRAWL_KEY_URL, FIRECRAWL_NAME, testFirecrawlKey } from '@/core/firecrawl';
 import { MAX_FUNDING_PAGES } from '@/core/funding-sources';
-import { closedByCadence } from '@/core/lifecycle';
 import { spentThisMonth } from '@/core/budget';
 import { PRICES_CHECKED_ON } from '@/core/prices';
 import {
@@ -41,8 +40,10 @@ import { ChoicePills, INPUT } from '@/components/fields';
 import { Banner, Button, Card, cx, IconButton, Tag } from '@/components/ui';
 import { TEXT_SIZES, THEMES } from '../display';
 import { usd } from '../format';
-import { retentionDue } from '../retention';
+import { askConfirm } from '../confirm';
+import { askThenSave, closesSentence, dayStatus, retentionSentence, retentionStatus } from '../settings-confirm';
 import { spendRecords } from '../cap';
+import type { AppData } from '../data';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -442,8 +443,11 @@ function PassphraseCard() {
       ) : keyLock === 'damaged' ? (
         <div>
           <Button
-            onClick={() => {
-              if (window.confirm(p.damagedConfirm)) void run(async () => (await actions.forgetKeys(), p.forgotten));
+            onClick={(event) => {
+              const words = strings.confirm.removeDamagedKeys;
+              void askConfirm({ title: words.title, body: p.damagedConfirm, confirm: words.verb, tone: 'destructive', origin: event.currentTarget }).then((yes) => {
+                if (yes) void run(async () => (await actions.forgetKeys(), p.forgotten));
+              });
             }}
           >
             {p.removeDamaged}
@@ -477,8 +481,11 @@ function PassphraseCard() {
             </Button>
             <Button
               variant="quiet"
-              onClick={() => {
-                if (window.confirm(p.forgotConfirm)) void run(async () => (await actions.forgetKeys(), p.forgotten));
+              onClick={(event) => {
+                const words = strings.confirm.forgotPassphrase;
+                void askConfirm({ title: words.title, body: p.forgotConfirm, confirm: words.verb, tone: 'destructive', origin: event.currentTarget }).then((yes) => {
+                  if (yes) void run(async () => (await actions.forgetKeys(), p.forgotten));
+                });
               }}
             >
               {p.forgot}
@@ -513,8 +520,12 @@ function PassphraseCard() {
                 <Button onClick={() => actions.lockKeys()}>{p.lockNow}</Button>
                 <Button
                   variant="quiet"
-                  onClick={() => {
-                    if (window.confirm(p.removeConfirm)) void run(async () => (await actions.removePassphrase(), p.removed));
+                  onClick={(event) => {
+                    // A passphrase can be set again, so this ask is not a destructive one.
+                    const words = strings.confirm.removePassphrase;
+                    void askConfirm({ title: words.title, body: p.removeConfirm, confirm: words.verb, origin: event.currentTarget }).then((yes) => {
+                      if (yes) void run(async () => (await actions.removePassphrase(), p.removed));
+                    });
                   }}
                 >
                   {p.remove}
@@ -656,6 +667,19 @@ function DayCard() {
   const [delays, setDelays] = useState(settings.cadence.followupDelays.map(String));
   const [close, setClose] = useState(String(settings.cadence.closeAfter));
   const [message, setMessage] = useState<string | null>(null);
+  // An ask's outcome can arrive after another tab's save replaced this card. It comes to the card on screen, with
+  // the rules saved, so the fields show what the store holds.
+  useEffect(
+    () =>
+      dayStatus.attach(({ text, cadence }) => {
+        setMessage(text);
+        if (!cadence) return;
+        setCount(String(cadence.followupDelays.length));
+        setDelays(cadence.followupDelays.map(String));
+        setClose(String(cadence.closeAfter));
+      }),
+    [],
+  );
 
   const targetOk = isValidDailyTarget(asWhole(target));
   const followups = Number(count);
@@ -663,14 +687,20 @@ function DayCard() {
   const delaysOk = shown.map((delay) => isWholeIn(asWhole(delay), DELAY_RANGE));
   const closeOk = isWholeIn(asWhole(close), CLOSE_RANGE);
 
-  const saveCadence = () => {
+  const saveCadence = async (origin: Element | null) => {
     if (!delaysOk.every(Boolean) || !closeOk) return;
     const cadence = { followupDelays: shown.map(asWhole), closeAfter: asWhole(close) };
-    // Follow-up dates are worked out from the emailed dates, so new rules act on the past.
-    const closing = closedByCadence(data.leads, today, now, cadence);
-    if (closing > 0 && !window.confirm(d.closes(closing))) return;
-    actions.updateSettings({ cadence });
-    setMessage(d.saved);
+    // Follow-up dates are worked out from the emailed dates, so new rules act on the past. Leads they close stay
+    // closed if the rules change back, so this ask can't be undone.
+    const words = strings.confirm.closesLeads;
+    const outcome = await askThenSave(
+      (body) => askConfirm({ title: words.title, body, confirm: words.verb, tone: 'destructive', origin }),
+      // Counted inside the save, on the newest leads and the save's own clock (saveSettingsIf).
+      (current: AppData, day, moment) => closesSentence(current.leads, day, moment, cadence),
+      (keep) => actions.saveSettingsIf({ cadence }, keep),
+    );
+    if (outcome === 'too-often') dayStatus.say({ text: strings.confirm.tooOften });
+    if (outcome === 'saved') dayStatus.say({ text: d.saved, cadence });
   };
 
   return (
@@ -711,7 +741,7 @@ function DayCard() {
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          saveCadence();
+          void saveCadence((event.nativeEvent as SubmitEvent).submitter);
         }}
       >
         <ChoicePills
@@ -774,7 +804,29 @@ function RetentionCard() {
   const [text, setText] = useState(String(data.settings.retentionDays));
   const value = asWhole(text);
   const ok = isValidRetentionDays(value);
-  const [saved, setSaved] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  // As for the follow-up rules: the outcome goes to the card on screen, with the period saved.
+  useEffect(
+    () =>
+      retentionStatus.attach(({ text, days }) => {
+        setStatus(text);
+        if (days !== undefined) setText(String(days));
+      }),
+    [],
+  );
+  const save = async (origin: Element | null) => {
+    if (!ok || value === data.settings.retentionDays) return;
+    setStatus(null);
+    const words = strings.confirm.retention;
+    const outcome = await askThenSave(
+      (body) => askConfirm({ title: words.title, body, confirm: words.verb, tone: 'destructive', origin }),
+      // Counted inside the save, as for the follow-up rules.
+      (current: AppData, day) => retentionSentence(current, day, value),
+      (keep) => actions.saveSettingsIf({ retentionDays: value }, keep),
+    );
+    if (outcome === 'too-often') retentionStatus.say({ text: strings.confirm.tooOften });
+    if (outcome === 'saved') retentionStatus.say({ text: r.saved, days: value });
+  };
 
   return (
     <Card aria-labelledby="retention-title" className="flex flex-col gap-5">
@@ -789,11 +841,7 @@ function RetentionCard() {
         className="flex flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!ok || value === data.settings.retentionDays) return;
-          const due = retentionDue(data, today, value);
-          if ((due.leads > 0 || due.reports > 0) && !window.confirm(r.confirm(due.leads, due.reports))) return;
-          actions.updateSettings({ retentionDays: value });
-          setSaved(true);
+          void save((event.nativeEvent as SubmitEvent).submitter);
         }}
       >
         <NumberField
@@ -803,7 +851,7 @@ function RetentionCard() {
           value={text}
           onChange={(next) => {
             setText(next);
-            setSaved(false);
+            setStatus(null);
           }}
         />
         <div className="flex flex-wrap items-center gap-3">
@@ -811,7 +859,7 @@ function RetentionCard() {
             {r.save}
           </Button>
           <p role="status" className="text-ink-2 type-small">
-            {saved ? r.saved : ''}
+            {status ?? ''}
           </p>
         </div>
       </form>

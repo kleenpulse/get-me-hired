@@ -5,15 +5,16 @@
 // facts, not skills (FRD D24).
 
 import { CircleDashed, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Button, Card, Eyebrow, IconButton } from '@/components/ui';
 import { SKILL_GROUPS, type Bank as FactBank, type Skill, type SkillGroup } from '@/core/bank';
 import { addAlias, addSkill, removeAlias, removeSkill, renameSkill, setSkillGroup, skillReach } from '@/core/bank-edit';
+import { removeSkillSentence } from '../bank-screen';
 import { useApp } from '../state';
 import { strings } from '../strings';
-import { useEdit, useLeaveGuard } from './BankEdit';
+import { confirmedChange, useEdit, useLeaveGuard } from './BankEdit';
 
 const w = strings.bank.edit;
 const s = strings.bank.skills;
@@ -73,7 +74,10 @@ function SkillCard({
   onMoved: (name: string) => void;
 }) {
   const id = useId();
-  const { run, busy, reason } = useEdit();
+  const { run, busy, reason, refuse } = useEdit();
+  // The bank as this card holds it now, read after an await: the confirm is worked out from it.
+  const shownBank = useRef(bank);
+  shownBank.current = bank;
   useEffect(() => {
     if (focusOnMount) document.getElementById(`${id}-name`)?.focus();
   }, [focusOnMount, id]);
@@ -115,10 +119,16 @@ function SkillCard({
     // The card moves to its new group's section: there it takes the focus, so the keyboard doesn't lose its place.
     onMoved(skill.name);
   };
-  const remove = async () => {
-    const apps = await applicationsNaming(skill.name);
-    if (!window.confirm(s.removeConfirm(skill.name, facts, apps))) return;
-    const result = await run((current) => removeSkill(current, skill.name));
+  const remove = async (origin: Element) => {
+    const name = skill.name;
+    const result = await confirmedChange(run, refuse, {
+      words: strings.confirm.removeSkill,
+      origin,
+      bank: () => shownBank.current,
+      apps: () => applicationsNaming(name),
+      sentence: (held, apps) => removeSkillSentence(held, name, apps),
+      change: (current) => removeSkill(current, name),
+    });
     if (result?.kind !== 'ok') return;
     const changed = (result as { applicationsChanged?: number }).applicationsChanged ?? 0;
     notice([s.removed(skill.name, facts), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '));
@@ -202,7 +212,7 @@ function SkillCard({
             {s.rename}
           </Button>
         )}
-        <Button icon={Trash2} variant="destructive" disabled={busy} onClick={() => void remove()}>
+        <Button icon={Trash2} variant="destructive" disabled={busy} onClick={(event) => void remove(event.currentTarget)}>
           {w.remove}
         </Button>
       </div>

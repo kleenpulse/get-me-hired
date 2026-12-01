@@ -1667,6 +1667,23 @@ export const strings = {
       untiedBody: 'These sentences give dates, but the app can’t tell which role they belong to. Nothing was done with them.',
     },
   },
+  /** The app's confirm dialog (components/ConfirmDialog.tsx): a short title, the sentence each screen already had, and a verb. */
+  confirm: {
+    cancel: 'Cancel',
+    tooOften: 'This kept changing while you were deciding, so nothing was done. Look at it again, then try once more.',
+    removeRole: { title: 'Delete a role', verb: 'Delete' },
+    removeProject: { title: 'Delete a project', verb: 'Delete' },
+    removeFact: { title: 'Delete a fact', verb: 'Delete' },
+    merge: { title: 'Merge two entries', verb: 'Merge' },
+    removePart: { title: 'Delete a CV part', verb: 'Delete' },
+    removeSkill: { title: 'Delete a skill', verb: 'Delete' },
+    removeDamagedKeys: { title: 'Remove the damaged keys', verb: 'Remove keys' },
+    forgotPassphrase: { title: 'Remove your keys', verb: 'Remove keys' },
+    removePassphrase: { title: 'Remove the passphrase', verb: 'Remove passphrase' },
+    closesLeads: { title: 'Move emailed leads to No reply', verb: 'Save rules' },
+    retention: { title: 'Clear old details now', verb: 'Clear now' },
+    dontContact: { title: 'Block this person', verb: 'Block' },
+  },
   errors: {
     title: 'Something went wrong',
     storage: 'Your data could not be saved in this browser. Changes you make now may be lost when you close the tab.',

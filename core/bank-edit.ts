@@ -41,7 +41,9 @@ export type EditProblem =
   | 'not-a-year'
   | 'both-flags'
   | 'not-found'
-  | 'unreadable';
+  | 'unreadable'
+  /** The screen's confirm sentence no longer holds for the newest bank, so nothing was changed (app/bank-screen.ts, unlessChanged). */
+  | 'changed';
 
 /** The longest text a field of the bank may hold when typed here: a fact is a sentence or two. */
 export const MAX_FIELD_CHARS = 600;

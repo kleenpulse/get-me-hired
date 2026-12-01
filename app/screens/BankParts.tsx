@@ -34,6 +34,7 @@ import {
   type EducationInput,
 } from '@/core/bank-edit';
 import { beforeRowChange, linkableFacts, startingLinks, summaryMarks } from '../bank-screen';
+import { askConfirm } from '../confirm';
 import { strings } from '../strings';
 import { useEdit, useLeaveGuard } from './BankEdit';
 
@@ -285,9 +286,10 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     return true;
   };
   // A deleted row is gone, so the focus goes to the line that says so.
-  const remove = async (what: string, section: Section, change: (current: FactBank) => EditResult) => {
+  const remove = async (what: string, section: Section, change: (current: FactBank) => EditResult, origin: Element) => {
     if (!clearPlaces(section)) return;
-    if (!window.confirm(p.removeConfirm(what))) return;
+    const words = strings.confirm.removePart;
+    if (!(await askConfirm({ title: words.title, body: p.removeConfirm(what), confirm: words.verb, tone: 'destructive', origin }))) return;
     const result = await run(change);
     if (result?.kind !== 'ok') return;
     setNotice(p.removed[section]);
@@ -345,7 +347,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
                     <IconButton id={`${base}-headline-${index}`} icon={Pencil} label={p.editLabel(text)} onClick={() => switchTo({ section: 'headlines', kind: 'edit', index, expected: text })} />
                     <IconButton icon={ArrowUp} label={p.moveUp(text)} disabled={busy || index === 0} onClick={() => void move(index, text, 'up')} />
                     <IconButton icon={ArrowDown} label={p.moveDown(text)} disabled={busy || index === bank.headlines.length - 1} onClick={() => void move(index, text, 'down')} />
-                    <IconButton icon={X} label={p.removeLabel(text)} disabled={busy} onClick={() => void remove(text, 'headlines', (current) => removeHeadline(current, index, text))} />
+                    <IconButton icon={X} label={p.removeLabel(text)} disabled={busy} onClick={(event) => void remove(text, 'headlines', (current) => removeHeadline(current, index, text), event.currentTarget)} />
                   </div>
                 </Card>
               )}
@@ -388,7 +390,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
                       <Button icon={Pencil} aria-describedby={`${base}-summary-${summary.id}`} onClick={() => switchTo({ section: 'summaries', kind: 'edit', summary })}>
                         {w.edit}
                       </Button>
-                      <Button icon={Trash2} variant="destructive" aria-describedby={`${base}-summary-${summary.id}`} disabled={busy} onClick={() => void remove(p.thisSummary, 'summaries', (current) => removeSummary(current, summary.id))}>
+                      <Button icon={Trash2} variant="destructive" aria-describedby={`${base}-summary-${summary.id}`} disabled={busy} onClick={(event) => void remove(p.thisSummary, 'summaries', (current) => removeSummary(current, summary.id), event.currentTarget)}>
                         {w.remove}
                       </Button>
                     </div>
@@ -422,7 +424,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
                     </div>
                     <div className="flex flex-wrap gap-1">
                       <IconButton icon={Pencil} label={p.editLabel(row.school)} onClick={() => switchTo({ section: 'education', kind: 'edit', index, expected: shown })} />
-                      <IconButton icon={X} label={p.removeLabel(row.school)} disabled={busy} onClick={() => void remove(row.school, 'education', (current) => removeEducation(current, index, shown))} />
+                      <IconButton icon={X} label={p.removeLabel(row.school)} disabled={busy} onClick={(event) => void remove(row.school, 'education', (current) => removeEducation(current, index, shown), event.currentTarget)} />
                     </div>
                   </Card>
                 )}
@@ -452,7 +454,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
                     </div>
                     <div className="flex flex-wrap gap-1">
                       <IconButton icon={Pencil} label={p.editLabel(row.text)} onClick={() => switchTo({ section: 'awards', kind: 'edit', index, expected: shown })} />
-                      <IconButton icon={X} label={p.removeLabel(row.text)} disabled={busy} onClick={() => void remove(row.text, 'awards', (current) => removeAward(current, index, shown))} />
+                      <IconButton icon={X} label={p.removeLabel(row.text)} disabled={busy} onClick={(event) => void remove(row.text, 'awards', (current) => removeAward(current, index, shown), event.currentTarget)} />
                     </div>
                   </Card>
                 )}

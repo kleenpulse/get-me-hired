@@ -1,6 +1,7 @@
 import { RefreshCw, TriangleAlert, WifiOff } from 'lucide-react';
 import { LazyMotion, MotionConfig } from 'motion/react';
 import { lazy, Suspense, useEffect, useRef } from 'react';
+import { ConfirmHost } from '@/components/ConfirmDialog';
 import { ScreenBoundary } from '@/components/ScreenBoundary';
 import { Shell } from '@/components/Shell';
 import { Banner, Button, Card, IconTile } from '@/components/ui';
@@ -105,6 +106,8 @@ export function App() {
       {/* motion's features load in their own chunk after the first paint (motion-features.ts). `strict`
           keeps any full `motion.*` component from pulling them back into the main chunk. */}
       <LazyMotion features={loadMotionFeatures} strict>
+      {/* The one host for every confirm (app/confirm.ts): with none mounted, an ask is a no. */}
+      <ConfirmHost />
       {!welcomed ? (
         <Welcome />
       ) : (

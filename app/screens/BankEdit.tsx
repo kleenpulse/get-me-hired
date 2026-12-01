@@ -19,20 +19,27 @@ import {
   editFact,
   editProject,
   editRole,
-  entryReach,
-  factReach,
   moveFact,
   numbersOf,
   removeEntry,
   removeFact,
   mergeEntries,
-  mergeReach,
   splitEntry,
   roleTwice,
   updatePerson,
   type EditResult,
 } from '@/core/bank-edit';
-import { entryLabels, lostOnMerge, mergeChoice, shownUnder, startTyping } from '../bank-screen';
+import {
+  entryFactIds,
+  entryLabels,
+  mergeChoice,
+  mergeSentence,
+  removeEntrySentence,
+  removeFactSentence,
+  startTyping,
+  confirmedBankChange,
+} from '../bank-screen';
+import { askConfirm } from '../confirm';
 import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -65,7 +72,8 @@ export function useEdit() {
       return null;
     }
     if (result.kind === 'invalid') {
-      refuse(result.problem);
+      // A confirm sentence that went stale says nothing here: confirmedChange asks again with the new one.
+      if (result.code !== 'changed') refuse(result.problem);
       return null;
     }
     setProblem(null);
@@ -76,7 +84,28 @@ export function useEdit() {
       {problem.text}
     </Reason>
   ) : null;
-  return { run, busy, reason };
+  return { run, busy, reason, refuse };
+}
+
+type Change = (bank: FactBank, reserved: ReadonlySet<string>) => EditResult;
+
+/**
+ * confirmedBankChange (app/bank-screen.ts) with the app's dialog as the ask: every ask here can't be undone.
+ */
+export function confirmedChange(
+  run: (change: Change) => Promise<EditResult | null>,
+  refuse: (text: string) => void,
+  options: {
+    words: { title: string; verb: string };
+    origin: Element | null;
+    bank: () => FactBank;
+    apps: () => Promise<number>;
+    sentence: (bank: FactBank, apps: number) => string | null;
+    change: Change;
+  },
+): Promise<EditResult | null> {
+  const { words, origin, ...rest } = options;
+  return confirmedBankChange(run, refuse, (body) => askConfirm({ title: words.title, body, confirm: words.verb, tone: 'destructive', origin }), rest);
 }
 
 /** Counts a form's typed words for a switch of Bank tab only (startTyping, read by the tabs in Bank.tsx). */
@@ -494,7 +523,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   // What the last merge or split moved, in the newest data: a stale screen's count may differ (part 2c).
   const [said, setSaid] = useState<string | null>(null);
   const [mergeTarget, setMergeTarget] = useState('');
-  const { run, busy, reason } = useEdit();
+  const { run, busy, reason, refuse } = useEdit();
   const headingId = `${useId()}-entry`;
   // Whether the open form holds words not yet saved: switching away asks first.
   const formDirty = useRef(false);
@@ -530,32 +559,50 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   const sameKind = current ? items.filter((item) => item.kind === current.kind && item.id !== current.id) : [];
   // Worked out from what is offered now: a target another tab took away is never kept.
   const target = mergeChoice(sameKind, mergeTarget);
-  const mergeNow = async () => {
+  // The bank as this screen holds it now, read after an await: the confirm is worked out from it.
+  const shownBank = useRef(bank);
+  shownBank.current = bank;
+  const linking = (ids: string[]) => (ids.length > 0 ? actions.applicationsLinking(ids) : Promise.resolve(0));
+  const mergeNow = async (origin: Element) => {
     // With its entry gone, the confirm could only name the entry the list fell back to: no confirm, no merge.
     if (!current || !target || form?.kind !== 'merge' || formEntryGone) return;
     const source = form.entry;
-    const reach = mergeReach(bank, source);
-    const apps = reach.facts > 0 ? await actions.applicationsLinking(facts.map((fact) => fact.id)) : 0;
-    if (!window.confirm(mg.confirm(current.name, target.name, shownUnder(bank, target.id), reach.facts, lostOnMerge(bank, source), apps))) return;
-    const result = await run((latest) => mergeEntries(latest, source, target.id));
+    const into = target.id;
+    const result = await confirmedChange(run, refuse, {
+      words: strings.confirm.merge,
+      origin,
+      bank: () => shownBank.current,
+      apps: () => linking(entryFactIds(shownBank.current, source)),
+      sentence: (held, apps) => mergeSentence(held, source, into, apps),
+      change: (latest) => mergeEntries(latest, source, into),
+    });
     if (result?.kind !== 'ok') return;
     // The count is what moved in the newest data, not what this screen showed.
     setSaid(mg.merged(result.count ?? 0, target.name));
-    closeForm(target.id);
+    closeForm(into);
   };
-  const removeThis = async () => {
+  const removeThis = async (origin: Element) => {
     if (!current) return;
-    const reach = entryReach(bank, current.id);
-    const apps = await actions.applicationsLinking(facts.map((fact) => fact.id));
-    if (!window.confirm(w.removeEntry(current.name, reach.facts, reach.emptiedSummaries, apps))) return;
-    const result = await run((latest) => removeEntry(latest, current.id));
+    const id = current.id;
+    const result = await confirmedChange(run, refuse, {
+      words: current.kind === 'role' ? strings.confirm.removeRole : strings.confirm.removeProject,
+      origin,
+      bank: () => shownBank.current,
+      apps: () => linking(entryFactIds(shownBank.current, id)),
+      sentence: (held, apps) => removeEntrySentence(held, id, apps),
+      change: (latest) => removeEntry(latest, id),
+    });
     if (result?.kind === 'ok') closeForm('');
   };
-  const removeOne = async (fact: Fact) => {
-    const reach = factReach(bank, fact.id);
-    const apps = await actions.applicationsLinking([fact.id]);
-    if (!window.confirm(w.removeFact(reach.emptiedSummaries, apps))) return;
-    await run((latest) => removeFact(latest, fact.id));
+  const removeOne = async (fact: Fact, origin: Element) => {
+    await confirmedChange(run, refuse, {
+      words: strings.confirm.removeFact,
+      origin,
+      bank: () => shownBank.current,
+      apps: () => linking([fact.id]),
+      sentence: (held, apps) => removeFactSentence(held, fact.id, apps),
+      change: (latest) => removeFact(latest, fact.id),
+    });
   };
 
   const fields: [string, string][] = role
@@ -676,7 +723,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                       {mg.split}
                     </Button>
                   )}
-                  <Button icon={Trash2} variant="destructive" disabled={busy} onClick={() => void removeThis()}>
+                  <Button icon={Trash2} variant="destructive" disabled={busy} onClick={(event) => void removeThis(event.currentTarget)}>
                     {w.remove}
                   </Button>
                 </div>
@@ -707,7 +754,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  <Button icon={Merge} variant="primary" disabled={busy || !target || formEntryGone} onClick={() => void mergeNow()}>
+                  <Button icon={Merge} variant="primary" disabled={busy || !target || formEntryGone} onClick={(event) => void mergeNow(event.currentTarget)}>
                     {mg.merge}
                   </Button>
                   <Button onClick={() => closeForm()}>{w.cancel}</Button>
@@ -729,7 +776,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                         </Button>
                         <IconButton icon={ArrowUp} label={w.up} disabled={busy || index === 0} onClick={() => void run((latest) => moveFact(latest, fact.id, 'up'))} />
                         <IconButton icon={ArrowDown} label={w.down} disabled={busy || index === facts.length - 1} onClick={() => void run((latest) => moveFact(latest, fact.id, 'down'))} />
-                        <IconButton icon={X} label={w.removeFactLabel} disabled={busy} onClick={() => void removeOne(fact)} />
+                        <IconButton icon={X} label={w.removeFactLabel} disabled={busy} onClick={(event) => void removeOne(fact, event.currentTarget)} />
                       </div>
                     </Card>
                   )}
