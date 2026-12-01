@@ -108,6 +108,47 @@ describe('Ink rules', () => {
     expect(onSelf).toEqual([]);
   });
 
+  // The page bar is the overlay in app/scrollbar.ts, so only html hides its native bar. Inner scrollers are restyled,
+  // never hidden, in the surface's own ink, and keep the browser's bar in forced colours.
+  describe('scrollbars', () => {
+    const css = stylesheet.replace(/\/\*[\s\S]*?\*\//g, ' ');
+    const blockAt = (from: number) => {
+      let depth = 0;
+      for (let at = css.indexOf('{', from); at < css.length; at++) {
+        if (css[at] === '{') depth += 1;
+        if (css[at] === '}' && --depth === 0) return css.slice(from, at + 1);
+      }
+      return css.slice(from);
+    };
+    const forcedStart = css.indexOf('@media not (forced-colors: active)');
+    const custom = forcedStart === -1 ? '' : blockAt(forcedStart);
+
+    it('hides a native bar only on html', () => {
+      const hidden = [...css.matchAll(/([^{}]+)\{[^{}]*scrollbar-width:\s*none[^{}]*\}/g)].map((match) => (match[1] ?? '').trim());
+      expect(hidden).toEqual(['html']);
+      const gone = [...css.matchAll(/([^{}]+)\{[^{}]*display:\s*none[^{}]*\}/g)].map((match) => (match[1] ?? '').trim()).filter((selectors) => selectors.includes('::-webkit-scrollbar'));
+      expect(gone).toEqual(['html::-webkit-scrollbar', '::-webkit-scrollbar-button']);
+    });
+
+    it('keeps every inner-scrollbar rule inside the forced-colours guard', () => {
+      expect(custom).not.toBe('');
+      // Every ::-webkit-scrollbar rule outside the guard, on any selector, other than html's own.
+      const outside = css.replace(custom, '').replaceAll('html::-webkit-scrollbar', '');
+      expect(outside).not.toMatch(/::-webkit-scrollbar/);
+      expect(outside).not.toMatch(/scrollbar-color/);
+      expect(custom).toMatch(/@supports not selector\(::-webkit-scrollbar\)/);
+    });
+
+    it('colours the thumb from the surface\'s ink, never a literal colour', () => {
+      const thumbs = [...custom.matchAll(/::-webkit-scrollbar-thumb[^{]*\{([^{}]*)\}/g)].map((match) => match[1] ?? '');
+      expect(thumbs.length).toBe(2);
+      expect(thumbs[0]).toMatch(/background:\s*var\(--ink-3\)/);
+      expect(thumbs[1]).toMatch(/background-color:\s*var\(--ink-2\)/);
+      expect(custom).toMatch(/scrollbar-color:\s*var\(--ink-3\) transparent/);
+      expect(custom).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|oklch\(/i);
+    });
+  });
+
   it('sets no inline style: the style policy has no unsafe-inline', () => {
     const styled = Object.entries(sources)
       .filter(([, text]) => /\sstyle=\{/.test(code(text)))

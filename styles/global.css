@@ -223,6 +223,51 @@
     display: none;
   }
 
+  /* Inner scrollers (a dropdown, the rail, a panel, a dialog, a text box): a
+     4px pill 3px from the edge in the surface's ink-3, ink-2 on hover, like the
+     page thumb. No track and no arrow buttons. The transparent border is space,
+     not a line: the thumb is painted inside it. Chromium and Safari take the
+     ::-webkit rules; Chromium ignores them on an element with scrollbar-color or
+     scrollbar-width set, so only Firefox gets those. In forced colours the
+     browser's own bar stays, since a repainted transparent border would show. */
+  @media not (forced-colors: active) {
+    ::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    /* The thumb stops short of the ends, so it stays inside a rounded corner:
+       at 16px, a 28px corner (the rail's, the largest) is clear of it. A
+       scroller under about 32px along the bar has no track left. */
+    ::-webkit-scrollbar-track:vertical {
+      margin: 16px 0;
+    }
+    ::-webkit-scrollbar-track:horizontal {
+      margin: 0 16px;
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--ink-3) padding-box;
+      border: 3px solid transparent;
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover,
+    ::-webkit-scrollbar-thumb:active {
+      background-color: var(--ink-2);
+    }
+    @supports not selector(::-webkit-scrollbar) {
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--ink-3) transparent;
+      }
+    }
+  }
+
   body {
     margin: 0;
     min-height: 100dvh;
