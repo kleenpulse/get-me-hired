@@ -15,7 +15,17 @@ import type { Cadence } from '@/core/lifecycle';
 import type { Lead } from '@/core/lead';
 import { emptyData, type AppData } from './data';
 import { guardedSave, settled, type GuardedSettings } from './settled';
-import { askThenSave, closesSentence, retentionSentence, statusSlot, type SaveIf } from './settings-confirm';
+import {
+  askThenSave,
+  busyFlag,
+  closesSentence,
+  dayStatus,
+  passphraseStatus,
+  retentionSentence,
+  retentionStatus,
+  statusSlot,
+  type SaveIf,
+} from './settings-confirm';
 import { strings } from './strings';
 
 const ok = (result: EditResult): Bank => {
@@ -373,5 +383,52 @@ describe('a Settings outcome reaches the card on screen (statusSlot)', () => {
     detachSecond();
     slot.say({ text: 'B' });
     expect(lines).toEqual(['second: A']);
+  });
+});
+
+describe('the passphrase card outlives another tab\'s save (passphraseStatus, busyFlag)', () => {
+  it('delivers to the card attached now, never to a detached one, and shares no slot with the other cards', () => {
+    const lines: string[] = [];
+    const detachAsking = passphraseStatus.attach(({ text }) => lines.push(`asking: ${text}`));
+    const detachDay = dayStatus.attach(({ text }) => lines.push(`day: ${text}`));
+    const detachRetention = retentionStatus.attach(({ text }) => lines.push(`retention: ${text}`));
+    // Another tab's save was read in: the asking card is gone and a new one is on screen.
+    detachAsking();
+    const detachNew = passphraseStatus.attach(({ tone, text }) => lines.push(`new: ${tone} ${text}`));
+    passphraseStatus.say({ tone: 'info', text: 'Passphrase removed.' });
+    detachNew();
+    passphraseStatus.say({ tone: 'failure', text: 'Gone.' });
+    detachDay();
+    detachRetention();
+    expect(lines).toEqual(['new: info Passphrase removed.']);
+  });
+
+  it('runs one piece of work at a time, and a card drawn mid-run reads it as busy', async () => {
+    const flag = busyFlag();
+    const seen: boolean[] = [];
+    flag.subscribe(() => seen.push(flag.get()));
+    let finish = () => {};
+    const first = flag.run(() => new Promise<void>((resolve) => (finish = resolve)));
+    // A card drawn now reads the flag on mount.
+    expect(flag.get()).toBe(true);
+    // A Remove during a Set: refused, and its work never runs.
+    let ranSecond = false;
+    expect(
+      await flag.run(async () => {
+        ranSecond = true;
+      }),
+    ).toBe(false);
+    expect(ranSecond).toBe(false);
+    finish();
+    expect(await first).toBe(true);
+    expect(flag.get()).toBe(false);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('is free again after work that throws', async () => {
+    const flag = busyFlag();
+    await expect(flag.run(() => Promise.reject(new Error('no')))).rejects.toThrow('no');
+    expect(flag.get()).toBe(false);
+    expect(await flag.run(async () => {})).toBe(true);
   });
 });

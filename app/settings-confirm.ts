@@ -79,6 +79,49 @@ export function statusSlot<T>(): StatusSlot<T> {
   };
 }
 
-/** One slot for each card, never shared, so a line never lands on the other card. */
+/** One slot for each card, never shared, so a line never lands on another card. */
 export const dayStatus = statusSlot<{ text: string; cadence?: Cadence }>();
 export const retentionStatus = statusSlot<{ text: string; days?: number }>();
+/** The passphrase card's line: its tone and words only, never a passphrase or a key. */
+export const passphraseStatus = statusSlot<{ tone: 'info' | 'failure'; text: string }>();
+
+/** Whether a piece of work is running, outside any card, so a card drawn while it runs reads it on mount. */
+export interface BusyFlag {
+  get: () => boolean;
+  subscribe: (listener: () => void) => () => void;
+  /** Runs `work` while nothing else runs under this flag. False, without running it, when something does. */
+  run: (work: () => Promise<void>) => Promise<boolean>;
+}
+
+export function busyFlag(): BusyFlag {
+  let busy = false;
+  const listeners = new Set<() => void>();
+  const set = (next: boolean) => {
+    busy = next;
+    for (const listener of [...listeners]) listener();
+  };
+  return {
+    get: () => busy,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    run: async (work) => {
+      if (busy) return false;
+      set(true);
+      try {
+        await work();
+        return true;
+      } finally {
+        set(false);
+      }
+    },
+  };
+}
+
+/**
+ * The passphrase actions (set, change, remove, unlock, forget) run one at a time. Another tab's save redraws the
+ * card mid-run; without this, the new card's buttons would be on, and a Remove during a Set would end with the
+ * passphrase set again after "removed".
+ */
+export const passphraseWork = busyFlag();

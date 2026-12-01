@@ -542,12 +542,19 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     if (entry !== undefined) setSelected(entry);
     return true;
   };
-  // A closed form gives focus to the entry's heading, never to the page.
+  // Emptied first, so the same sentence twice (a second fact deleted) is still read out.
+  const sayRemoved = (text: string) => {
+    setSaid(null);
+    requestAnimationFrame(() => setSaid(text));
+  };
+  const addRole = useRef<HTMLButtonElement>(null);
+  // Focus goes to the entry's heading, never to the page: with no entry left, to Add a role, which is always drawn.
+  const focusEntry = () => requestAnimationFrame(() => (document.getElementById(headingId) ?? addRole.current)?.focus());
   const closeForm = (entry?: string) => {
     formDirty.current = false;
     setForm(null);
     if (entry !== undefined) setSelected(entry);
-    requestAnimationFrame(() => document.getElementById(headingId)?.focus());
+    focusEntry();
   };
   const current = items.find((item) => item.id === selected) ?? items[0];
   // The entry the open form was opened on, and whether it is still in the bank.
@@ -588,6 +595,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   const removeThis = async (origin: Element) => {
     if (!current) return;
     const id = current.id;
+    const name = current.name;
     const result = await confirmedChange(run, refuse, {
       words: current.kind === 'role' ? strings.confirm.removeRole : strings.confirm.removeProject,
       origin,
@@ -596,10 +604,13 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
       sentence: (held, apps) => removeEntrySentence(held, id, apps),
       change: (latest) => removeEntry(latest, id),
     });
-    if (result?.kind === 'ok') closeForm('');
+    if (result?.kind !== 'ok') return;
+    sayRemoved(w.entryRemoved(name));
+    closeForm('');
   };
+  // The fact's card is gone with its buttons: the status line says so, and the entry's heading takes focus.
   const removeOne = async (fact: Fact, origin: Element) => {
-    await confirmedChange(run, refuse, {
+    const result = await confirmedChange(run, refuse, {
       words: strings.confirm.removeFact,
       origin,
       bank: () => shownBank.current,
@@ -607,6 +618,9 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
       sentence: (held, apps) => removeFactSentence(held, fact.id, apps),
       change: (latest) => removeFact(latest, fact.id),
     });
+    if (result?.kind !== 'ok') return;
+    sayRemoved(w.factRemoved);
+    focusEntry();
   };
 
   const fields: [string, string][] = role
@@ -630,7 +644,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   return (
     <div className="flex flex-col gap-gutter">
       <div className="flex flex-wrap gap-2">
-        <Button icon={Plus} onClick={() => switchTo({ kind: 'add-role' })}>
+        <Button ref={addRole} icon={Plus} onClick={() => switchTo({ kind: 'add-role' })}>
           {w.addRole}
         </Button>
         <Button icon={Plus} onClick={() => switchTo({ kind: 'add-project' })}>

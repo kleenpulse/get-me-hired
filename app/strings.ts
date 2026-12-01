@@ -631,6 +631,7 @@ export const strings = {
     longerLeft: (count: number) =>
       `${plural(count, 'longer address', 'longer addresses')} that ${count === 1 ? 'contains theirs was left as it is' : 'contain theirs were left as they are'}. It may be someone else’s address, or theirs run into a word. Check this lead, your reports and your applications.`,
     deletedAndBlocked: (name: string) => `${name} was deleted and added to your do-not-contact list.`,
+    blockedPerson: (name: string) => `${name} is on your do-not-contact list. You can unblock them under Data.`,
     notDeleted: (name: string) => `${name} was not deleted: another tab saved changes at the same moment. Try again.`,
     markFollowup: (number: number) => `Mark follow-up ${number} as sent`,
     emailedOn: (date: string) => `Emailed ${date}`,
@@ -1548,6 +1549,8 @@ export const strings = {
       edit: 'Edit',
       remove: 'Delete',
       removeFactLabel: 'Delete this fact',
+      factRemoved: 'The fact was deleted.',
+      entryRemoved: (name: string) => `${name} was deleted.`,
       up: 'Move up',
       down: 'Move down',
       save: 'Save',

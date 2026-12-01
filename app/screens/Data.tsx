@@ -36,6 +36,19 @@ function BlockCard() {
   const [text, setText] = useState('');
   const [pending, setPending] = useState<{ entry: BlockEntry; removes: number } | null>(null);
   const [message, setMessage] = useState<{ tone: 'info' | 'failure'; text: string } | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+
+  // The row and its X are gone: focus goes to the next row's X, the last one's when the last row went, or the
+  // card's heading when the list is empty. Never the text field, which would open a touch keyboard over the list.
+  const unblock = (entry: BlockEntry, index: number) => {
+    actions.unblock(entry);
+    setMessage({ tone: 'info', text: k.unblocked(entry.value) });
+    requestAnimationFrame(() => {
+      const left = list.current?.querySelectorAll<HTMLButtonElement>('button') ?? [];
+      (left[Math.min(index, left.length - 1)] ?? heading.current)?.focus();
+    });
+  };
 
   const block = (entry: BlockEntry) => {
     const removed = actions.block([entry]);
@@ -57,7 +70,9 @@ function BlockCard() {
 
   return (
     <Card className="flex flex-col gap-3">
-      <h2 className="type-card-title">{k.title}</h2>
+      <h2 ref={heading} tabIndex={-1} className="type-card-title">
+        {k.title}
+      </h2>
       <p className="max-w-[68ch] type-body">{k.body}</p>
       <form
         className="flex flex-col gap-1.5"
@@ -98,17 +113,14 @@ function BlockCard() {
       {data.doNotContact.length === 0 ? (
         <p className="text-ink-2 type-small">{k.empty}</p>
       ) : (
-        <ul aria-label={k.listLabel} className="flex flex-col gap-1">
-          {data.doNotContact.map((entry) => (
+        <ul ref={list} aria-label={k.listLabel} className="flex flex-col gap-1">
+          {data.doNotContact.map((entry, index) => (
             <li key={`${entry.kind}:${entry.value}:${entry.kind === 'person' ? entry.at : ''}`} className="flex items-center gap-2 rounded-pill bg-background py-1 pr-1 pl-4">
               <span className="min-w-0 flex-1 break-words type-body">{describeEntry(entry)}</span>
               <IconButton
                 icon={X}
                 label={k.unblock(entry.value)}
-                onClick={() => {
-                  actions.unblock(entry);
-                  setMessage({ tone: 'info', text: k.unblocked(entry.value) });
-                }}
+                onClick={() => unblock(entry, index)}
               />
             </li>
           ))}

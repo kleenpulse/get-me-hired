@@ -131,6 +131,7 @@ describe('Back and Forward with unsaved words', () => {
     ask.guarded = false;
     ask.answer(true);
     await settle();
+    expect(history.writes).toEqual(['put back /bank', 'show /']);
     expect(history.at).toBe('/');
   });
 
