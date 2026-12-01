@@ -22,6 +22,7 @@ import { strings } from '@/app/strings';
 import { ContactLabelPill, LeadTile, TierChip } from './lead-parts';
 import { Banner, Button, Card, cx, IconButton, Reason, StatPill, Tag, UnverifiedTag } from './ui';
 import { Checkbox } from './Checkbox';
+import { ClearOfferDialog, type ClearOffer } from './ClearOffer';
 
 const t = strings.lead;
 
@@ -157,6 +158,17 @@ function PersonBlock({
   const step = lead.status === 'emailed' ? nextStepFor(person, data.settings.cadence) : null;
   const followupDue = step?.kind === 'followup' && step.dueOn <= today ? step : null;
   const blockThem = personEntry(person.name, lead, today);
+  // Each of the row's buttons is replaced by the row's new state, so focus goes there and isn't dropped to the page.
+  const emailedLine = useRef<HTMLSpanElement>(null);
+  const lastFollowup = useRef<HTMLSpanElement>(null);
+  const markButton = useRef<HTMLButtonElement>(null);
+  const markThen = (origin: HTMLElement, change: () => void, next: React.RefObject<HTMLElement | null>) => {
+    // Committed at once, so the new state is drawn before it takes focus. When nothing changed, the button is still
+    // there and keeps focus. When the change took the card off Today's list, the element is gone too and Today has
+    // already moved focus (app/card-leave.ts).
+    flushSync(change);
+    if (!origin.isConnected) next.current?.focus();
+  };
   // The linked folder, looked up when the dialog opens: its daily copies still hold the person (FRD D24).
   const [folder, setFolder] = useState<LinkedFolder | null>(null);
   // The saved reports the delete would leave still mentioning them (FRD D24), read when the dialog opens.
@@ -200,28 +212,37 @@ function PersonBlock({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {emailedOn ? (
           <>
-            <span className="inline-flex items-center gap-1.5 type-body-strong">
+            <span ref={emailedLine} tabIndex={-1} className="inline-flex items-center gap-1.5 type-body-strong">
               <Check size={16} strokeWidth={1.75} aria-hidden />
               {t.emailedOn(shortDate(emailedOn))}
             </span>
             {person.followupsSent.map((date, sent) => (
-              <span key={date + sent} className="text-ink-2 type-small">
+              <span
+                key={date + sent}
+                ref={sent === person.followupsSent.length - 1 ? lastFollowup : undefined}
+                tabIndex={sent === person.followupsSent.length - 1 ? -1 : undefined}
+                className="text-ink-2 type-small"
+              >
                 {t.followupSentOn(sent + 1, shortDate(date))}
               </span>
             ))}
             {followupDue ? (
-              <Button onClick={() => actions.markFollowupSent(lead.key, index)}>{t.markFollowup(followupDue.number)}</Button>
+              <Button onClick={(event) => markThen(event.currentTarget, () => actions.markFollowupSent(lead.key, index), lastFollowup)}>
+                {t.markFollowup(followupDue.number)}
+              </Button>
             ) : (
               emailedOn === today &&
               person.followupsSent.length === 0 && (
-                <Button variant="quiet" onClick={() => actions.unmarkEmailed(lead.key, index)}>
+                <Button variant="quiet" onClick={(event) => markThen(event.currentTarget, () => actions.unmarkEmailed(lead.key, index), markButton)}>
                   {t.undo}
                 </Button>
               )
             )}
           </>
         ) : (
-          <Button onClick={() => actions.markEmailed(lead.key, index)}>{t.markEmailed}</Button>
+          <Button ref={markButton} onClick={(event) => markThen(event.currentTarget, () => actions.markEmailed(lead.key, index), emailedLine)}>
+            {t.markEmailed}
+          </Button>
         )}
         {/* FR-5.7: block this person at this company. It asks first, and can be undone under Data. */}
         {blockThem && (
@@ -319,25 +340,6 @@ function PersonBlock({
       </dialog>
     </li>
   );
-}
-
-/** A person just deleted, while a folder is linked: the offer to clear its copies. */
-interface ClearOffer {
-  person: PersonToFind;
-  folder: LinkedFolder;
-}
-
-/** The clear-copies dialog, loaded only when an offer is made, so the first page load doesn't carry the folder code. */
-function ClearOfferDialog({ offer, onClose }: { offer: ClearOffer; onClose: () => void }) {
-  const [module, setModule] = useState<typeof import('./ClearCopies') | null>(null);
-  useEffect(() => {
-    let active = true;
-    void import('./ClearCopies').then((loaded) => active && setModule(loaded));
-    return () => {
-      active = false;
-    };
-  }, []);
-  return module ? <module.ClearCopiesDialog person={offer.person} folder={offer.folder} onClose={onClose} /> : null;
 }
 
 function SectionLabel({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
@@ -447,13 +449,25 @@ interface LeadCardProps {
   as?: 'article' | 'div';
   className?: string;
   /**
-   * Told what the card's status line says after a delete or a block, once the change is committed: a screen whose
-   * list the card has left says it instead (app/card-leave.ts).
+   * Told what the card shows after a delete or a block, once the change is committed: its sentence, its notes and the
+   * folder offer. A screen whose list the card has left shows them instead (app/card-leave.ts).
    */
-  onSaid?: (text: string) => void;
+  onOutcome?: (outcome: CardOutcome) => void;
 }
 
-export function LeadCard({ lead, reason, as = 'article', className, onSaid }: LeadCardProps) {
+/** What a card shows after a delete or a block. Never sent for a failed delete, which leaves the card where it was. */
+export interface CardOutcome {
+  /** The sentence: who was deleted or blocked. */
+  said: string;
+  /** Check first: reports still mentioning them, longer addresses left as they are. */
+  left?: string;
+  /** Saved reports deleted too, when the user ticked that. */
+  done?: string;
+  /** A folder is linked: the offer to clear its copies. */
+  offer?: ClearOffer;
+}
+
+export function LeadCard({ lead, reason, as = 'article', className, onOutcome }: LeadCardProps) {
   const { now, today } = useApp();
   const nowMs = now.getTime();
   const group = newGroupOf(lead);
@@ -570,7 +584,7 @@ export function LeadCard({ lead, reason, as = 'article', className, onSaid }: Le
                   setDeleted('');
                   const said = failed ? '' : [message, done, left].filter(Boolean).join(' ');
                   requestAnimationFrame(() => setDeleted(said));
-                  if (said) onSaid?.(said);
+                  if (!failed) onOutcome?.({ said: message, left, done, offer });
                   setNotDeleted(failed ? message : '');
                   setLeftNote(failed ? '' : (left ?? ''));
                   setDoneNote(failed ? '' : (done ?? ''));
@@ -588,7 +602,8 @@ export function LeadCard({ lead, reason, as = 'article', className, onSaid }: Le
           offer={clearOffer}
           onClose={() => {
             setClearOffer(null);
-            people.current?.focus();
+            // A frame later: Escape closes it from its cancel event, while the dialog is still open and the page is inert.
+            requestAnimationFrame(() => people.current?.focus());
           }}
         />
       )}

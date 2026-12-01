@@ -8,6 +8,7 @@ import {
   Circle,
   FlaskConical,
   HardDrive,
+  Info,
   Megaphone,
   MessagesSquare,
   Minus,
@@ -20,8 +21,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { daysBetween } from '@/core/dates';
 import { missingFields } from '@/core/profile';
 import { buildToday, type TodayGroup } from '@/core/ranking';
-import { LeadCard } from '@/components/LeadCard';
-import { focusAfterLeave, wordToSay, type FocusedCard } from '../card-leave';
+import { ClearOfferDialog, type ClearOffer } from '@/components/ClearOffer';
+import { LeadCard, type CardOutcome } from '@/components/LeadCard';
+import { focusAfterLeave, outcomeForToday, type FocusedCard } from '../card-leave';
 import { Banner, Button, Card, cx, EmptyState, SignalDot, StatusPill, type Icon } from '@/components/ui';
 import { capAllowsStart, capState, type CapState } from '../cap';
 import { clockTime, usd } from '../format';
@@ -187,16 +189,34 @@ export function Today() {
 
   const shown = filter === 'all' ? list.entries : list.entries.filter((entry) => entry.group === filter);
 
-  // A card can leave the list while focus is in it, and its own status line goes with it (app/card-leave.ts).
+  // A card can leave the list while focus is in it, and what it shows goes with it (app/card-leave.ts).
   const cards = useRef<HTMLOListElement>(null);
   const focusedCard = useRef<FocusedCard | null>(null);
-  // The keys as last drawn: a card's sentence arrives after the commit that decided whether the card stays.
+  // The keys as last drawn: a card's outcome arrives after the commit that decided whether the card stays.
   const drawnKeys = useRef<ReadonlySet<string>>(new Set());
-  const [goneNote, setGoneNote] = useState('');
-  const say = (text: string) => {
+  // The outcome of a card that left: its sentence and notes, shown until the next one or until Today is left.
+  const [gone, setGone] = useState<Omit<CardOutcome, 'offer'> | null>(null);
+  // Its folder offer. It holds the deleted person's name and addresses, only in memory, until the dialog closes, the
+  // next outcome replaces it, or Today is left: never stored or logged.
+  const [goneOffer, setGoneOffer] = useState<ClearOffer | null>(null);
+  // Where focus was when the offer came (the card now in the gone card's place), to give it back when it closes.
+  const offerFrom = useRef<Element | null>(null);
+  const show = ({ offer, ...notes }: CardOutcome) => {
     // Emptied first, so the same sentence twice is still read out.
-    setGoneNote('');
-    requestAnimationFrame(() => setGoneNote(text));
+    setGone(null);
+    requestAnimationFrame(() => setGone(notes));
+    offerFrom.current = offer ? document.activeElement : null;
+    setGoneOffer(offer ?? null);
+  };
+  const closeOffer = () => {
+    setGoneOffer(null);
+    const back = offerFrom.current;
+    offerFrom.current = null;
+    // A frame later: Escape closes it from its cancel event, while the dialog is still open and the page is inert.
+    requestAnimationFrame(() => {
+      if (back instanceof HTMLElement && back.isConnected && back !== document.body) back.focus();
+      else document.getElementById('main')?.focus();
+    });
   };
   useLayoutEffect(() => {
     const keys = shown.map((entry) => entry.lead.key);
@@ -205,8 +225,6 @@ export function Today() {
     const target = focusAfterLeave(focusedCard.current, keys, !active || active === document.body);
     if (focusedCard.current && !keys.includes(focusedCard.current.key)) focusedCard.current = null;
     if (target === null) return;
-    // An earlier sentence is never left standing for a card that left without one.
-    setGoneNote('');
     if (target === 'main') document.getElementById('main')?.focus();
     else cards.current?.querySelectorAll<HTMLElement>('[data-lead-title]')[target]?.focus();
   }, [shown]);
@@ -326,9 +344,20 @@ export function Today() {
         <p role="status" className="sr-only">
           {hunt.running ? '' : (hunt.message ?? '')}
         </p>
-        <p role="status" className="sr-only">
-          {goneNote}
-        </p>
+        {/* A card that left Today's list: what it would have shown. Always present, so it is read out when it arrives. */}
+        <div role="status" className={gone ? 'flex flex-col gap-3' : 'sr-only'}>
+          {gone && (
+            <Banner icon={Check}>
+              {gone.done ? `${gone.said} ${gone.done}` : gone.said}
+            </Banner>
+          )}
+          {gone?.left && (
+            <Banner tone="warning" icon={Info}>
+              {gone.left}
+            </Banner>
+          )}
+        </div>
+        {goneOffer && <ClearOfferDialog offer={goneOffer} onClose={closeOffer} />}
         {!hunt.running && hunt.message && (
           <div>
             <Banner
@@ -480,9 +509,9 @@ export function Today() {
                 <LeadCard
                   lead={entry.lead}
                   reason={entry.reason}
-                  onSaid={(text) => {
-                    const word = wordToSay(entry.lead.key, text, drawnKeys.current);
-                    if (word) say(word);
+                  onOutcome={(outcome) => {
+                    const taken = outcomeForToday(entry.lead.key, outcome, drawnKeys.current);
+                    if (taken) show(taken);
                   }}
                 />
               </li>

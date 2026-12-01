@@ -1,7 +1,7 @@
 // Today's two decisions when a lead card leaves its list (app/card-leave.ts).
 
 import { describe, expect, it } from 'vitest';
-import { focusAfterLeave, wordToSay } from './card-leave';
+import { focusAfterLeave, outcomeForToday } from './card-leave';
 
 describe('where focus goes when a card leaves Today (focusAfterLeave)', () => {
   it('goes to the card now in its place', () => {
@@ -29,26 +29,50 @@ describe('where focus goes when a card leaves Today (focusAfterLeave)', () => {
   });
 });
 
-describe('what Today says when a card’s sentence arrives (wordToSay)', () => {
-  it('says a delete’s sentence when its card already left (the delete committed before the sentence came)', () => {
-    expect(wordToSay('q', 'Eve Quarry was deleted.', new Set(['n', 'k']))).toBe('Eve Quarry was deleted.');
+describe('who shows a card’s outcome when it arrives (outcomeForToday)', () => {
+  // Invented people. The offer stands for the folder offer a delete makes with a folder linked.
+  const deleted = { said: 'Eve Quarry was deleted.' };
+  const withNotes = {
+    said: 'Eve Quarry was deleted.',
+    done: '1 saved report was deleted. The counts stay in History.',
+    left: '1 longer address that contains theirs was left as it is.',
+    offer: { person: 'eve' },
+  };
+
+  it('hands Today a delete’s outcome when its card already left (the delete committed before the outcome came)', () => {
+    expect(outcomeForToday('q', deleted, new Set(['n', 'k']))).toBe(deleted);
   });
 
-  it('says nothing when the card is still shown: the card says it itself', () => {
-    expect(wordToSay('t', 'Bo Ferris is on your do-not-contact list.', new Set(['t', 'n']))).toBeNull();
+  it('hands over the whole outcome, notes and folder offer included, when the card is gone', () => {
+    expect(outcomeForToday('q', withNotes, new Set(['n']))).toEqual(withNotes);
   });
 
-  it('keeps nothing: a card that leaves later for another reason gets no old sentence', () => {
+  it('hands Today nothing when the card is still shown: the card shows all of it itself, never a part', () => {
+    expect(outcomeForToday('q', withNotes, new Set(['q', 'n']))).toBeNull();
+    expect(outcomeForToday('t', { said: 'Bo Ferris is on your do-not-contact list.' }, new Set(['t', 'n']))).toBeNull();
+  });
+
+  it('gives every outcome exactly one owner: Today when the card is gone, the card when it is shown', () => {
+    for (const shown of [new Set<string>(), new Set(['q']), new Set(['n']), new Set(['q', 'n'])]) {
+      const today = outcomeForToday('q', withNotes, shown);
+      const card = shown.has('q');
+      // Exactly one of the two shows it, and Today's copy is the whole outcome, never a partial one.
+      expect(today !== null).toBe(!card);
+      if (today) expect(today).toEqual(withNotes);
+    }
+  });
+
+  it('keeps nothing: a card that leaves later for another reason hands over no old outcome', () => {
     const shown = new Set(['t', 'n']);
-    // Block one of two people: the card stays, and nothing is said or kept.
-    expect(wordToSay('t', 'Bo Ferris is on your do-not-contact list.', shown)).toBeNull();
-    // The card later leaves (marked emailed): no sentence arrives, so there is nothing to say; the decision
-    // needs a sentence passed in, and Today holds none.
+    // Block one of two people: the card stays, and Today takes nothing.
+    expect(outcomeForToday('t', { said: 'Bo Ferris is on your do-not-contact list.' }, shown)).toBeNull();
+    // The card later leaves (marked emailed): no outcome arrives, so there is nothing to show; the decision
+    // needs an outcome passed in, and Today holds none.
     shown.delete('t');
     expect(focusAfterLeave({ key: 't', index: 0 }, [...shown], true)).toBe(0);
   });
 
-  it('says nothing for an empty sentence (a failed delete)', () => {
-    expect(wordToSay('q', '', new Set())).toBeNull();
+  it('hands over nothing for an empty sentence', () => {
+    expect(outcomeForToday('q', { said: '' }, new Set())).toBeNull();
   });
 });
