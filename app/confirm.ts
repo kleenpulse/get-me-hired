@@ -14,6 +14,8 @@
 //   action finds its sentence changed, and never does more than the sentence
 //   said yes to.
 
+import { strings } from './strings';
+
 export type ConfirmTone = 'destructive' | 'plain';
 
 export interface ConfirmRequest {
@@ -21,6 +23,8 @@ export interface ConfirmRequest {
   body: string;
   /** The yes button's verb, like "Delete". */
   confirm: string;
+  /** The no button's words. Left out, "Cancel". */
+  keep?: string;
   tone: ConfirmTone;
   /** Where the dialog grows from: the clicked control's box, or null for a plain pop. */
   origin: DOMRect | null;
@@ -153,4 +157,13 @@ export function fallbackClose(id: number, openId: () => number | null, close: ()
     if (openId() === id) close();
   }, ms);
   return () => clearTimeout(timer);
+}
+
+/**
+ * Asks before typed words are lost: leaving a screen, switching a tab or a form, or a form's own Cancel
+ * ('discard'). The body is the screen's own sentence. True: go ahead; every other answer keeps the words.
+ */
+export function askLeave(body: string, origin?: Element | DOMRect | null, verb: 'leave' | 'discard' = 'leave'): Promise<boolean> {
+  const words = strings.confirm.leave;
+  return askConfirm({ title: words.title, body, confirm: verb === 'discard' ? words.discard : words.verb, keep: words.keep, tone: 'destructive', origin });
 }

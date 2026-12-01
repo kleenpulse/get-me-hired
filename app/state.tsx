@@ -1013,7 +1013,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // updater in development gets the same answer as the first.
         const moment = new Date();
         const day = localDate(moment);
-        const seen: { current: AppData | null; next: AppData | null } = { current: null, next: null };
+        // flushSync runs the updater before it returns, so `current` is always the data the check saw.
+        const seen: { current: AppData; next: AppData | null } = { current: latest.current, next: null };
         flushSync(() =>
           setData((current) => {
             seen.current = current;
@@ -1022,7 +1023,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }),
         );
         if (seen.next) return { saved: true };
-        return { saved: false, current: seen.current ?? latest.current, today: day, moment };
+        return { saved: false, current: seen.current, today: day, moment };
       },
 
       // A functional update, so a change already queued (a hunt finishing, a lead marked

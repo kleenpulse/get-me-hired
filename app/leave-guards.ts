@@ -1,6 +1,6 @@
 // The guards that ask before leaving a screen with unsaved work. Plain code with
-// no window and no React, so a test can reach it; app/router.tsx asks it before
-// a move between screens.
+// no window and no React, so a test can reach it; app/leave-flow.ts asks it
+// before a move between screens, one ask at a time.
 //
 // The contract for a caller: register only while there is something to lose,
 // and stop in the effect's cleanup, so no guard outlives its form.
@@ -13,8 +13,8 @@
 
 import type { Route } from './router';
 
-/** Returns true when it is fine to leave, for example after asking the user. */
-export type LeaveGuard = () => boolean;
+/** Resolves true when it is fine to leave, after asking the user in the app's dialog (askLeave). */
+export type LeaveGuard = (origin: Element | null) => Promise<boolean>;
 
 const guards: { guard: LeaveGuard; screen: Route }[] = [];
 
@@ -33,8 +33,13 @@ export function unsavedScreen(): Route | null {
   return guards.at(-1)?.screen ?? null;
 }
 
+/** True while some screen holds unsaved words. */
+export function hasGuard(): boolean {
+  return guards.length > 0;
+}
+
 /** True when it is fine to leave: no guard, or the newest guard says so. Only that one is asked. */
-export function mayLeave(): boolean {
+export function mayLeave(origin: Element | null = null): Promise<boolean> {
   const top = guards.at(-1);
-  return top ? top.guard() : true;
+  return top ? top.guard(origin) : Promise.resolve(true);
 }

@@ -52,6 +52,7 @@ import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import type { ApplicationRecord } from '../storage';
 import { strings } from '../strings';
+import { askLeave } from '../confirm';
 
 const t = strings.applications;
 
@@ -314,7 +315,7 @@ function NewApplication({ onCancel, onCreated }: { onCancel: () => void; onCreat
   // What was typed is lost if the user leaves, so ask first. The form is never re-keyed when another tab saves.
   useEffect(() => {
     if (!typed) return;
-    const stop = setLeaveGuard(() => window.confirm(f.leave), 'applications');
+    const stop = setLeaveGuard((origin) => askLeave(f.leave, origin), 'applications');
     const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onUnload);
     return () => {
@@ -419,8 +420,10 @@ function NewApplication({ onCancel, onCreated }: { onCancel: () => void; onCreat
             {f.start}
           </Button>
           <Button
-            onClick={() => {
-              if (typed && !window.confirm(f.leave)) return;
+            onClick={async (event) => {
+              // Read before the ask: the event's target is gone once the handler has awaited.
+              const origin = event.currentTarget;
+              if (typed && !(await askLeave(f.leave, origin, 'discard'))) return;
               setForm(EMPTY_FORM);
               onCancel();
             }}
@@ -627,7 +630,7 @@ function BriefCard({
   // Words typed but not yet added are lost if the user leaves, so ask first.
   useEffect(() => {
     if (!quote.trim() && !label.trim()) return;
-    const stop = setLeaveGuard(() => window.confirm(b.leave), 'applications');
+    const stop = setLeaveGuard((origin) => askLeave(b.leave, origin), 'applications');
     const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onUnload);
     return () => {

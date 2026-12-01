@@ -40,7 +40,7 @@ import {
   startTyping,
   confirmedBankChange,
 } from '../bank-screen';
-import { askConfirm } from '../confirm';
+import { askConfirm, askLeave } from '../confirm';
 import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -122,7 +122,7 @@ export function useLeaveGuard(dirty: boolean) {
   useTyping(dirty);
   useEffect(() => {
     if (!dirty) return;
-    const stop = setLeaveGuard(() => window.confirm(w.leave), 'bank');
+    const stop = setLeaveGuard((origin) => askLeave(w.leave, origin), 'bank');
     const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onUnload);
     return () => {
@@ -328,8 +328,10 @@ function EntryForm({
           {w.save}
         </Button>
         <Button
-          onClick={() => {
-            if (dirty && !window.confirm(w.leave)) return;
+          onClick={async (event) => {
+            // Read before the ask: the event's target is gone once the handler has awaited.
+            const origin = event.currentTarget;
+            if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
             setDirty(false);
             onCancel();
           }}
@@ -473,8 +475,10 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
           {w.save}
         </Button>
         <Button
-          onClick={() => {
-            if (dirty && !window.confirm(w.leave)) return;
+          onClick={async (event) => {
+            // Read before the ask: the event's target is gone once the handler has awaited.
+            const origin = event.currentTarget;
+            if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
             setDirty(false);
             onCancel();
           }}
@@ -530,8 +534,8 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   const onDirty = useCallback((dirty: boolean) => {
     formDirty.current = dirty;
   }, []);
-  const switchTo = (next: typeof form, entry?: string): boolean => {
-    if (formDirty.current && !window.confirm(w.leave)) return false;
+  const switchTo = async (next: typeof form, entry?: string): Promise<boolean> => {
+    if (formDirty.current && !(await askLeave(w.leave))) return false;
     formDirty.current = false;
     setSaid(null);
     setForm(next);
@@ -711,8 +715,8 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                   {sameKind.length > 0 && (
                     <Button
                       icon={Merge}
-                      onClick={() => {
-                        if (switchTo(on('merge'))) setMergeTarget(sameKind[0]?.id ?? '');
+                      onClick={async () => {
+                        if (await switchTo(on('merge'))) setMergeTarget(sameKind[0]?.id ?? '');
                       }}
                     >
                       {mg.mergeInto}

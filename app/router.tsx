@@ -2,7 +2,8 @@
 // static files with one redirect rule, so a routing library would add nothing.
 
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
-import { mayLeave } from './leave-guards';
+import { hasGuard, mayLeave } from './leave-guards';
+import { createLeaveFlow, type HistoryPort } from './leave-flow';
 
 // The guards live in their own module (one entry per guard, the newest asked), so a test can reach them.
 export { setLeaveGuard, unsavedScreen } from './leave-guards';
@@ -27,19 +28,27 @@ function routeOf(pathname: string): Route {
   return match ?? 'today';
 }
 
-// The browser's Back and Forward buttons can't be stopped, only undone. This
-// listener is added before any screen subscribes, so it runs first: if the
-// guard says stay, it puts the old address back and hides the change.
-let shownPath = window.location.pathname;
+// Leaving a screen with unsaved words is decided in app/leave-flow.ts; this is
+// only the browser's side. The browser's Back and Forward buttons can't be
+// stopped, only undone. This listener is added before any screen subscribes, so
+// it runs first: when the flow puts the old address back, the change is hidden.
 let moving = false;
+const port: HistoryPort = {
+  path: () => window.location.pathname,
+  push: (path) => window.history.pushState(null, '', path),
+  show: (path) => {
+    window.history.pushState(null, '', path);
+    moving = true;
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    moving = false;
+    // A new screen starts at its top, after a link or a confirmed Back alike.
+    window.scrollTo({ top: 0 });
+  },
+};
+const flow = createLeaveFlow(port, routeOf, { has: hasGuard, ask: mayLeave });
 window.addEventListener('popstate', (event) => {
   if (moving) return;
-  if (routeOf(window.location.pathname) !== routeOf(shownPath) && !mayLeave()) {
-    window.history.pushState(null, '', shownPath);
-    event.stopImmediatePropagation();
-    return;
-  }
-  shownPath = window.location.pathname;
+  if (flow.onPopState() === 'undone') event.stopImmediatePropagation();
 });
 
 function subscribe(onChange: () => void): () => void {
@@ -47,15 +56,9 @@ function subscribe(onChange: () => void): () => void {
   return () => window.removeEventListener('popstate', onChange);
 }
 
-export function navigate(route: Route): void {
-  if (routeOf(window.location.pathname) === route) return;
-  if (!mayLeave()) return;
-  window.history.pushState(null, '', PATHS[route]);
-  shownPath = PATHS[route];
-  moving = true;
-  window.dispatchEvent(new PopStateEvent('popstate'));
-  moving = false;
-  window.scrollTo({ top: 0 });
+/** Moves to a screen, asking first when the one shown holds unsaved words. `origin`: the control the ask grows from. */
+export function navigate(route: Route, origin: Element | null = null): void {
+  void flow.navigate(PATHS[route], origin);
 }
 
 export function useRoute(): Route {
@@ -74,7 +77,7 @@ export function Link({ to, onClick, ...props }: LinkProps) {
       return;
     }
     event.preventDefault();
-    navigate(to);
+    navigate(to, event.currentTarget);
   };
   return <a href={PATHS[to]} onClick={handle} {...props} />;
 }

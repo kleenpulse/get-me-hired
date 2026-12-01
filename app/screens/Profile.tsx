@@ -33,6 +33,7 @@ import { useOnline } from '../online';
 import { Link, setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import { strings } from '../strings';
+import { askLeave } from '../confirm';
 
 const t = strings.profile;
 const f = t.fields;
@@ -420,7 +421,7 @@ export function Profile() {
   // Ask before leaving with unsaved changes (AC-3.2): inside the app, and when the tab closes.
   useEffect(() => {
     if (!dirty) return;
-    const stopGuard = setLeaveGuard(() => window.confirm(t.leave), 'profile');
+    const stopGuard = setLeaveGuard((origin) => askLeave(t.leave, origin), 'profile');
     const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onUnload);
     return () => {
