@@ -20,6 +20,7 @@ import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
 import { ContactLabelPill, LeadTile, TierChip } from './lead-parts';
 import { Banner, Button, Card, cx, IconButton, Reason, StatPill, Tag, UnverifiedTag } from './ui';
+import { Checkbox } from './Checkbox';
 
 const t = strings.lead;
 
@@ -285,11 +286,10 @@ function PersonBlock({
                 ))}
               </ul>
               <label className="flex min-h-11 cursor-pointer items-start gap-3 type-body-strong">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={dropNaming}
                   onChange={(event) => setDropNaming(event.target.checked)}
-                  className="mt-0.5 size-5 shrink-0 cursor-pointer accent-[var(--foreground)]"
+                  top
                 />
                 {d.reportsDelete}
               </label>
