@@ -55,6 +55,9 @@ export function createLeaveFlow(port: HistoryPort, routeOf: (path: string) => st
     } finally {
       asking = false;
     }
+    // In the app this address check can't fire today: every move goes through this flow, a Back during the ask is
+    // put back, and router.tsx's path() is the pathname alone, so a hash move doesn't change it. It guards a move
+    // made outside the flow.
     if (!yes || port.path() !== from) return 'stayed';
     shown = target;
     port.show(target);

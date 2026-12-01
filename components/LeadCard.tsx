@@ -4,6 +4,7 @@
 
 import { Banknote, Briefcase, Check, Clock, Copy, Info, Mail, MapPin, ThumbsUp } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { personEntry } from '@/core/block';
 import { cleanNotes, emailedCount, NOTES_MAX, type Contact, type Lead, type Person, type Signal } from '@/core/lead';
 import { nextStepFor } from '@/core/lifecycle';
@@ -137,8 +138,8 @@ function PersonBlock({
   lead: Lead;
   person: Person;
   index: number;
-  /** Called after a delete, with what to tell screen readers. */
   /**
+   * Called after a delete or a "Don't contact", with what to tell screen readers.
    * `failed`: nothing was deleted, and the message says why. `offer`: a folder is linked, so its copies can be
    * cleared. `left`: what to say about reports still mentioning them and longer addresses left as they are.
    * `done`: how many saved reports were deleted too, when the user ticked that.
@@ -231,7 +232,12 @@ function PersonBlock({
               // It can be undone under Data, so this ask is not a destructive one.
               const words = strings.confirm.dontContact;
               void askConfirm({ title: words.title, body: t.dontContactConfirm(person.name, lead.company), confirm: words.verb, origin: event.currentTarget }).then((yes) => {
-                if (yes) actions.block([blockThem]);
+                if (!yes) return;
+                // Committed at once, as a delete is, so the sentence below comes after the screen has decided whether
+                // this card stays: Today says it when the card left its list (app/card-leave.ts).
+                flushSync(() => actions.block([blockThem]));
+                // Their block is gone with this button: the card says so and gives focus to the people section.
+                onDeleted(t.blockedPerson(person.name));
               });
             }}
             className="ml-auto text-ink-2"
@@ -440,9 +446,14 @@ interface LeadCardProps {
   /** `div` when the card sits inside another surface, such as the side panel. */
   as?: 'article' | 'div';
   className?: string;
+  /**
+   * Told what the card's status line says after a delete or a block, once the change is committed: a screen whose
+   * list the card has left says it instead (app/card-leave.ts).
+   */
+  onSaid?: (text: string) => void;
 }
 
-export function LeadCard({ lead, reason, as = 'article', className }: LeadCardProps) {
+export function LeadCard({ lead, reason, as = 'article', className, onSaid }: LeadCardProps) {
   const { now, today } = useApp();
   const nowMs = now.getTime();
   const group = newGroupOf(lead);
@@ -474,7 +485,7 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
         />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 id={titleId} className="type-card-title">
+            <h3 id={titleId} tabIndex={-1} data-lead-title className="type-card-title">
               {lead.company}
             </h3>
             {lead.sample && <Tag>{t.sample}</Tag>}
@@ -555,7 +566,11 @@ export function LeadCard({ lead, reason, as = 'article', className }: LeadCardPr
                 person={person}
                 index={index}
                 onDeleted={(message, failed, offer, left, done) => {
-                  setDeleted(failed ? '' : [message, done, left].filter(Boolean).join(' '));
+                  // Emptied first, so the same sentence twice is still read out.
+                  setDeleted('');
+                  const said = failed ? '' : [message, done, left].filter(Boolean).join(' ');
+                  requestAnimationFrame(() => setDeleted(said));
+                  if (said) onSaid?.(said);
                   setNotDeleted(failed ? message : '');
                   setLeftNote(failed ? '' : (left ?? ''));
                   setDoneNote(failed ? '' : (done ?? ''));

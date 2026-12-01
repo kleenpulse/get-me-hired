@@ -16,11 +16,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { daysBetween } from '@/core/dates';
 import { missingFields } from '@/core/profile';
 import { buildToday, type TodayGroup } from '@/core/ranking';
 import { LeadCard } from '@/components/LeadCard';
+import { focusAfterLeave, wordToSay, type FocusedCard } from '../card-leave';
 import { Banner, Button, Card, cx, EmptyState, SignalDot, StatusPill, type Icon } from '@/components/ui';
 import { capAllowsStart, capState, type CapState } from '../cap';
 import { clockTime, usd } from '../format';
@@ -185,6 +186,30 @@ export function Today() {
   );
 
   const shown = filter === 'all' ? list.entries : list.entries.filter((entry) => entry.group === filter);
+
+  // A card can leave the list while focus is in it, and its own status line goes with it (app/card-leave.ts).
+  const cards = useRef<HTMLOListElement>(null);
+  const focusedCard = useRef<FocusedCard | null>(null);
+  // The keys as last drawn: a card's sentence arrives after the commit that decided whether the card stays.
+  const drawnKeys = useRef<ReadonlySet<string>>(new Set());
+  const [goneNote, setGoneNote] = useState('');
+  const say = (text: string) => {
+    // Emptied first, so the same sentence twice is still read out.
+    setGoneNote('');
+    requestAnimationFrame(() => setGoneNote(text));
+  };
+  useLayoutEffect(() => {
+    const keys = shown.map((entry) => entry.lead.key);
+    drawnKeys.current = new Set(keys);
+    const active = document.activeElement;
+    const target = focusAfterLeave(focusedCard.current, keys, !active || active === document.body);
+    if (focusedCard.current && !keys.includes(focusedCard.current.key)) focusedCard.current = null;
+    if (target === null) return;
+    // An earlier sentence is never left standing for a card that left without one.
+    setGoneNote('');
+    if (target === 'main') document.getElementById('main')?.focus();
+    else cards.current?.querySelectorAll<HTMLElement>('[data-lead-title]')[target]?.focus();
+  }, [shown]);
   const totalPeople = GROUP_ORDER.reduce((sum, group) => sum + list.people[group], 0);
   // A hunt that stopped with a problem doesn't count as today's hunt.
   const lastRun = data.runs.findLast((run) => run.date === today && run.status !== 'failed');
@@ -300,6 +325,9 @@ export function Today() {
         {/* Always present, so screen readers announce the outcome when it arrives. */}
         <p role="status" className="sr-only">
           {hunt.running ? '' : (hunt.message ?? '')}
+        </p>
+        <p role="status" className="sr-only">
+          {goneNote}
         </p>
         {!hunt.running && hunt.message && (
           <div>
@@ -446,10 +474,17 @@ export function Today() {
         )}
 
         {shown.length > 0 && (
-          <ol className="flex flex-col gap-gutter">
-            {shown.map((entry) => (
-              <li key={entry.lead.key}>
-                <LeadCard lead={entry.lead} reason={entry.reason} />
+          <ol ref={cards} className="flex flex-col gap-gutter">
+            {shown.map((entry, index) => (
+              <li key={entry.lead.key} onFocus={() => (focusedCard.current = { key: entry.lead.key, index })}>
+                <LeadCard
+                  lead={entry.lead}
+                  reason={entry.reason}
+                  onSaid={(text) => {
+                    const word = wordToSay(entry.lead.key, text, drawnKeys.current);
+                    if (word) say(word);
+                  }}
+                />
               </li>
             ))}
           </ol>

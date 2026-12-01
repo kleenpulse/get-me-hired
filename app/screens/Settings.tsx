@@ -10,7 +10,7 @@
 // never logged, never put in the address, and never shown again once saved.
 
 import { Check, ClipboardPaste, ExternalLink, Eye, EyeOff, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   isProviderId,
   PROVIDER_IDS,
@@ -41,7 +41,7 @@ import { Banner, Button, Card, cx, IconButton, Tag } from '@/components/ui';
 import { TEXT_SIZES, THEMES } from '../display';
 import { usd } from '../format';
 import { askConfirm } from '../confirm';
-import { askThenSave, closesSentence, dayStatus, retentionSentence, retentionStatus } from '../settings-confirm';
+import { askThenSave, closesSentence, dayStatus, passphraseStatus, passphraseWork, retentionSentence, retentionStatus } from '../settings-confirm';
 import { spendRecords } from '../cap';
 import type { AppData } from '../data';
 import { useApp } from '../state';
@@ -404,26 +404,29 @@ function PassphraseCard() {
   const p = t.passphrase;
   const [first, setFirst] = useState('');
   const [second, setSecond] = useState('');
-  const [busy, setBusy] = useState(false);
+  // Outside the card: another tab's save redraws it mid-run, and the new card must keep its buttons off.
+  const busy = useSyncExternalStore(passphraseWork.subscribe, passphraseWork.get);
   const [message, setMessage] = useState<{ tone: 'info' | 'failure'; text: string } | null>(null);
+  // An outcome can arrive after another tab's save replaced this card: it comes to the card on screen.
+  useEffect(() => passphraseStatus.attach(setMessage), []);
 
   const tooShort = first.length > 0 && first.length < MIN_PASSPHRASE ? p.tooShort(MIN_PASSPHRASE) : null;
   const different = second.length > 0 && first !== second ? p.different : null;
   const pairOk = first.length >= MIN_PASSPHRASE && first === second;
 
-  const run = async (work: () => Promise<string | null>) => {
-    setBusy(true);
+  const run = (work: () => Promise<string | null>) => {
     setMessage(null);
-    try {
-      const text = await work();
-      if (text) setMessage({ tone: 'info', text });
-      setFirst('');
-      setSecond('');
-    } catch {
-      setMessage({ tone: 'failure', text: p.failed });
-    } finally {
-      setBusy(false);
-    }
+    // Refused silently while another passphrase action runs: every button that starts one is off then.
+    void passphraseWork.run(async () => {
+      try {
+        const text = await work();
+        if (text) passphraseStatus.say({ tone: 'info', text });
+        setFirst('');
+        setSecond('');
+      } catch {
+        passphraseStatus.say({ tone: 'failure', text: p.failed });
+      }
+    });
   };
 
   return (
@@ -446,9 +449,10 @@ function PassphraseCard() {
             onClick={(event) => {
               const words = strings.confirm.removeDamagedKeys;
               void askConfirm({ title: words.title, body: p.damagedConfirm, confirm: words.verb, tone: 'destructive', origin: event.currentTarget }).then((yes) => {
-                if (yes) void run(async () => (await actions.forgetKeys(), p.forgotten));
+                if (yes) run(async () => (await actions.forgetKeys(), p.forgotten));
               });
             }}
+            disabled={busy}
           >
             {p.removeDamaged}
           </Button>
@@ -458,19 +462,16 @@ function PassphraseCard() {
           className="flex flex-col gap-3"
           onSubmit={(event) => {
             event.preventDefault();
-            setBusy(true);
             setMessage(null);
-            actions.unlockKeys(first).then(
-              (outcome) => {
-                setBusy(false);
+            void passphraseWork.run(async () => {
+              try {
+                const outcome = await actions.unlockKeys(first);
                 if (outcome === 'unlocked') setFirst('');
-                else setMessage({ tone: 'failure', text: outcome === 'wrong' ? p.wrong : p.damaged });
-              },
-              () => {
-                setBusy(false);
-                setMessage({ tone: 'failure', text: p.failed });
-              },
-            );
+                else passphraseStatus.say({ tone: 'failure', text: outcome === 'wrong' ? p.wrong : p.damaged });
+              } catch {
+                passphraseStatus.say({ tone: 'failure', text: p.failed });
+              }
+            });
           }}
         >
           <AccountName />
@@ -481,10 +482,11 @@ function PassphraseCard() {
             </Button>
             <Button
               variant="quiet"
+              disabled={busy}
               onClick={(event) => {
                 const words = strings.confirm.forgotPassphrase;
                 void askConfirm({ title: words.title, body: p.forgotConfirm, confirm: words.verb, tone: 'destructive', origin: event.currentTarget }).then((yes) => {
-                  if (yes) void run(async () => (await actions.forgetKeys(), p.forgotten));
+                  if (yes) run(async () => (await actions.forgetKeys(), p.forgotten));
                 });
               }}
             >
@@ -499,7 +501,7 @@ function PassphraseCard() {
             event.preventDefault();
             if (!pairOk) return;
             const changing = keyLock === 'unlocked';
-            void run(async () => (await actions.setPassphrase(first), changing ? p.changed : p.saved));
+            run(async () => (await actions.setPassphrase(first), changing ? p.changed : p.saved));
           }}
         >
           <AccountName />
@@ -517,14 +519,17 @@ function PassphraseCard() {
             </Button>
             {keyLock === 'unlocked' && (
               <>
-                <Button onClick={() => actions.lockKeys()}>{p.lockNow}</Button>
+                <Button disabled={busy} onClick={() => actions.lockKeys()}>
+                  {p.lockNow}
+                </Button>
                 <Button
                   variant="quiet"
+                  disabled={busy}
                   onClick={(event) => {
                     // A passphrase can be set again, so this ask is not a destructive one.
                     const words = strings.confirm.removePassphrase;
                     void askConfirm({ title: words.title, body: p.removeConfirm, confirm: words.verb, origin: event.currentTarget }).then((yes) => {
-                      if (yes) void run(async () => (await actions.removePassphrase(), p.removed));
+                      if (yes) run(async () => (await actions.removePassphrase(), p.removed));
                     });
                   }}
                 >
