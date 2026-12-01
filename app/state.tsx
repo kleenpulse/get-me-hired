@@ -23,7 +23,6 @@ import type { DocumentText } from '@/core/docx';
 import type { DraftResult } from '@/core/profile-draft';
 import { classifyProviderError, isProviderId, loadModel, loadSdk, PROVIDER_IDS, PROVIDERS, type KeyId, type ProviderId } from '@/core/providers';
 import {
-  applyAutomaticMoves,
   markEmailed,
   markFollowupSent,
   setStatus,
@@ -60,7 +59,7 @@ import { settleInterrupted } from './interrupted';
 import { unsavedScreen } from './router';
 import { withNotes } from './notes-saver';
 import { useOnline } from './online';
-import { applyRetention } from './retention';
+import { guardedSave, settled, type GuardedSettings, type SaveCheck } from './settled';
 import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntSources } from './sources';
@@ -136,8 +135,15 @@ interface Actions {
   draftProfile: (document: DocumentText, signal: AbortSignal) => Promise<ProfileDraftOutcome>;
   /** Runs the app in memory only, after the browser refused to store data. */
   continueWithoutSaving: () => void;
-  /** Changes settings that save as they're made: the daily target, the cadence, the display (FR-10.2, FR-10.5). */
-  updateSettings: (change: Partial<Pick<Settings, 'dailyTarget' | 'cadence' | 'display' | 'monthlyCap' | 'runOnOpen' | 'sources' | 'retentionDays'>>) => void;
+  /** Changes settings that save as they're made: the daily target, the display, the cap, the sources (FR-10.2, FR-10.5). */
+  updateSettings: (change: Partial<Pick<Settings, 'dailyTarget' | 'display' | 'monthlyCap' | 'runOnOpen' | 'sources'>>) => void;
+  /**
+   * Saves the follow-up rules or the retention period, which change data at once, only if `keep` agrees on the
+   * newest data (app/settled.ts). One update: the check, the save and the leads it closes or details it clears all
+   * use the same data and the same clock, taken once here. Refused, it returns what `keep` saw, so the caller can
+   * ask again about that.
+   */
+  saveSettingsIf: (change: GuardedSettings, keep: SaveCheck) => { saved: true } | { saved: false; current: AppData; today: string; moment: Date };
   /**
    * Adds entries to the do-not-contact list (FR-5.7) and applies them to saved
    * leads at once: leads on a blocked domain are removed, and blocked people and
@@ -583,22 +589,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // The two moves the app makes on its own (FRD §8.2 rule 6): on open, when the date changes,
-  // and when the follow-up rules change, so a confirmed new cadence closes those leads at once.
+  // The two moves the app makes on its own (FRD §8.2 rule 6) and retention (FR-9.7): on open, when the date
+  // changes, and when their settings change. A guarded save from Settings has already made them in its own update
+  // (saveSettingsIf), so this finds nothing left to do then.
   useEffect(() => {
     if (!ready) return;
-    setData((current) => {
-      const moment = new Date();
-      let changed = false;
-      const leads = current.leads.map((lead) => {
-        const next = applyAutomaticMoves(lead, today, moment, current.settings.cadence);
-        if (next !== lead) changed = true;
-        return next;
-      });
-      const moved = changed ? { ...current, leads } : current;
-      // Retention (FR-9.7) runs with them: on open, when the date changes, and when its period changes.
-      return applyRetention(moved, today, moved.settings.retentionDays);
-    });
+    const moment = new Date();
+    setData((current) => settled(current, today, moment));
   }, [ready, today, data.settings.cadence, data.settings.retentionDays]);
 
   // Theme and text size follow the settings. The fast copy is kept only when saving is on (display.ts).
@@ -1010,6 +1007,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       updateSettings: (change) => setData((current) => ({ ...current, settings: { ...current.settings, ...change } })),
+
+      saveSettingsIf: (change, keep) => {
+        // Taken once, outside the update, so the check and the save use one clock, and React's second call of an
+        // updater in development gets the same answer as the first.
+        const moment = new Date();
+        const day = localDate(moment);
+        const seen: { current: AppData | null; next: AppData | null } = { current: null, next: null };
+        flushSync(() =>
+          setData((current) => {
+            seen.current = current;
+            seen.next = guardedSave(current, change, keep, day, moment);
+            return seen.next ?? current;
+          }),
+        );
+        if (seen.next) return { saved: true };
+        return { saved: false, current: seen.current ?? latest.current, today: day, moment };
+      },
 
       // A functional update, so a change already queued (a hunt finishing, a lead marked
       // emailed) is never overwritten. The count for the message comes from the same helper.

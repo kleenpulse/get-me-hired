@@ -7,12 +7,13 @@
 // keeps only the suggestions and the user's choices.
 
 import { emptyBank, type Bank, type Fact, type RoleKind } from '@/core/bank';
-import type { SummaryProblem } from '@/core/bank-edit';
+import { entryReach, factReach, mergeReach, skillReach, type EditResult, type SummaryProblem } from '@/core/bank-edit';
 import { bankClaims, findConflicts, resolveConflict, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
 import { acceptSuggestion, type Acceptance, type AcceptResult } from '@/core/bank-import';
 import { writeUpClaims } from '@/core/claims';
 import { webAddress } from '@/core/web-address';
 import { importWriteUps, type SuggestedEntry, type WriteUpFile } from '@/core/write-ups';
+import { askThenAct } from './confirm';
 import type { AppData } from './data';
 import { strings } from './strings';
 
@@ -274,6 +275,116 @@ export function shownUnder(bank: Pick<Bank, 'roles' | 'projects'>, targetId: str
  */
 export function mergeChoice<T extends { id: string }>(offered: readonly T[], picked: string): T | null {
   return offered.find((item) => item.id === picked) ?? offered[0] ?? null;
+}
+
+// The confirm sentences (app/confirm.ts), worked out from a bank: the screen shows the one from the bank it holds,
+// and the change compares the one from the newest bank in the same step (unlessChanged). Null when the bank no
+// longer holds what the sentence is about: then the change itself refuses, with its own words.
+
+/** The label the entry list shows: a role's "title, employer", a project's name, told apart from twins. */
+export function entryName(bank: Pick<Bank, 'roles' | 'projects'>, id: string): string | null {
+  const role = bank.roles.find((known) => known.id === id);
+  const project = role ? undefined : bank.projects.find((known) => known.id === id);
+  if (!role && !project) return null;
+  return entryLabels(bank).get(id) ?? (role ? `${role.title}, ${role.employer}` : project!.name);
+}
+
+/** The facts under an entry, as the screen lists them. */
+export function entryFactIds(bank: Pick<Bank, 'facts'>, id: string): string[] {
+  return bank.facts.filter((fact) => fact.parent === id).map((fact) => fact.id);
+}
+
+export function removeEntrySentence(bank: Bank, id: string, apps: number): string | null {
+  const name = entryName(bank, id);
+  if (name === null) return null;
+  const reach = entryReach(bank, id);
+  return strings.bank.edit.removeEntry(name, reach.facts, reach.emptiedSummaries, apps);
+}
+
+export function removeFactSentence(bank: Bank, id: string, apps: number): string | null {
+  if (!bank.facts.some((fact) => fact.id === id)) return null;
+  return strings.bank.edit.removeFact(factReach(bank, id).emptiedSummaries, apps);
+}
+
+export function mergeSentence(bank: Bank, sourceId: string, targetId: string, apps: number): string | null {
+  const source = entryName(bank, sourceId);
+  const target = entryName(bank, targetId);
+  if (source === null || target === null) return null;
+  return strings.bank.merge.confirm(source, target, shownUnder(bank, targetId), mergeReach(bank, sourceId).facts, lostOnMerge(bank, sourceId), apps);
+}
+
+export function removeSkillSentence(bank: Bank, name: string, apps: number): string | null {
+  if (!bank.skills.some((skill) => skill.name === name)) return null;
+  return strings.bank.skills.removeConfirm(name, skillReach(bank, name).facts, apps);
+}
+
+/**
+ * A change that runs only while its confirm sentence still holds (FRD principle: the app never does more than
+ * the user said yes to). Worked out from the bank the change is given, the newest, in the same step as the
+ * change: a different sentence refuses with code "changed" (the screen asks again with `changedTo()`); a gone
+ * subject (null) lets the change refuse with its own words.
+ */
+export function unlessChanged(
+  shown: string,
+  sentence: (bank: Bank) => string | null,
+  change: (bank: Bank, reserved: ReadonlySet<string>) => EditResult,
+): { change: (bank: Bank, reserved: ReadonlySet<string>) => EditResult; changedTo: () => string | null } {
+  let changedTo: string | null = null;
+  return {
+    change: (bank, reserved) => {
+      const now = sentence(bank);
+      if (now !== null && now !== shown) {
+        changedTo = now;
+        return { kind: 'invalid', problem: strings.confirm.tooOften, code: 'changed' };
+      }
+      return change(bank, reserved);
+    },
+    changedTo: () => changedTo,
+  };
+}
+
+type GuardedChange = (bank: Bank, reserved: ReadonlySet<string>) => EditResult;
+
+/**
+ * Asks, then runs the change only while its sentence still holds for the newest bank, checked in the same step as
+ * the change (unlessChanged). A sentence that changed in the meantime is asked again; one that kept changing stops
+ * with `refuse`. `run` is the screen's (useEdit), `ask` shows the dialog. Plain code, so a test runs this one.
+ */
+export async function confirmedBankChange(
+  run: (change: GuardedChange) => Promise<EditResult | null>,
+  refuse: (text: string) => void,
+  ask: (body: string) => Promise<boolean>,
+  options: {
+    /** The bank the screen shows now, read when asked. */
+    bank: () => Bank;
+    /** How many applications the sentence names, counted again before each try. */
+    apps: () => Promise<number>;
+    sentence: (bank: Bank, apps: number) => string | null;
+    change: GuardedChange;
+  },
+): Promise<EditResult | null> {
+  let first = options.sentence(options.bank(), await options.apps());
+  if (first === null) {
+    // Not in the bank this screen shows. The newest bank may hold it again (a skill is found by name, and one can
+    // come back), so the change runs guarded by a sentence nothing matches: gone, the change refuses in its own
+    // words; back, nothing is changed and the question is asked about what is there now.
+    const apps = await options.apps();
+    const guarded = unlessChanged('', (bank) => options.sentence(bank, apps), options.change);
+    const result = await run(guarded.change);
+    first = guarded.changedTo();
+    if (first === null) return result;
+  }
+  const done: { result: EditResult | null } = { result: null };
+  const outcome = await askThenAct(ask, first, async (shown) => {
+    const apps = await options.apps();
+    const guarded = unlessChanged(shown, (bank) => options.sentence(bank, apps), options.change);
+    done.result = await run(guarded.change);
+    const changedTo = guarded.changedTo();
+    if (changedTo !== null) return { kind: 'changed', body: changedTo };
+    return done.result ? { kind: 'done' } : { kind: 'refused' };
+  });
+  if (outcome === 'too-often') refuse(strings.confirm.tooOften);
+  return outcome === 'done' ? done.result : null;
 }
 
 /** The lines of a summary's check-first mark (part 2b): one per problem, and one per number no fact holds. */

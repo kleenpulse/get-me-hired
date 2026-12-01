@@ -15,6 +15,7 @@ import type { LinkedFolder } from '@/app/folder';
 import { isScrubbed } from '@/app/retention';
 import type { PersonToFind } from '@/core/person-in-files';
 import { createNotesSaver, type NotesSaver } from '@/app/notes-saver';
+import { askConfirm } from '@/app/confirm';
 import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
 import { ContactLabelPill, LeadTile, TierChip } from './lead-parts';
@@ -225,8 +226,12 @@ function PersonBlock({
           <Button
             variant="quiet"
             aria-label={t.dontContactFor(person.name)}
-            onClick={() => {
-              if (window.confirm(t.dontContactConfirm(person.name, lead.company))) actions.block([blockThem]);
+            onClick={(event) => {
+              // It can be undone under Data, so this ask is not a destructive one.
+              const words = strings.confirm.dontContact;
+              void askConfirm({ title: words.title, body: t.dontContactConfirm(person.name, lead.company), confirm: words.verb, origin: event.currentTarget }).then((yes) => {
+                if (yes) actions.block([blockThem]);
+              });
             }}
             className="ml-auto text-ink-2"
           >
