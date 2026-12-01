@@ -19,5 +19,9 @@ export default defineConfig({
   test: {
     include: ['core/**/*.test.ts', 'app/**/*.test.ts'],
     environment: 'node',
+    // In a cold run (a fresh copy and install), the workers all start at once and tests run several times slower: a
+    // test that takes under 0.5 s alone has passed 5 s. 20 s keeps that from failing a test that passes, and still
+    // stops a real hang. It never bounds the clock-bound tests, which assert their own limits.
+    testTimeout: 20_000,
   },
 });
