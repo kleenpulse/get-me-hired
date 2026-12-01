@@ -17,7 +17,7 @@
 //   summaries' factIds are cleaned too. A summary left with no facts behind it
 //   is never used on a CV (FRD D24, principle 8).
 
-import { holdsNumber, readBank, retireGone, takenIds, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type Project, type Role, type RoleKind, type SkillGroup, type Summary } from './bank';
+import { holdsNumber, nameKey, oneLine, ownsTag, readBank, retireGone, takenIds, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type Project, type Role, type RoleKind, type SkillGroup, type Summary } from './bank';
 import { freshId, slug } from './bank-import';
 import { webAddress } from './web-address';
 import { findNumbers } from './write-ups';
@@ -58,9 +58,6 @@ function done(before: Bank, after: Bank, id?: string, count?: number): EditResul
   if (read.kind !== 'ok') return fail('unreadable', read.kind === 'invalid' ? read.problems.join('; ') : 'The bank would not read back.');
   return { kind: 'ok', bank, ...(id ? { id } : {}), ...(count !== undefined ? { count } : {}) };
 }
-
-/** One line of text: line breaks and runs of space folded to one space, ends trimmed. */
-export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -263,12 +260,6 @@ export function addSkill(bank: Bank, input: { name: string; group: SkillGroup })
 // stale tab is told the skill is gone instead of changing one it wasn't looking at. A name or alias is unique across
 // every skill, case and spacing aside, and goes through the same one-line rule and length cap as any field here.
 
-const nameKey = (text: string) => oneLine(text).toLowerCase();
-/** Whether a fact's tag names this skill: its name or another name, case and spacing aside. */
-function ownsTag(skill: Pick<Bank['skills'][number], 'name' | 'aliases'>, tag: string): boolean {
-  const key = nameKey(tag);
-  return [skill.name, ...skill.aliases].some((known) => nameKey(known) === key);
-}
 /** Each fact's tags with every tag that names `skill` replaced by `to` (once), or taken off when `to` is null. */
 function retag(facts: Bank['facts'], skill: Pick<Bank['skills'][number], 'name' | 'aliases'>, to: string | null): Bank['facts'] {
   return facts.map((fact) => {

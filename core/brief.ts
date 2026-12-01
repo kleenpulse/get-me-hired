@@ -10,7 +10,9 @@
 // under "could not confirm", never shown as the post's words.
 //
 // Skills a requirement names are found by matching the bank's skill names and
-// aliases against its quote, as whole phrases (FR-12.5).
+// aliases against its quote, as whole phrases (FR-12.5). A fact's tag counts
+// for such a skill when it spells the skill's name or another name, case and
+// spacing aside (ownsTag), as in the Skills tab.
 //
 // The evidence map links each requirement to facts (FR-13.2). With no provider
 // it is built from skill matches (FR-13.3, AC-13.1): every fact tagged with a
@@ -26,7 +28,7 @@
 // EU", and "degree required" in "No degree required". Code can't judge that, so
 // a screen that shows a quote should show the sentence around it.
 
-import { holdsNumber, type Bank } from './bank';
+import { holdsNumber, nameKey, ownsTag, type Bank } from './bank';
 import { holdsPhrase, plainText } from './profile-draft';
 import { findNumbers } from './write-ups';
 
@@ -301,17 +303,29 @@ export function evidenceAfterBankChange(
 }
 
 /**
+ * Whether a fact's tag names one of these skill names. A name a bank skill owns
+ * (its name or another name) matches every tag that skill owns, so a fact tagged
+ * "ReactJS" counts for React; when a hand-edited file has two skills owning one
+ * name, a tag of either counts. A name no bank skill owns (gone from the bank)
+ * matches only a tag that spells it. This only adds to the old rule, a tag
+ * spelling the name: it never drops a match.
+ */
+function tagMatcher(names: readonly string[], skills: Bank['skills']): (tag: string) => boolean {
+  const owners = skills.filter((skill) => names.some((name) => ownsTag(skill, name)));
+  const spelled = new Set(names.map(nameKey));
+  return (tag) => spelled.has(nameKey(tag)) || owners.some((skill) => ownsTag(skill, tag));
+}
+
+/**
  * The evidence map from skill matches (FR-13.3, AC-13.1): each requirement
- * linked to every fact tagged with a skill it names. Linked: strength not yet
- * decided. Not linked: a gap.
+ * linked to every fact tagged with a skill it names, by the skill's name or
+ * another name. Linked: strength not yet decided. Not linked: a gap.
  */
 export function evidenceFromSkills(brief: Brief, bank: Pick<Bank, 'facts' | 'skills'>): Evidence[] {
   return brief.requirements.map((requirement) => {
-    const names = new Set(requirement.skills.map((name) => name.trim().toLowerCase()));
+    const names = tagMatcher(requirement.skills, bank.skills);
     // A fact marked "not for CVs" (FR-11.10) can't be shown on the CV, so it backs nothing there.
-    const factIds = bank.facts
-      .filter((fact) => !fact.flags.notForCv && fact.skills.some((skill) => names.has(skill.trim().toLowerCase())))
-      .map((fact) => fact.id);
+    const factIds = bank.facts.filter((fact) => !fact.flags.notForCv && fact.skills.some(names)).map((fact) => fact.id);
     return { requirementId: requirement.id, factIds, strength: factIds.length > 0 ? null : 'gap' };
   });
 }
@@ -420,16 +434,17 @@ export function resolveEvidence(brief: Pick<Brief, 'requirements' | 'evidence'>,
 /**
  * What a skill match suggests for a requirement (FRD §9.6), shown as a
  * suggestion beside an undecided strength and never stored as a strength:
- * "backed" when a linked fact is tagged with a skill the requirement names,
- * "partly" when a skill it names is in the bank with no fact. The user accepts
- * it with their own click (setStrength).
+ * "backed" when a linked fact is tagged with a skill the requirement names
+ * (by the skill's name or another name), "partly" when a bank skill that owns
+ * one of the requirement's names, as its name or another name, has no fact.
+ * The user accepts it with their own click (setStrength).
  */
 export function suggestedStrength(requirement: Requirement, entry: Evidence | undefined, bank: Pick<Bank, 'facts' | 'skills'>): 'backed' | 'partly' | null {
-  const names = new Set(requirement.skills.map((name) => name.trim().toLowerCase()));
-  if (names.size === 0) return null;
+  if (requirement.skills.length === 0) return null;
+  const names = tagMatcher(requirement.skills, bank.skills);
   const linked = new Set(entry?.factIds ?? []);
-  if (bank.facts.some((fact) => linked.has(fact.id) && !fact.flags.notForCv && fact.skills.some((skill) => names.has(skill.trim().toLowerCase())))) return 'backed';
-  if (bank.skills.some((skill) => names.has(skill.name.trim().toLowerCase()) && skill.factIds.length === 0)) return 'partly';
+  if (bank.facts.some((fact) => linked.has(fact.id) && !fact.flags.notForCv && fact.skills.some(names))) return 'backed';
+  if (bank.skills.some((skill) => requirement.skills.some((name) => ownsTag(skill, name)) && skill.factIds.length === 0)) return 'partly';
   return null;
 }
 

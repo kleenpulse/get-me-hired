@@ -419,3 +419,113 @@ describe('a requirement removed never leaves its evidence to the next one (FIX)'
     expect(noKnockout.evidence).toEqual(base.evidence);
   });
 });
+
+describe('a fact tag counts for a skill by its name or another name (AC-13.1)', () => {
+  const fact = (id: string, skills: string[], notForCv = false) =>
+    ({ id, parent: 'r_acme', text: `Fact ${id}.`, skills, numbers: [], from: { kind: 'self', ref: '' }, flags: notForCv ? { notForCv: true } : {}, order: 0 }) as Bank['facts'][number];
+  const skill = (name: string, aliases: string[], factIds: string[] = []) => ({ name, aliases, group: 'framework', factIds }) as Bank['skills'][number];
+  const must = (skills: string[], quote = 'React'): Brief => ({ requirements: [{ id: 'q1', kind: 'must', label: quote, quote, skills }], knockouts: [] });
+
+  it('links a fact tagged with another name of the skill the requirement names', () => {
+    const aliasBank = { skills: [skill('React', ['ReactJS'], ['f_1'])], facts: [fact('f_1', ['ReactJS'])] };
+    expect(evidenceFromSkills(must(['React']), aliasBank)).toEqual([{ requirementId: 'q1', factIds: ['f_1'], strength: null }]);
+  });
+
+  it('links through the skill when the quote spells another name, and a tag in another case', () => {
+    const aliasBank = { skills: [skill('React', ['ReactJS'], ['f_1'])], facts: [fact('f_1', ['react'])] };
+    const brief = must(skillsIn('5 years of ReactJS', aliasBank), '5 years of ReactJS');
+    expect(brief.requirements[0]?.skills).toEqual(['React']);
+    expect(evidenceFromSkills(brief, aliasBank)[0]?.factIds).toEqual(['f_1']);
+  });
+
+  it('sets case and inner spacing aside in a tag, as the Skills tab does', () => {
+    const spaced = { skills: [skill('React Native', ['RN'], ['f_1', 'f_2'])], facts: [fact('f_1', ['  react   native ']), fact('f_2', ['rn'])] };
+    expect(evidenceFromSkills(must(['React Native'], 'React Native'), spaced)[0]?.factIds).toEqual(['f_1', 'f_2']);
+  });
+
+  it('still never links a fact marked "not for CVs", whatever name it is tagged with', () => {
+    const hidden = { skills: [skill('React', ['ReactJS'], ['f_1'])], facts: [fact('f_1', ['ReactJS'], true)] };
+    expect(evidenceFromSkills(must(['React']), hidden)).toEqual([{ requirementId: 'q1', factIds: [], strength: 'gap' }]);
+    expect(suggestedStrength(must(['React']).requirements[0]!, { requirementId: 'q1', factIds: ['f_1'], strength: null }, hidden)).toBe(null);
+  });
+
+  it('matches a name the bank no longer holds only by its own spelling, never through another skill', () => {
+    const renamed = { skills: [skill('Vue', ['VueJS'], ['f_2'])], facts: [fact('f_1', ['react']), fact('f_2', ['VueJS'])] };
+    expect(evidenceFromSkills(must(['React']), renamed)[0]?.factIds).toEqual(['f_1']);
+  });
+
+  it('never links a fact tagged only with another skill\'s names', () => {
+    const two = { skills: [skill('React', ['ReactJS'], ['f_1']), skill('Vue', ['VueJS'], ['f_2'])], facts: [fact('f_1', ['ReactJS']), fact('f_2', ['vuejs'])] };
+    expect(evidenceFromSkills(must(['React']), two)[0]?.factIds).toEqual(['f_1']);
+  });
+
+  it('links a fact tagged for either skill when a hand-edited file has two skills owning one name, and throws nothing', () => {
+    const clash = { skills: [skill('Go', ['Golang'], ['f_1']), skill('Golang', [], ['f_2'])], facts: [fact('f_1', ['Go']), fact('f_2', ['golang']), fact('f_3', ['Rust'])] };
+    expect(evidenceFromSkills(must(['Golang'], 'Golang'), clash)[0]?.factIds).toEqual(['f_1', 'f_2']);
+    expect(suggestedStrength(must(['Golang'], 'Golang').requirements[0]!, { requirementId: 'q1', factIds: ['f_1'], strength: null }, clash)).toBe('backed');
+  });
+
+  it('suggests backed through a fact tagged with another name, and partly for a requirement holding another name of a skill with no fact', () => {
+    const aliasBank = { skills: [skill('React', ['ReactJS'], ['f_1']), skill('Go', ['Golang'])], facts: [fact('f_1', ['reactjs'])] };
+    expect(suggestedStrength(must(['React']).requirements[0]!, { requirementId: 'q1', factIds: ['f_1'], strength: null }, aliasBank)).toBe('backed');
+    expect(suggestedStrength(must(['golang'], 'Golang').requirements[0]!, undefined, aliasBank)).toBe('partly');
+  });
+
+  /** A small seeded generator (mulberry32), so a failing case can be run again. */
+  function random(seed: number) {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // The rule before this change: a tag counted only when it spelled a name the requirement holds, by trim and lowercase.
+  const oldFactIds = (names: string[], facts: Bank['facts']) => {
+    const keys = new Set(names.map((name) => name.trim().toLowerCase()));
+    return facts.filter((item) => !item.flags.notForCv && item.skills.some((tag) => keys.has(tag.trim().toLowerCase()))).map((item) => item.id);
+  };
+  const oldSuggested = (names: string[], linked: string[], held: Pick<Bank, 'facts' | 'skills'>) => {
+    const keys = new Set(names.map((name) => name.trim().toLowerCase()));
+    if (keys.size === 0) return null;
+    if (held.facts.some((item) => linked.includes(item.id) && !item.flags.notForCv && item.skills.some((tag) => keys.has(tag.trim().toLowerCase())))) return 'backed';
+    if (held.skills.some((known) => keys.has(known.name.trim().toLowerCase()) && known.factIds.length === 0)) return 'partly';
+    return null;
+  };
+
+  it('never drops a match the old rule made, for 400 seeded banks and requirements (seed 20261201)', () => {
+    const next = random(20261201);
+    const pick = <T,>(items: readonly T[]) => items[Math.floor(next() * items.length)] as T;
+    const NAMES = ['React', 'ReactJS', 'React Native', 'RN', 'TypeScript', 'TS', 'Go', 'Golang', 'C++', 'Next.js', 'Cobol'];
+    const spell = (name: string) =>
+      pick([name, name.toLowerCase(), name.toUpperCase(), ` ${name} `, name.replace(' ', '   '), `${name}\t`]);
+    let oldLinked = 0;
+    let oldSuggestions = 0;
+    for (let run = 0; run < 400; run++) {
+      const skills = Array.from({ length: 1 + Math.floor(next() * 4) }, () => skill(spell(pick(NAMES)), next() < 0.6 ? [spell(pick(NAMES))] : []));
+      const facts = Array.from({ length: Math.floor(next() * 7) }, (_, at) => fact(`f_${at}`, Array.from({ length: Math.floor(next() * 3) }, () => spell(pick(NAMES))), next() < 0.2));
+      for (const known of skills) known.factIds = facts.filter(() => next() < 0.4).map((item) => item.id);
+      const held = { skills, facts };
+      const names = Array.from({ length: Math.floor(next() * 3) }, () => spell(pick(NAMES)));
+      const brief = must(names);
+      const linked = facts.filter(() => next() < 0.5).map((item) => item.id);
+
+      const now = evidenceFromSkills(brief, held)[0]?.factIds ?? [];
+      const old = oldFactIds(names, facts);
+      oldLinked += old.length;
+      for (const id of old) expect(now, `run ${run}: ${JSON.stringify({ names, skills, facts })}`).toContain(id);
+
+      const before = oldSuggested(names, linked, held);
+      if (before) oldSuggestions += 1;
+      const after = suggestedStrength(brief.requirements[0]!, { requirementId: 'q1', factIds: linked, strength: null }, held);
+      if (before === 'backed') expect(after, `run ${run}`).toBe('backed');
+      if (before === 'partly') expect(['backed', 'partly'], `run ${run}`).toContain(after);
+    }
+    // The property is only worth something when the old rule matched: an edit to NAMES must not leave it checking nothing.
+    expect(oldLinked).toBeGreaterThan(25);
+    expect(oldSuggestions).toBeGreaterThan(25);
+  });
+});
