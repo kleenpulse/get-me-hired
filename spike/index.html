@@ -104,6 +104,18 @@
     </p>
     <button id="run-firecrawl" type="button">Run the Firecrawl checks</button>
     <pre id="firecrawl-report" role="status"></pre>
+
+    <h2>6. SubQ Savant</h2>
+    <p class="note">
+      FRD FR-2.2(a) and (b) for SubQ's model, through the AI SDK. This button sends a made-up key only, even with
+      <code>SUBQ_API_KEY</code> in <code>.env.local</code>, so it costs nothing: two plain requests, then the two
+      requests the paid steps would send. SubQ's price isn't known, so the paid steps have no button. Run one from
+      the console, by name: <code>runSpikeSubq(['tiny'])</code>, <code>runSpikeSubq(['structured'])</code> or
+      <code>runSpikeSubq(['structured-loose'])</code>. Each is one real request. The page counts them in this
+      browser and refuses a fifth.
+    </p>
+    <button id="run-subq" type="button">Run the free SubQ checks</button>
+    <pre id="subq-report" role="status"></pre>
     <script type="module" src="./probe.ts"></script>
   </body>
 </html>

@@ -9,6 +9,6 @@ export default defineConfig({
   envDir: fileURLToPath(new URL('..', import.meta.url)),
   // Only this page can read the provider variables. The real app uses Vite's
   // default prefix (VITE_), so it can never bundle them by accident.
-  envPrefix: ['ANTHROPIC_', 'OPENAI_', 'GEMINI_', 'OPENROUTER_', 'NVIDIA_', 'FIRECRAWL_'],
+  envPrefix: ['ANTHROPIC_', 'OPENAI_', 'GEMINI_', 'OPENROUTER_', 'NVIDIA_', 'FIRECRAWL_', 'SUBQ_'],
   server: { port: 5183, strictPort: true },
 });
