@@ -20,7 +20,11 @@
 
 import { parseCsv, writeCsv, type WriteCsvOptions } from './csv';
 import { slug } from './bank-import';
+import { isDay } from './dates';
 import { leadKey } from './lead-key';
+
+// A real calendar date written YYYY-MM-DD. It lives with the other date helpers, and is still exported from here.
+export { isDay };
 
 export const APPLICATIONS_CSV_HEADER = [
   'created_on',
@@ -101,16 +105,13 @@ export type ApplicationsCsvResult =
 
 const isOneOf = <T extends string>(values: readonly T[], value: string): value is T => (values as readonly string[]).includes(value);
 
-/** A real calendar date written YYYY-MM-DD. */
-export function isDay(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return false;
-  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  return date.toISOString().slice(0, 10) === value;
-}
-
 const DATE_COLUMNS = ['created_on', 'applied_on', 'outcome_on', 'next_action_on'] as const;
 const COUNT_COLUMNS = ['musts', 'musts_backed', 'lines_changed', 'pages'] as const;
+
+/** True when a date cell is not a real day. `created_on` is required; the other dates may be empty. */
+export function hasBadDate(row: ApplicationRow): boolean {
+  return DATE_COLUMNS.some((column) => (row[column] || column === 'created_on') && !isDay(row[column]));
+}
 
 function review(row: ApplicationRow, fieldCount: number): ApplicationReview[] {
   const reasons: ApplicationReview[] = [];
@@ -120,8 +121,7 @@ function review(row: ApplicationRow, fieldCount: number): ApplicationReview[] {
   if (row.ats && !isOneOf(ATS, row.ats)) reasons.push('unknown-ats');
   if (row.touch && !isOneOf(TOUCH, row.touch)) reasons.push('unknown-touch');
   if (row.outcome && !isOneOf(OUTCOMES, row.outcome)) reasons.push('unknown-outcome');
-  // created_on is required; the other dates may be empty.
-  if (DATE_COLUMNS.some((column) => (row[column] || column === 'created_on') && !isDay(row[column]))) reasons.push('bad-date');
+  if (hasBadDate(row)) reasons.push('bad-date');
   if (COUNT_COLUMNS.some((column) => row[column] !== '' && !/^\d+$/.test(row[column]))) reasons.push('bad-count');
   return reasons;
 }
@@ -199,6 +199,46 @@ export function moveApplication(row: ApplicationRow, to: ApplicationStatus, toda
     }
   }
   return { kind: 'ok', row: next };
+}
+
+export type NextActionResult = { kind: 'ok'; row: ApplicationRow; needsReview: ApplicationReview[] } | { kind: 'refused'; reason: string };
+
+/**
+ * The application after the user sets its next-action date (FR-19.7) to `day`,
+ * on `today` (both YYYY-MM-DD), or clears it with an empty `day`. A date must
+ * be a real day, today or later: one already past would be due the moment it is
+ * saved. Any status may hold a date, one the app doesn't know included. Only
+ * `next_action_on` changes in the row, and the row passed in is not changed.
+ *
+ * The cell may have come from a file as words that are no date, which marks the
+ * row for review ('bad-date'). This change puts the cell right, so the mark goes
+ * once no date cell of the row is bad. No other mark is touched.
+ */
+export function setNextAction(
+  application: { row: ApplicationRow; needsReview: readonly ApplicationReview[] },
+  day: string,
+  today: string,
+): NextActionResult {
+  if (!isDay(today)) return { kind: 'refused', reason: `"${today}" is not a date.` };
+  if (day !== '' && !isDay(day)) return { kind: 'refused', reason: 'That is not a date.' };
+  if (day !== '' && day < today) return { kind: 'refused', reason: 'Pick today or a later day.' };
+  const row: ApplicationRow = { ...application.row, next_action_on: day };
+  const needsReview = hasBadDate(row) ? [...application.needsReview] : application.needsReview.filter((reason) => reason !== 'bad-date');
+  return { kind: 'ok', row, needsReview };
+}
+
+/**
+ * What a row's next-action date is on `today`, for a screen to put in words:
+ * none, a day ahead, today, a day already past, or `odd` for a cell from a
+ * file that is no real day, which is shown as written and never guessed at.
+ */
+export type NextAction = { kind: 'none' } | { kind: 'odd'; value: string } | { kind: 'ahead' | 'today' | 'past'; day: string };
+
+export function nextAction(row: ApplicationRow, today: string): NextAction {
+  const value = row.next_action_on;
+  if (value === '') return { kind: 'none' };
+  if (!isDay(value)) return { kind: 'odd', value };
+  return { kind: value > today ? 'ahead' : value === today ? 'today' : 'past', day: value };
 }
 
 /** Days from `from` to `to`, both YYYY-MM-DD. */

@@ -1,19 +1,34 @@
 // Turns facts from `core/` into the words shown on screen. The words themselves
 // come from strings.ts.
 
-import { daysBetween } from '@/core/dates';
+import { daysBetween, isDay } from '@/core/dates';
 import type { Lead } from '@/core/lead';
 import { ageHours, newGroupOf, type TodayReason } from '@/core/ranking';
 import type { RunRecord } from './data';
 import { strings } from './strings';
 
 const shortDateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+const yearDateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 
-/** A `YYYY-MM-DD` date as, for example, "14 Nov". */
+/**
+ * A `YYYY-MM-DD` date as, for example, "14 Nov". Text that is no real day (a cell from a file, such as
+ * "last week") comes back as written: it is never guessed at, and formatting it would throw.
+ */
 export function shortDate(day: string): string {
+  if (!isDay(day)) return day;
   const [year, month, date] = day.split('-').map(Number);
   return shortDateFormat.format(new Date(year ?? 0, (month ?? 1) - 1, date ?? 1));
+}
+
+/**
+ * A `YYYY-MM-DD` date as `shortDate` gives it, with the year added when it is not `today`'s year
+ * ("14 Nov 2025"), so a day a year away is never read as this year's.
+ */
+export function datedDay(day: string, today: string): string {
+  if (!isDay(day) || day.slice(0, 4) === today.slice(0, 4)) return shortDate(day);
+  const [year, month, date] = day.split('-').map(Number);
+  return yearDateFormat.format(new Date(year ?? 0, (month ?? 1) - 1, date ?? 1));
 }
 
 export function clockTime(isoDateTime: string): string {

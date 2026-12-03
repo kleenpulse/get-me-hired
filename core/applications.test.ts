@@ -4,10 +4,14 @@ import {
   applicationFolder,
   applicationLeadKey,
   duplicateWarnings,
+  hasBadDate,
   moveApplication,
+  nextAction,
   noReplySuggestions,
   parseApplicationsCsv,
+  setNextAction,
   writeApplicationsCsv,
+  type ApplicationReview,
   type ApplicationRow,
 } from './applications';
 import { leadKey } from './lead-key';
@@ -186,5 +190,103 @@ describe('the rest of the list', () => {
   it('ties an application to its lead by the lead key, and names none when it has no source', () => {
     expect(applicationLeadKey(row())).toBe(leadKey('https://news.example/item?id=42', 'Acme'));
     expect(applicationLeadKey(row({ lead_source_url: '' }))).toBeNull();
+  });
+});
+
+describe('the next-action date (FR-19.7)', () => {
+  const TODAY = '2026-12-03';
+  const application = (change: Partial<ApplicationRow> = {}, needsReview: ApplicationReview[] = []) => ({ row: row(change), needsReview });
+
+  it('sets a date that is today or later, and changes no other cell', () => {
+    for (const day of ['2026-12-03', '2026-12-04', '2027-01-01']) {
+      const before = application();
+      const result = setNextAction(before, day, TODAY);
+      expect(result).toEqual({ kind: 'ok', row: row({ next_action_on: day }), needsReview: [] });
+      // The application passed in is not changed.
+      expect(before).toEqual(application());
+    }
+  });
+
+  it('clears the date with an empty day', () => {
+    expect(setNextAction(application({ next_action_on: '2026-12-20' }), '', TODAY)).toEqual({ kind: 'ok', row: row(), needsReview: [] });
+    // Clearing an empty cell is no error: the row comes back the same.
+    expect(setNextAction(application(), '', TODAY)).toEqual({ kind: 'ok', row: row(), needsReview: [] });
+  });
+
+  it('refuses a day before today, words that are no date, and a clock that is no date, each with a reason', () => {
+    expect(setNextAction(application(), '2026-12-02', TODAY)).toEqual({ kind: 'refused', reason: 'Pick today or a later day.' });
+    for (const day of ['soon', '2026-02-30', '2026-12-3', ' 2026-12-20', '12/20/2026']) {
+      expect(setNextAction(application(), day, TODAY)).toEqual({ kind: 'refused', reason: 'That is not a date.' });
+    }
+    expect(setNextAction(application(), '2026-12-20', 'today')).toEqual({ kind: 'refused', reason: '"today" is not a date.' });
+    // A clear needs a real clock too, so one rule holds for every call.
+    expect(setNextAction(application(), '', '').kind).toBe('refused');
+  });
+
+  it('takes a date on any status, one the app does not know included', () => {
+    for (const status of ['draft', 'ready', 'applied', 'reply', 'interview', 'offer', 'rejected', 'no-reply', 'withdrawn', 'skipped', 'hired']) {
+      const result = setNextAction(application({ status }, status === 'hired' ? ['unknown-status'] : []), '2026-12-20', TODAY);
+      expect(result).toEqual({ kind: 'ok', row: row({ status, next_action_on: '2026-12-20' }), needsReview: status === 'hired' ? ['unknown-status'] : [] });
+    }
+  });
+
+  it('is never set or cleared by a status move', () => {
+    const moved = moveApplication(row({ status: 'applied', applied_on: '2026-11-21', next_action_on: '2026-12-20' }), 'rejected', TODAY);
+    expect(moved.kind === 'ok' && moved.row.next_action_on).toBe('2026-12-20');
+    const sent = moveApplication(row({ status: 'ready' }), 'applied', TODAY);
+    expect(sent.kind === 'ok' && sent.row.next_action_on).toBe('');
+  });
+
+  describe('a cell from a file that is no date', () => {
+    it('loses its "bad-date" mark once the user sets a good date or clears it', () => {
+      const odd = application({ next_action_on: 'soon' }, ['bad-date']);
+      expect(hasBadDate(odd.row)).toBe(true);
+      expect(setNextAction(odd, '2026-12-20', TODAY)).toEqual({ kind: 'ok', row: row({ next_action_on: '2026-12-20' }), needsReview: [] });
+      expect(setNextAction(odd, '', TODAY)).toEqual({ kind: 'ok', row: row(), needsReview: [] });
+      // The marks passed in are not changed.
+      expect(odd.needsReview).toEqual(['bad-date']);
+    });
+
+    it('keeps the mark while another date cell is still bad', () => {
+      for (const other of [{ applied_on: 'last week' }, { outcome_on: '2026-13-01' }, { created_on: '' }] satisfies Partial<ApplicationRow>[]) {
+        const result = setNextAction(application({ next_action_on: 'soon', ...other }, ['bad-date']), '2026-12-20', TODAY);
+        expect(result.kind === 'ok' && result.needsReview).toEqual(['bad-date']);
+      }
+    });
+
+    it('takes off only "bad-date", and leaves every other mark and its order', () => {
+      const marks: ApplicationReview[] = ['field-count', 'unknown-status', 'bad-date', 'bad-count', 'bad-folder', 'shared-folder'];
+      const result = setNextAction(application({ next_action_on: 'soon', status: 'hired' }, marks), '', TODAY);
+      expect(result.kind === 'ok' && result.needsReview).toEqual(['field-count', 'unknown-status', 'bad-count', 'bad-folder', 'shared-folder']);
+    });
+
+    it('leaves the marks of a row with no "bad-date" as they were', () => {
+      for (const marks of [[], ['unknown-status'], ['bad-folder', 'shared-folder']] satisfies ApplicationReview[][]) {
+        const result = setNextAction(application({}, marks), '2026-12-20', TODAY);
+        expect(result.kind === 'ok' && result.needsReview).toEqual(marks);
+      }
+    });
+
+    it('is refused like any other when the new day is wrong, so the mark and the cell stay', () => {
+      expect(setNextAction(application({ next_action_on: 'soon' }, ['bad-date']), '2026-12-01', TODAY).kind).toBe('refused');
+    });
+  });
+
+  it('reads the cell for a screen: none, ahead, today, past, or odd as written', () => {
+    expect(nextAction(row(), TODAY)).toEqual({ kind: 'none' });
+    expect(nextAction(row({ next_action_on: '2026-12-04' }), TODAY)).toEqual({ kind: 'ahead', day: '2026-12-04' });
+    expect(nextAction(row({ next_action_on: '2027-01-01' }), TODAY)).toEqual({ kind: 'ahead', day: '2027-01-01' });
+    expect(nextAction(row({ next_action_on: '2026-12-03' }), TODAY)).toEqual({ kind: 'today', day: '2026-12-03' });
+    expect(nextAction(row({ next_action_on: '2026-12-02' }), TODAY)).toEqual({ kind: 'past', day: '2026-12-02' });
+    expect(nextAction(row({ next_action_on: '2025-12-31' }), TODAY)).toEqual({ kind: 'past', day: '2025-12-31' });
+    for (const value of ['soon', '2026-02-30', ' ', '2026-12-3']) expect(nextAction(row({ next_action_on: value }), TODAY)).toEqual({ kind: 'odd', value });
+  });
+
+  it('agrees with the import about which cells are odd', () => {
+    for (const value of ['', '2026-12-20', 'soon', ' ', '2026-02-30']) {
+      const parsed = parseApplicationsCsv(writeApplicationsCsv([{ row: row({ next_action_on: value }) }]));
+      const marked = parsed.ok && parsed.applications[0]?.needsReview.includes('bad-date');
+      expect(marked).toBe(nextAction(row({ next_action_on: value }), TODAY).kind === 'odd');
+    }
   });
 });

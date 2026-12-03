@@ -4,6 +4,14 @@
 
 const DAY_MS = 86_400_000;
 
+/** A real calendar date written YYYY-MM-DD. */
+export function isDay(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return date.toISOString().slice(0, 10) === value;
+}
+
 /** The local calendar date of a moment, as `YYYY-MM-DD`. */
 export function localDate(date: Date): string {
   const year = date.getFullYear();
