@@ -21,7 +21,9 @@
 import { parseCsv, writeCsv, type WriteCsvOptions } from './csv';
 import { slug } from './bank-import';
 import { isDay } from './dates';
+import type { Lead } from './lead';
 import { leadKey } from './lead-key';
+import { webAddress } from './web-address';
 
 // A real calendar date written YYYY-MM-DD. It lives with the other date helpers, and is still exported from here.
 export { isDay };
@@ -311,4 +313,77 @@ export function duplicateWarnings(rows: readonly ApplicationRow[], next: Pick<Ap
  */
 export function applicationLeadKey(row: ApplicationRow): string | null {
   return row.lead_source_url.trim() ? leadKey(row.lead_source_url, row.company) : null;
+}
+
+/**
+ * The leads an application can be started from (FR-12.10): status `new` or
+ * `emailed`, never a sample lead (there are no sample applications), and not
+ * yet tied to an application (applicationLeadKey). Newest found first, then in
+ * the order given. A lead matched only by an application typed by hand, which
+ * names no lead, is still listed: the duplicate guard speaks for that at the
+ * form.
+ */
+export function leadsWithoutApplication(leads: readonly Lead[], rows: readonly ApplicationRow[]): Lead[] {
+  const tied = new Set(rows.map(applicationLeadKey));
+  return leads
+    .filter((lead) => !lead.sample && (lead.status === 'new' || lead.status === 'emailed') && !tied.has(lead.key))
+    .sort((a, b) => (a.foundOn < b.foundOn ? 1 : a.foundOn > b.foundOn ? -1 : 0));
+}
+
+/**
+ * What the New application form starts with from a lead (FR-12.10): its
+ * company, its role (empty when it lists none) and its link. The link is the
+ * lead's first source, carried only when that source is a hiring post or a
+ * community thread and is a web address: a funding lead's source is a news
+ * article, not a job post, so the field starts empty (the owner's reading of
+ * "carry over the link", 2026-12-03). The user can change every field.
+ */
+export function fromLead(lead: Pick<Lead, 'company' | 'role' | 'sources'>): { company: string; role: string; link: string } {
+  const source = lead.sources[0];
+  const carried = source && source.kind !== 'funding' && webAddress(source.url) !== null;
+  return { company: lead.company, role: lead.role, link: carried ? source.url : '' };
+}
+
+/**
+ * The address that ties an application for `company` to this lead, to keep in
+ * `lead_source_url`, or '' when the two can't be tied. They are tied only
+ * through the lead key (applicationLeadKey), which is made from the address
+ * and the company: so the company must still be the lead's, case and spacing
+ * aside, and the lead's own key must have been made from its first source (a
+ * lead from a file may hold another). Checked against the lead's key itself,
+ * so a row made with the result names this lead or no lead, never another.
+ */
+export function tiedSourceUrl(lead: Pick<Lead, 'key' | 'sources'>, company: string): string {
+  const source = lead.sources[0]?.url ?? '';
+  return source.trim() !== '' && leadKey(source, company) === lead.key ? source : '';
+}
+
+/**
+ * The row of an application the user starts (FR-12.1, FR-12.10): a draft, with
+ * every cell the user didn't give left empty. `foundVia` is written as the user
+ * chose it, started from a lead or not. A lead decides one cell only,
+ * `lead_source_url` (tiedSourceUrl), and is never changed.
+ */
+export function newApplicationRow(input: {
+  createdOn: string;
+  company: string;
+  role: string;
+  postingUrl: string;
+  foundVia: string;
+  folder: string;
+  lead?: Pick<Lead, 'key' | 'sources'> | null;
+}): ApplicationRow {
+  const company = input.company.trim();
+  return {
+    ...(Object.fromEntries(APPLICATIONS_CSV_HEADER.map((column) => [column, ''])) as ApplicationRow),
+    created_on: input.createdOn,
+    company,
+    role: input.role.trim(),
+    posting_url: input.postingUrl,
+    found_via: input.foundVia,
+    ats: 'unknown',
+    status: 'draft',
+    folder: input.folder,
+    lead_source_url: input.lead ? tiedSourceUrl(input.lead, company) : '',
+  };
 }
