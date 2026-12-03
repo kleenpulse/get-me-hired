@@ -228,6 +228,8 @@ interface Actions {
   ) => Promise<{ kind: 'ok'; listed: boolean } | { kind: 'changed'; sentence: string } | { kind: 'gone' } | { kind: 'not-saved' }>;
   /** Takes a name off the list of removed applications, so a file can bring that application back (FR-19.8). False when it wasn't saved. */
   allowApplicationAgain: (folder: string) => Promise<boolean>;
+  /** Whether a folder is linked now, by the same read the removal's confirm uses, so the words beside it agree with it. */
+  folderLinked: () => Promise<boolean>;
   /** What is saved, rows and posts from one read, for a save to the linked folder (FRD D24). With saving off, what is in memory. */
   savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[] }>;
   /**
@@ -1305,6 +1307,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const outcome = await commit((current) => allowAgainIn(current, folder));
         return outcome === 'saved' || outcome === 'memory';
       },
+
+      folderLinked,
 
       savedSnapshot: async () => {
         if (savingOffRef.current) return { data: latest.current, records: [...memoryRecords.current.values()] };

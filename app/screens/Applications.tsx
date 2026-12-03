@@ -352,23 +352,37 @@ function RemovedList({ names, onSaid }: { names: readonly string[]; onSaid: (mes
   const id = useId();
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
-  if (names.length === 0) return null;
+  // The words name the linked folder only while one is linked. Until that is read, they name the backup alone,
+  // which is true either way.
+  const [linked, setLinked] = useState(false);
+  const shown = names.length > 0;
+  useEffect(() => {
+    if (!shown) return;
+    let live = true;
+    void actions.folderLinked().then((now) => {
+      if (live) setLinked(now);
+    });
+    return () => {
+      live = false;
+    };
+  }, [actions, shown]);
+  if (!shown) return null;
   const allow = async (name: string) => {
     if (working.current) return;
     working.current = true;
     setBusy(true);
-    const saved = await actions.allowApplicationAgain(name).finally(() => {
+    const [saved, linkedNow] = await Promise.all([actions.allowApplicationAgain(name), actions.folderLinked()]).finally(() => {
       working.current = false;
       setBusy(false);
     });
-    onSaid(saved ? r.allowed(name) : r.notSaved);
+    onSaid(saved ? r.allowed(name, linkedNow) : r.notSaved);
   };
   return (
     <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
       <h2 id={`${id}-title`} className="type-card-title">
         {r.title(names.length)}
       </h2>
-      <p className="max-w-[68ch] text-ink-2 type-small">{r.body}</p>
+      <p className="max-w-[68ch] text-ink-2 type-small">{r.body(linked)}</p>
       <ul className="flex flex-col gap-2">
         {names.map((name) => (
           <li key={name} className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-background px-4 py-2">

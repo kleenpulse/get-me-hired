@@ -176,6 +176,7 @@ describe('the confirm sentence', () => {
     expect(sentence).toContain(ACME);
     expect(sentence).toContain('It can’t be undone.');
     expect(sentence).not.toContain('linked folder');
+    expect(sentence).not.toContain('delete a person');
   });
 
   it('with a folder linked, names the folder’s files, says they are not changed, and says the notes leave the file', () => {
@@ -189,6 +190,19 @@ describe('the confirm sentence', () => {
     const plain = removeSentence(apps(data), target(data, 1), true) ?? '';
     expect(plain).toBe(r.listedLinked(BIRCH, false));
     expect(plain).not.toContain('get-me-hired.json');
+    // Delete a person can't reach those files once the browser holds no copy (FRD D24): said before the yes.
+    for (const said of [sentence, plain]) {
+      expect(said).toContain('If you delete a person later, the app can’t take them out of those files: it can only name the files that still hold them.');
+    }
+  });
+
+  it('the Removed section names the linked folder only while one is linked', () => {
+    const removed = strings.applications.removed;
+    expect(removed.body(true)).toContain('A backup or your linked folder won’t bring them back.');
+    expect(removed.body(false)).toContain('A backup won’t bring them back.');
+    expect(removed.body(false)).not.toContain('folder');
+    expect(removed.allowed(ACME, true)).toBe(`${ACME} is allowed again. It comes back when you bring in a backup, or read or save to your linked folder, if the file still holds it.`);
+    expect(removed.allowed(ACME, false)).toBe(`${ACME} is allowed again. It comes back when you bring in a backup that still holds it.`);
   });
 
   it('says a file will bring the row back when the app can’t remember the name', () => {
@@ -518,11 +532,15 @@ describe('the words after files are brought in', () => {
 
   it('a backup or a folder Read names each application left out, and asks for a check', () => {
     const one = importMessage(summary([ACME]));
-    expect(one).toContain(`1 application was left out, because its name is on your list of removed applications (${ACME}).`);
-    expect(one).toContain('allow it again under Removed in Applications');
-    expect(one).toContain('Nothing in the file is changed.');
+    expect(one).toContain(
+      `1 application was left out, because its name is on your list of removed applications (${ACME}). To bring it in, allow it again under Removed in Applications, then bring the file in again.`,
+    );
     const two = importMessage(summary([ACME, BIRCH]));
-    expect(two).toContain(`2 applications were left out, because their names are on your list of removed applications (${ACME}, ${BIRCH}).`);
+    expect(two).toContain(
+      `2 applications were left out, because their names are on your list of removed applications (${ACME}, ${BIRCH}). To bring them in, allow them again under Removed in Applications, then bring the file in again.`,
+    );
+    // What was left out, the names and the way back, and no more (the owner's choice, 2026-12-03).
+    expect(strings.data.backup.removedLeftOut([ACME, BIRCH]).split('. ')).toHaveLength(2);
     expect(importCheckFirst(summary([ACME]))).toBe(true);
     expect(importCheckFirst(summary([]))).toBe(false);
     expect(importMessage(summary([]))).toBe('Added 0 leads and 0 reports.');
