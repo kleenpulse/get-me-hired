@@ -295,7 +295,10 @@ function PersonBlock({
           </h2>
           <p className="max-w-[68ch] type-body">{d.body(lead.company)}</p>
           <ul className="flex list-disc flex-col gap-1.5 pl-5">
-            {[...d.stays, ...(folder ? [d.folderCopies] : [])].map((line) => (
+            {[
+              ...d.stays.flatMap((line, at) => (at === 0 && (data.applications ?? []).some((application) => application.notes) ? [line, d.applicationNotes] : [line])),
+              ...(folder ? [d.folderCopies] : []),
+            ].map((line) => (
               <li key={line} className="max-w-[68ch] text-ink-2 type-body">
                 {line}
               </li>

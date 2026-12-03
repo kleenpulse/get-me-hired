@@ -57,7 +57,7 @@ import { addFound, applyBlocks } from './found';
 import { browserLocks, HUNT_LOCK, withHuntLock } from './hunt-lock';
 import { settleInterrupted } from './interrupted';
 import { unsavedScreen } from './router';
-import { withNotes } from './notes-saver';
+import { withApplicationNotes, withNotes } from './notes-saver';
 import { useOnline } from './online';
 import { guardedSave, settled, type GuardedSettings, type SaveCheck } from './settled';
 import { NO_FILTER, type BoardFilter } from './board-filter';
@@ -124,6 +124,13 @@ interface Actions {
    * hidden or closed. Only from a DOM event, never from React's render or a cleanup.
    */
   saveNotesNow: (key: string, notes: string) => void;
+  /**
+   * Saves the user's notes on an application (FR-19.7), found by folder, cleaned and capped. Nothing is saved
+   * for a folder that can't hold notes (notesFolders). They never go to a model.
+   */
+  setApplicationNotes: (folder: string, notes: string) => void;
+  /** The same, written to storage at once, for a page being hidden or closed. Only from a DOM event. */
+  saveApplicationNotesNow: (folder: string, notes: string) => void;
   /** Undoes a move within its 10 seconds (FR-6.13). False when the lead changed since, so it can't. */
   undoStatus: (move: MoveRecord) => boolean;
   /** Saves the profile, cleaned first, so what is saved is what `profile.md` can carry. */
@@ -960,6 +967,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // A functional update on the data as it is now, so notes typed while another tab's data was read in land on it.
       setNotes: (key, notes) => setData((current) => withNotes(current, key, notes)),
       saveNotesNow: (key, notes) => void commit((current) => withNotes(current, key, notes)),
+      setApplicationNotes: (folder, notes) => setData((current) => withApplicationNotes(current, folder, notes)),
+      saveApplicationNotesNow: (folder, notes) => void commit((current) => withApplicationNotes(current, folder, notes)),
       markFollowupSent: (key, personIndex) =>
         update(key, (lead, moment) => markFollowupSent(lead, personIndex, localDate(moment))),
       setStatus: (key, status, options) => {
