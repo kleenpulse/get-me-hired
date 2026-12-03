@@ -71,9 +71,11 @@ import {
   APPLICATIONS_CSV_HEADER,
   applicationFolder,
   moveApplication as moveApplicationRow,
+  setNextAction as setNextActionOn,
   type ApplicationRow,
   type ApplicationStatus,
   type MoveResult,
+  type NextActionResult,
 } from '@/core/applications';
 import { newPosting } from '@/core/posting';
 import type { Brief } from '@/core/brief';
@@ -189,6 +191,11 @@ interface Actions {
   >;
   /** Moves an application by §8.4's rules, on the user's word only (§8.5). */
   moveApplication: (folder: string, to: ApplicationStatus) => Promise<MoveResult>;
+  /**
+   * Sets an application's next-action date (FR-19.7), or clears it with an empty `day`, on the user's word
+   * only. `day` is the saved date when it was saved.
+   */
+  setNextAction: (folder: string, day: string) => Promise<{ kind: 'ok'; day: string } | { kind: 'refused'; reason: string }>;
   /** What is saved, rows and posts from one read, for a save to the linked folder (FRD D24). With saving off, what is in memory. */
   savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[] }>;
   /**
@@ -1221,6 +1228,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
         if (holder.result.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory') return { kind: 'refused', reason: strings.applications.notSaved };
         return holder.result;
+      },
+
+      setNextAction: async (folder, day) => {
+        const holder: { result: NextActionResult } = { result: { kind: 'refused', reason: strings.applications.gone } };
+        const outcome = await commit((current) => {
+          const index = (current.applications ?? []).findIndex((application) => application.row.folder === folder);
+          const application = current.applications?.[index];
+          if (!application) return current;
+          const result = setNextActionOn(application, day, localDate(new Date()));
+          holder.result = result;
+          if (result.kind !== 'ok') return current;
+          const { row, needsReview } = result;
+          return { ...current, applications: (current.applications ?? []).map((known, at) => (at === index ? { ...known, row, needsReview } : known)) };
+        });
+        if (holder.result.kind !== 'ok') return holder.result;
+        if (outcome !== 'saved' && outcome !== 'memory') return { kind: 'refused', reason: strings.applications.notSaved };
+        return { kind: 'ok', day: holder.result.row.next_action_on };
       },
 
       savedSnapshot: async () => {

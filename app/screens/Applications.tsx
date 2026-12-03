@@ -41,6 +41,8 @@ import {
   APPLICATION_STATUSES,
   duplicateWarnings,
   FOUND_VIA,
+  isDay,
+  nextAction,
   noReplySuggestions,
   type ApplicationRow,
   type ApplicationStatus,
@@ -48,7 +50,7 @@ import {
 import { localDate } from '@/core/dates';
 import { webAddress } from '@/core/web-address';
 import type { AppApplication } from '../data';
-import { shortDate } from '../format';
+import { datedDay, shortDate } from '../format';
 import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import type { ApplicationRecord } from '../storage';
@@ -85,6 +87,19 @@ function StatusChip({ status }: { status: string }) {
       {isStatus(status) ? t.statuses[status] : status}
     </span>
   );
+}
+
+/**
+ * A card's next-action line (FR-19.7), or null when there is none to show: no date, a closed application
+ * (its date is kept, not shown), or a cell from a file that is no date, which the card's "Needs a look" covers.
+ */
+function nextActionLine(row: ApplicationRow, today: string): { words: string; due: boolean } | null {
+  if (CLOSED.has(row.status)) return null;
+  const next = nextAction(row, today);
+  if (next.kind === 'ahead') return { words: t.nextAction.card.ahead(datedDay(next.day, today)), due: false };
+  if (next.kind === 'today') return { words: t.nextAction.card.today, due: true };
+  if (next.kind === 'past') return { words: t.nextAction.card.past(datedDay(next.day, today)), due: true };
+  return null;
 }
 
 export function Applications() {
@@ -275,23 +290,27 @@ function List({
             <p className="px-2 text-ink-2 type-body">{t.noMatch}</p>
           ) : (
             <ul className="grid gap-gutter md:grid-cols-2">
-              {ordered.map(({ row, needsReview }) => (
-                <li key={`${row.folder}|${row.created_on}|${row.company}|${row.role}`}>
-                  <button
-                    type="button"
-                    onClick={() => onOpen(row.folder)}
-                    className="flex h-full w-full cursor-pointer flex-col items-start gap-2 rounded-card bg-card p-card text-left hover:brightness-95"
-                  >
-                    <span className="type-card-title">{row.company || '—'}</span>
-                    <span className="type-body">{row.role || '—'}</span>
-                    <span className="flex flex-wrap items-center gap-2">
-                      <StatusChip status={row.status} />
-                      <span className="text-ink-2 type-small">{t.started(shortDate(row.created_on))}</span>
-                    </span>
-                    {needsReview.length > 0 && <span className="text-ink-2 type-small">{t.needsReview}</span>}
-                  </button>
-                </li>
-              ))}
+              {ordered.map(({ row, needsReview }) => {
+                const next = nextActionLine(row, today);
+                return (
+                  <li key={`${row.folder}|${row.created_on}|${row.company}|${row.role}`}>
+                    <button
+                      type="button"
+                      onClick={() => onOpen(row.folder)}
+                      className="flex h-full w-full cursor-pointer flex-col items-start gap-2 rounded-card bg-card p-card text-left hover:brightness-95"
+                    >
+                      <span className="type-card-title">{row.company || '—'}</span>
+                      <span className="type-body">{row.role || '—'}</span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <StatusChip status={row.status} />
+                        <span className="text-ink-2 type-small">{t.started(shortDate(row.created_on))}</span>
+                      </span>
+                      {next && <span className={cx('type-small', !next.due && 'text-ink-2')}>{next.words}</span>}
+                      {needsReview.length > 0 && <span className="text-ink-2 type-small">{t.needsReview}</span>}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </>
@@ -534,6 +553,7 @@ function OpenApplication({
           {moves.includes('ready') && <p className="max-w-[68ch] text-ink-2 type-small">{t.readyNote}</p>}
         </Card>
       )}
+      <NextActionCard row={row} onSaid={onMoved} />
       <Card as="article" aria-labelledby="post-title" className="flex flex-col gap-3">
         <h2 id="post-title" className="type-card-title">
           {t.open.post}
@@ -557,6 +577,94 @@ function OpenApplication({
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * The next-action date (FR-19.7): what is saved, in words, and a small form. Only Save and Clear change the
+ * date: a status move never does. A day already past and a cell from a file that is no date are shown as
+ * they are, and the field starts empty for them, since neither is a day it could save.
+ */
+function NextActionCard({ row, onSaid }: { row: ApplicationRow; onSaid: (message: string) => void }) {
+  const { actions, today } = useApp();
+  const n = t.nextAction;
+  const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const state = nextAction(row, today);
+  const saved = state.kind === 'ahead' || state.kind === 'today' ? state.day : '';
+  const [value, setValue] = useState(saved);
+  // The saved date changed (a save here or in another tab, or midnight passed): the field follows it.
+  const [followed, setFollowed] = useState(saved);
+  if (followed !== saved) {
+    setFollowed(saved);
+    setValue(saved);
+  }
+  const working = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const canSave = isDay(value) && value >= today && value !== saved;
+  const words =
+    state.kind === 'none'
+      ? n.none
+      : state.kind === 'odd'
+        ? n.odd(state.value)
+        : state.kind === 'today'
+          ? n.today
+          : state.kind === 'ahead'
+            ? n.ahead(datedDay(state.day, today))
+            : n.past(datedDay(state.day, today));
+
+  const change = async (day: string) => {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    const result = await actions.setNextAction(row.folder, day).finally(() => {
+      working.current = false;
+      setBusy(false);
+    });
+    // The button pressed switches off or goes. The status line takes focus when its words change; when they
+    // are the same as last time, focus stays here, on the field.
+    field.current?.focus();
+    onSaid(result.kind === 'refused' ? result.reason : result.day ? n.saved(datedDay(result.day, today)) : n.cleared);
+  };
+
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
+      <h2 id={`${id}-title`} className="type-card-title">
+        {n.title}
+      </h2>
+      <p className="max-w-[68ch] text-ink-2 type-small">{n.intro}</p>
+      <p className="max-w-[68ch] break-words type-body">{words}</p>
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSave) void change(value);
+        }}
+      >
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor={`${id}-date`} className="type-body-strong">
+            {n.dateLabel}
+          </label>
+          <input
+            ref={field}
+            id={`${id}-date`}
+            type="date"
+            min={today}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            className={cx(INPUT, 'max-w-56')}
+          />
+        </div>
+        <Button type="submit" variant="primary" disabled={busy || !canSave}>
+          {n.save}
+        </Button>
+        {state.kind !== 'none' && (
+          <Button disabled={busy} onClick={() => void change('')}>
+            {n.clear}
+          </Button>
+        )}
+      </form>
+    </Card>
   );
 }
 
