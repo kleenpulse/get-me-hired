@@ -70,14 +70,14 @@ import { allowAgainIn, putBack, removeIfSaid, removeSentence, reservedFolders, t
 import { loadApplicationRecord, loadApplicationRecords, loadFolderHandle, loadSavedState, saveRecordEdits, type ApplicationRecord, type RecordChange } from './storage';
 import {
   applicationFolder,
-  moveApplication as moveApplicationRow,
   newApplicationRow,
   setNextAction as setNextActionOn,
   type ApplicationRow,
   type ApplicationStatus,
-  type MoveResult,
+  type MoveRecord as ApplicationMoveRecord,
   type NextActionResult,
 } from '@/core/applications';
+import { moveIn, undoMoveIn, type ApplicationMoved } from './applications-board';
 import { newPosting } from '@/core/posting';
 import type { Brief } from '@/core/brief';
 import { emptyBank, type Bank as FactBank } from '@/core/bank';
@@ -203,8 +203,17 @@ interface Actions {
   createApplication: (input: { text: string; link: string; company: string; role: string; foundVia: FoundVia; leadKey?: string }) => Promise<
     { kind: 'ok'; folder: string; lead: 'none' | 'tied' | 'untied' | 'gone' } | { kind: 'invalid'; problem: string } | { kind: 'not-saved' }
   >;
-  /** Moves an application by §8.4's rules, on the user's word only (§8.5). */
-  moveApplication: (folder: string, to: ApplicationStatus) => Promise<MoveResult>;
+  /**
+   * Moves an application by §8.4's rules, on the user's word only (§8.5). A move that was made carries its
+   * record, taken from the row the save saw, so the board can offer to undo it.
+   */
+  moveApplication: (folder: string, to: ApplicationStatus) => Promise<ApplicationMoved>;
+  /**
+   * Undoes one move made on the board (§8.5, undoMove): only while the row is the one that move was made on
+   * and still as the move left it. "changed" when it moved again or was changed since, "gone" when no row
+   * is on that folder.
+   */
+  undoApplicationMove: (record: ApplicationMoveRecord) => Promise<'undone' | 'changed' | 'gone' | 'not-saved'>;
   /**
    * Sets an application's next-action date (FR-19.7), or clears it with an empty `day`, on the user's word
    * only. `day` is the saved date when it was saved.
@@ -282,6 +291,7 @@ interface Actions {
   /** A forgotten passphrase: deletes every stored key. Nothing can be recovered. */
   forgetKeys: () => Promise<void>;
   setBoardFilter: (filter: BoardFilter) => void;
+  setApplicationsView: (view: ApplicationsView) => void;
   /**
    * Records a hunt that stopped partway as a cancelled run, with what it spent and found
    * (FR-4.15). With `runAgain`, a new hunt then starts.
@@ -293,6 +303,9 @@ interface Actions {
 
 /** How drafting a profile ended. `locked`: the keys are encrypted and this tab hasn't unlocked them. */
 export type ProfileDraftOutcome = DraftResult | { kind: 'no-key' } | { kind: 'locked' };
+
+/** Applications as a list or as a board by status (FR-19.3). */
+export type ApplicationsView = 'list' | 'board';
 
 /** What Undo needs about one move (FR-6.13). */
 export interface MoveRecord {
@@ -343,6 +356,8 @@ export interface AppState {
    * tab's save doesn't clear a search. In memory only: never saved, gone on reload.
    */
   boardFilter: BoardFilter;
+  /** Whether Applications shows its list or its board (FR-19.3). In memory only, as the Board's filter: never saved, gone on reload. */
+  applicationsView: ApplicationsView;
   /**
    * The providers that have a key saved. The keys themselves stay inside the
    * provider component, so no screen can show or log one by accident.
@@ -465,6 +480,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [changedElsewhere, setChangedElsewhere] = useState<AppState['changedElsewhere']>(false);
   const [reloads, setReloads] = useState(0);
   const [boardFilter, setBoardFilter] = useState<BoardFilter>(NO_FILTER);
+  const [applicationsView, setApplicationsView] = useState<ApplicationsView>('list');
   const online = useOnline();
   const [interruptedHunt, setInterruptedHunt] = useState<HuntCheckpoint | null>(null);
   // Counts records saved on their own in other tabs, so an open application reads its record again.
@@ -1246,18 +1262,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       moveApplication: async (folder, to) => {
-        const holder: { result: MoveResult } = { result: { kind: 'refused', reason: strings.applications.gone } };
+        const holder: { result: ApplicationMoved } = { result: { kind: 'refused', reason: strings.applications.gone } };
         const outcome = await commit((current) => {
-          const index = (current.applications ?? []).findIndex((application) => application.row.folder === folder);
-          const application = current.applications?.[index];
-          if (!application) return current;
-          const result = moveApplicationRow(application.row, to, localDate(new Date()));
-          holder.result = result;
-          if (result.kind !== 'ok') return current;
-          const moved = result.row;
-          return { ...current, applications: (current.applications ?? []).map((known, at) => (at === index ? { ...known, row: moved } : known)) };
+          const moved = moveIn(current, folder, to, localDate(new Date()));
+          holder.result = moved.result;
+          return moved.data;
         });
         if (holder.result.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory') return { kind: 'refused', reason: strings.applications.notSaved };
+        return holder.result;
+      },
+
+      undoApplicationMove: async (record) => {
+        const holder: { result: 'undone' | 'changed' | 'gone' } = { result: 'gone' };
+        const outcome = await commit((current) => {
+          const undone = undoMoveIn(current, record);
+          holder.result = undone.result;
+          return undone.data;
+        });
+        if (holder.result === 'undone' && outcome !== 'saved' && outcome !== 'memory') return 'not-saved';
         return holder.result;
       },
 
@@ -1373,6 +1395,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       dismissChangedElsewhere: () => setChangedElsewhere(false),
       setBoardFilter,
+      setApplicationsView,
       settleInterrupted: (runAgain) => {
         setInterruptedHunt(null);
         void commit((current) => settleInterrupted(current)).then(() => {
@@ -1474,8 +1497,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [startHunt, tabSync, takeKeys, commit]);
 
   const state = useMemo<AppState>(
-    () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions }),
-    [ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions],
+    () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions }),
+    [ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions],
   );
 
   return <AppContext.Provider value={state}>{children}</AppContext.Provider>;

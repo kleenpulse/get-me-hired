@@ -55,21 +55,22 @@ import {
 import { localDate } from '@/core/dates';
 import { cleanNotes, NOTES_MAX, type Lead } from '@/core/lead';
 import { webAddress } from '@/core/web-address';
+import { isClosed, isStatus, matchesSearch, nextActionLine } from '../applications-board';
 import type { AppApplication } from '../data';
 import { ageText, datedDay, freshness, roleText, shortDate } from '../format';
 import { createNotesSaver, type NotesSaver } from '../notes-saver';
 import { setLeaveGuard } from '../router';
-import { useApp } from '../state';
+import { useApp, type ApplicationsView } from '../state';
 import type { ApplicationRecord } from '../storage';
 import { strings } from '../strings';
 import { askConfirm, askLeave, askThenAct } from '../confirm';
+import { ApplicationsBoard } from './ApplicationsBoard';
 
 const t = strings.applications;
 
 type FoundVia = (typeof FOUND_VIA)[number];
 type View = { kind: 'list' } | { kind: 'new'; leadKey?: string } | { kind: 'open'; folder: string };
 
-const CLOSED = new Set<string>(['rejected', 'no-reply', 'withdrawn', 'skipped']);
 const GLYPHS: Record<ApplicationStatus, typeof Circle> = {
   draft: Circle,
   ready: CircleDot,
@@ -83,30 +84,15 @@ const GLYPHS: Record<ApplicationStatus, typeof Circle> = {
   skipped: Minus,
 };
 
-const isStatus = (value: string): value is ApplicationStatus => (APPLICATION_STATUSES as readonly string[]).includes(value);
-
 /** DESIGN.md, Status chip: no status is tinted; a closed one reads in ink-2 with a dash. */
 function StatusChip({ status }: { status: string }) {
   const Glyph = isStatus(status) ? GLYPHS[status] : Circle;
   return (
-    <span className={cx('inline-flex h-7 items-center gap-1.5 rounded-pill bg-card-nested px-3 type-readout', CLOSED.has(status) && 'text-ink-2')}>
+    <span className={cx('inline-flex h-7 items-center gap-1.5 rounded-pill bg-card-nested px-3 type-readout', isClosed(status) && 'text-ink-2')}>
       <Glyph size={13} strokeWidth={1.75} aria-hidden />
       {isStatus(status) ? t.statuses[status] : status}
     </span>
   );
-}
-
-/**
- * A card's next-action line (FR-19.7), or null when there is none to show: no date, a closed application
- * (its date is kept, not shown), or a cell from a file that is no date, which the card's "Needs a look" covers.
- */
-function nextActionLine(row: ApplicationRow, today: string): { words: string; due: boolean } | null {
-  if (CLOSED.has(row.status)) return null;
-  const next = nextAction(row, today);
-  if (next.kind === 'ahead') return { words: t.nextAction.card.ahead(datedDay(next.day, today)), due: false };
-  if (next.kind === 'today') return { words: t.nextAction.card.today, due: true };
-  if (next.kind === 'past') return { words: t.nextAction.card.past(datedDay(next.day, today)), due: true };
-  return null;
 }
 
 export function Applications() {
@@ -225,14 +211,13 @@ function List({
   onOpen: (folder: string) => void;
   onMoved: (message: string) => void;
 }) {
-  const { actions, today } = useApp();
+  const { actions, today, applicationsView: view } = useApp();
   const searchId = useId();
+  // The status filter is the list's. The board shows every open status as a column, so it is kept for the
+  // list and not used on the board: a filter that can't be seen never empties a column.
   const [filter, setFilter] = useState<'all' | ApplicationStatus>('all');
   const [search, setSearch] = useState('');
-  const words = search.trim().toLowerCase();
-  const shown = applications.filter(
-    ({ row }) => (filter === 'all' || row.status === filter) && (!words || `${row.company} ${row.role}`.toLowerCase().includes(words)),
-  );
+  const shown = applications.filter(({ row }) => (view === 'board' || filter === 'all' || row.status === filter) && matchesSearch(row, search));
   // Newest first.
   const ordered = [...shown].reverse();
   const quiet = noReplySuggestions(
@@ -241,7 +226,8 @@ function List({
   );
 
   return (
-    <div className="flex max-w-[1100px] flex-col gap-gutter">
+    // The board's columns scroll sideways in their own scroller, so it takes the full width.
+    <div className={cx('flex flex-col gap-gutter', view === 'list' && 'max-w-[1100px]')}>
       <Header
         action={
           <Button variant="primary" icon={Plus} onClick={() => onNew()}>
@@ -292,21 +278,26 @@ function List({
                 className={cx(INPUT, 'max-w-xl')}
               />
             </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-ink-2 type-small">{t.filterLabel}</span>
-              <Select<'all' | ApplicationStatus>
-                label={t.filterLabel}
-                value={filter}
-                options={[{ value: 'all', label: t.all }, ...APPLICATION_STATUSES.map((value) => ({ value, label: t.statuses[value] }))]}
-                onChange={setFilter}
-                className="w-48"
-              />
-            </div>
+            {view === 'list' && (
+              <div className="flex flex-col gap-1">
+                <span className="text-ink-2 type-small">{t.filterLabel}</span>
+                <Select<'all' | ApplicationStatus>
+                  label={t.filterLabel}
+                  value={filter}
+                  options={[{ value: 'all', label: t.all }, ...APPLICATION_STATUSES.map((value) => ({ value, label: t.statuses[value] }))]}
+                  onChange={setFilter}
+                  className="w-48"
+                />
+              </div>
+            )}
+            <ViewPills view={view} onPick={actions.setApplicationsView} />
           </div>
           <p role="status" className="px-2 text-ink-2 type-readout">
             {t.count(shown.length, applications.length)}
           </p>
-          {ordered.length === 0 ? (
+          {view === 'board' ? (
+            <ApplicationsBoard applications={applications} search={search} onOpen={onOpen} onSaid={onMoved} />
+          ) : ordered.length === 0 ? (
             <p className="px-2 text-ink-2 type-body">{t.noMatch}</p>
           ) : (
             <ul className="grid gap-gutter md:grid-cols-2">
@@ -337,6 +328,34 @@ function List({
       )}
       <LeadsToStart onStart={onNew} />
       <RemovedList names={removed} onSaid={onMoved} />
+    </div>
+  );
+}
+
+/** List or board (FR-19.3): two pills, the picked one pressed. The choice is kept in memory above the screens. */
+function ViewPills({ view, onPick }: { view: ApplicationsView; onPick: (view: ApplicationsView) => void }) {
+  return (
+    <div role="group" aria-label={t.board.viewLabel} className="flex flex-col gap-1">
+      <span aria-hidden className="text-ink-2 type-small">
+        {t.board.viewLabel}
+      </span>
+      <div className="flex gap-2">
+        {(['list', 'board'] as const).map((choice) => (
+          <button
+            key={choice}
+            type="button"
+            aria-pressed={view === choice}
+            onClick={() => onPick(choice)}
+            className={cx(
+              'inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-pill px-4 type-button transition-colors duration-150 ease-out-quint',
+              view === choice ? 'bg-card-nested text-foreground hover:brightness-95' : 'text-ink-2 hover:text-foreground',
+            )}
+          >
+            {view === choice && <Check size={16} strokeWidth={1.75} aria-hidden />}
+            {t.board.views[choice]}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
