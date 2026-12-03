@@ -68,9 +68,9 @@ import { applyInMemory, editInMemory } from './memory-records';
 import { postingErasure } from './erase';
 import { loadApplicationRecord, loadApplicationRecords, loadSavedState, saveRecordEdits, type ApplicationRecord, type RecordChange } from './storage';
 import {
-  APPLICATIONS_CSV_HEADER,
   applicationFolder,
   moveApplication as moveApplicationRow,
+  newApplicationRow,
   setNextAction as setNextActionOn,
   type ApplicationRow,
   type ApplicationStatus,
@@ -185,9 +185,13 @@ interface Actions {
   /**
    * Starts an application from a pasted job post (FR-12.1, FR-12.3): its row and its post are saved in one
    * transaction (FRD D24). `not-saved` when another tab saved first: nothing was made.
+   *
+   * With `leadKey` it is started from that lead (FR-12.10), which is never changed. `lead` says what became
+   * of the tie: `tied`, `untied` (the company is no longer the lead's, or the lead has no address to tie
+   * to), or `gone` (the lead left since the form opened: the application is made, tied to nothing).
    */
-  createApplication: (input: { text: string; link: string; company: string; role: string; foundVia: FoundVia }) => Promise<
-    { kind: 'ok'; folder: string } | { kind: 'invalid'; problem: string } | { kind: 'not-saved' }
+  createApplication: (input: { text: string; link: string; company: string; role: string; foundVia: FoundVia; leadKey?: string }) => Promise<
+    { kind: 'ok'; folder: string; lead: 'none' | 'tied' | 'untied' | 'gone' } | { kind: 'invalid'; problem: string } | { kind: 'not-saved' }
   >;
   /** Moves an application by §8.4's rules, on the user's word only (§8.5). */
   moveApplication: (folder: string, to: ApplicationStatus) => Promise<MoveResult>;
@@ -1189,26 +1193,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // A folder must be free of rows and of records, a record with no row included.
         const records = savingOffRef.current ? [...memoryRecords.current.keys()] : (await loadApplicationRecords()).map((record) => record.folder);
         let folder = '';
+        let tie: 'none' | 'tied' | 'untied' | 'gone' = 'none';
         const outcome = await commit(
           (current) => {
             const rows = current.applications ?? [];
             folder = applicationFolder(today, input.company, input.role, [...rows.map((application) => application.row.folder), ...records]);
-            const row: ApplicationRow = {
-              ...(Object.fromEntries(APPLICATIONS_CSV_HEADER.map((column) => [column, ''])) as ApplicationRow),
-              created_on: today,
-              company: input.company.trim(),
-              role: input.role.trim(),
-              posting_url: made.posting.link,
-              found_via: input.foundVia,
-              ats: 'unknown',
-              status: 'draft',
-              folder,
-            };
+            // The lead as it is now: one that left since the form opened ties nothing. Only read, never changed.
+            const lead = input.leadKey === undefined ? null : (current.leads.find((known) => known.key === input.leadKey && !known.sample) ?? null);
+            const row = newApplicationRow({ createdOn: today, company: input.company, role: input.role, postingUrl: made.posting.link, foundVia: input.foundVia, folder, lead });
+            tie = input.leadKey === undefined ? 'none' : !lead ? 'gone' : row.lead_source_url ? 'tied' : 'untied';
             return { ...current, applications: [...rows, { row, extraFields: [], needsReview: [] }] };
           },
           () => ({ create: [{ folder, posting: made.posting }] }),
         );
-        if (outcome === 'saved' || outcome === 'memory') return { kind: 'ok', folder };
+        if (outcome === 'saved' || outcome === 'memory') return { kind: 'ok', folder, lead: tie };
         // Storage failed (not another tab): the row is taken back out, so it is never saved later without its post.
         if (outcome === 'failed') setData((current) => ({ ...current, applications: (current.applications ?? []).filter((application) => application.row.folder !== folder) }));
         return { kind: 'not-saved' };

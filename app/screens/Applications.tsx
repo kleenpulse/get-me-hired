@@ -8,9 +8,10 @@
 
 import { ArrowRight, ArrowLeft, Ban, Check, Circle, CircleAlert, CircleDashed, CircleDot, FileText, Info, Lightbulb, Minus, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
-import { Banner, Button, Card, cx, EmptyState, Eyebrow, IconButton, IconTile, Reason } from '@/components/ui';
+import { Banner, Button, Card, cx, EmptyState, Eyebrow, IconButton, IconTile, Reason, SignalDot } from '@/components/ui';
 import {
   addKnockout,
   addRequirement,
@@ -41,16 +42,20 @@ import {
   APPLICATION_STATUSES,
   duplicateWarnings,
   FOUND_VIA,
+  fromLead,
   isDay,
+  leadsWithoutApplication,
   nextAction,
   noReplySuggestions,
+  tiedSourceUrl,
   type ApplicationRow,
   type ApplicationStatus,
 } from '@/core/applications';
 import { localDate } from '@/core/dates';
+import type { Lead } from '@/core/lead';
 import { webAddress } from '@/core/web-address';
 import type { AppApplication } from '../data';
-import { datedDay, shortDate } from '../format';
+import { ageText, datedDay, freshness, roleText, shortDate } from '../format';
 import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import type { ApplicationRecord } from '../storage';
@@ -60,7 +65,7 @@ import { askLeave } from '../confirm';
 const t = strings.applications;
 
 type FoundVia = (typeof FOUND_VIA)[number];
-type View = { kind: 'list' } | { kind: 'new' } | { kind: 'open'; folder: string };
+type View = { kind: 'list' } | { kind: 'new'; leadKey?: string } | { kind: 'open'; folder: string };
 
 const CLOSED = new Set<string>(['rejected', 'no-reply', 'withdrawn', 'skipped']);
 const GLYPHS: Record<ApplicationStatus, typeof Circle> = {
@@ -137,10 +142,14 @@ export function Applications() {
   if (view.kind === 'new') {
     return (
       <NewApplication
+        key={view.leadKey ?? ''}
+        leadKey={view.leadKey}
+        // The lead as it is now: null once another tab took it away, and the form says so.
+        lead={view.leadKey === undefined ? null : (data.leads.find((lead) => lead.key === view.leadKey && !lead.sample) ?? null)}
         onCancel={() => setView({ kind: 'list' })}
-        onCreated={(folder, company) => {
+        onCreated={(folder, company, lead) => {
           setView({ kind: 'open', folder });
-          setStatus(t.created(company));
+          setStatus(lead === 'gone' ? t.fromLead.createdGone(company) : lead === 'untied' ? t.fromLead.createdUntied(company) : t.created(company));
         }}
       />
     );
@@ -165,9 +174,9 @@ export function Applications() {
     <List
       applications={applications}
       say={say}
-      onNew={() => {
+      onNew={(leadKey) => {
         setStatus(null);
-        setView({ kind: 'new' });
+        setView(leadKey === undefined ? { kind: 'new' } : { kind: 'new', leadKey });
       }}
       onOpen={(folder) => {
         setStatus(null);
@@ -201,7 +210,7 @@ function List({
 }: {
   applications: AppApplication[];
   say: React.ReactNode;
-  onNew: () => void;
+  onNew: (leadKey?: string) => void;
   onOpen: (folder: string) => void;
   onMoved: (message: string) => void;
 }) {
@@ -224,7 +233,7 @@ function List({
     <div className="flex max-w-[1100px] flex-col gap-gutter">
       <Header
         action={
-          <Button variant="primary" icon={Plus} onClick={onNew}>
+          <Button variant="primary" icon={Plus} onClick={() => onNew()}>
             {t.newAction}
           </Button>
         }
@@ -315,22 +324,113 @@ function List({
           )}
         </>
       )}
+      <LeadsToStart onStart={onNew} />
     </div>
+  );
+}
+
+/** How many leads the group shows before "Show all". */
+const LEADS_SHOWN = 6;
+
+/**
+ * Leads with no application yet (FR-12.10): each can start one. The lead is only read. A fresh post carries
+ * the signal dot beside its age, as on its lead card; any other lead says when it was found.
+ */
+function LeadsToStart({ onStart }: { onStart: (leadKey: string) => void }) {
+  const { data, now, today } = useApp();
+  const l = t.fromLead;
+  const id = useId();
+  const list = useRef<HTMLUListElement>(null);
+  const [all, setAll] = useState(false);
+  const leads = useMemo(
+    () =>
+      leadsWithoutApplication(
+        data.leads,
+        (data.applications ?? []).map((application) => application.row),
+      ),
+    [data.leads, data.applications],
+  );
+  if (leads.length === 0) return null;
+  const nowMs = now.getTime();
+  const shown = all ? leads : leads.slice(0, LEADS_SHOWN);
+
+  return (
+    <section aria-labelledby={`${id}-title`} className="mt-4 flex flex-col gap-3">
+      <div className="px-2">
+        <h2 id={`${id}-title`} className="text-ink-2 type-eyebrow">
+          {l.eyebrow}
+        </h2>
+        <p className="mt-1 max-w-[68ch] text-ink-2 type-small">{l.intro}</p>
+      </div>
+      <ul ref={list} className="flex flex-col gap-2">
+        {shown.map((lead) => {
+          const fresh = freshness(lead, nowMs);
+          const dot = fresh.tone === 'signal' && fresh.left !== null && fresh.left > 0;
+          return (
+            <li key={lead.key} className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-card px-4 py-3">
+              <span className="flex min-w-0 flex-col gap-1">
+                <span className="break-words type-body-strong">{lead.company || '—'}</span>
+                <span className="break-words type-small">{roleText(lead)}</span>
+                <span className="flex items-center gap-2 text-ink-2 type-small">
+                  {dot && <SignalDot />}
+                  {dot ? ageText(lead, nowMs) : l.found(datedDay(lead.foundOn, today))}
+                </span>
+              </span>
+              <Button aria-label={lead.company.trim() ? l.startFor(lead.company) : undefined} onClick={() => onStart(lead.key)}>
+                {l.start}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+      {!all && leads.length > LEADS_SHOWN && (
+        <div className="px-2">
+          <Button
+            onClick={() => {
+              // This button goes once the rest show, so focus moves to the first lead it brought in.
+              flushSync(() => setAll(true));
+              list.current?.querySelectorAll('button')[LEADS_SHOWN]?.focus();
+            }}
+          >
+            {l.showAll(leads.length)}
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 
 const EMPTY_FORM = { company: '', role: '', link: '', foundVia: 'other' as FoundVia, text: '' };
 
-function NewApplication({ onCancel, onCreated }: { onCancel: () => void; onCreated: (folder: string, company: string) => void }) {
+/**
+ * The New application form. Started from a lead (FR-12.10) it opens with the lead's company, role and link
+ * and "Get Me Hired" as where it was found; every field stays the user's to change, and the lead is only read.
+ * `lead` is the lead as it is now: null when the form wasn't started from one, or when the lead has left.
+ */
+function NewApplication({
+  leadKey,
+  lead,
+  onCancel,
+  onCreated,
+}: {
+  leadKey?: string;
+  lead: Lead | null;
+  onCancel: () => void;
+  onCreated: (folder: string, company: string, lead: 'none' | 'tied' | 'untied' | 'gone') => void;
+}) {
   const { data, actions } = useApp();
   const id = useId();
   const f = t.form;
-  const [form, setForm] = useState(EMPTY_FORM);
+  // What the form opened with. Only what the user typed since counts as work to lose.
+  const [opened] = useState(() => (lead ? { ...EMPTY_FORM, ...fromLead(lead), foundVia: 'get-me-hired' as FoundVia } : EMPTY_FORM));
+  const [form, setForm] = useState(opened);
   const [showErrors, setShowErrors] = useState(false);
   const [problem, setProblem] = useState<{ text: string; attempt: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
-  const typed = form.company || form.role || form.link || form.text;
+  const typed = form.company !== opened.company || form.role !== opened.role || form.link !== opened.link || form.text !== '';
+  // What the tie will be if the form is saved now, by the rule the save itself uses (tiedSourceUrl).
+  const tie = leadKey === undefined ? null : !lead ? 'gone' : tiedSourceUrl(lead, form.company) ? 'tied' : tiedSourceUrl(lead, lead.company) ? 'untiedCompany' : 'untiedNoLink';
 
   // What was typed is lost if the user leaves, so ask first. The form is never re-keyed when another tab saves.
   useEffect(() => {
@@ -366,14 +466,14 @@ function NewApplication({ onCancel, onCreated }: { onCancel: () => void; onCreat
     }
     working.current = true;
     setBusy(true);
-    const result = await actions.createApplication({ ...form, link: form.link.trim() }).finally(() => {
+    const result = await actions.createApplication({ ...form, link: form.link.trim(), leadKey }).finally(() => {
       working.current = false;
       setBusy(false);
     });
     if (result.kind === 'invalid') return refuse(result.problem);
     if (result.kind === 'not-saved') return refuse(t.notSaved);
-    setForm(EMPTY_FORM);
-    onCreated(result.folder, form.company.trim());
+    setForm(opened);
+    onCreated(result.folder, form.company.trim(), result.lead);
   };
 
   return (
@@ -384,6 +484,14 @@ function NewApplication({ onCancel, onCreated }: { onCancel: () => void; onCreat
         </h1>
         <p className="mt-1 max-w-[68ch] text-ink-2 type-body">{f.body}</p>
       </header>
+      {tie && (
+        <div className="flex max-w-[68ch] flex-col gap-1 px-2">
+          {lead && <p className="type-body">{t.fromLead.from(lead.company)}</p>}
+          <p role="status" className={cx('type-small', tie === 'tied' && 'text-ink-2')}>
+            {t.fromLead[tie]}
+          </p>
+        </div>
+      )}
       <Card as="div" className="flex flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField label={f.company} required value={form.company} onChange={(company) => setForm({ ...form, company })} error={shown.company ?? undefined} autoComplete="off" />
@@ -444,7 +552,7 @@ function NewApplication({ onCancel, onCreated }: { onCancel: () => void; onCreat
               // Read before the ask: the event's target is gone once the handler has awaited.
               const origin = event.currentTarget;
               if (typed && !(await askLeave(f.leave, origin, 'discard'))) return;
-              setForm(EMPTY_FORM);
+              setForm(opened);
               onCancel();
             }}
           >

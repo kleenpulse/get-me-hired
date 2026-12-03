@@ -1392,6 +1392,23 @@ export const strings = {
         `${plural(count, 'requirement is', 'requirements are')} no longer in the post as written, so ${count === 1 ? 'its' : 'their'} skills are not shown. Check ${count === 1 ? 'it' : 'them'} in the brief.`,
     },
     created: (company: string) => `Started an application for ${company}.`,
+    fromLead: {
+      eyebrow: 'Leads with no application yet',
+      intro: 'Start an application from a lead you found. The lead itself is not changed.',
+      start: 'Start an application',
+      startFor: (company: string) => `Start an application for ${company}`,
+      found: (date: string) => `Found ${date}`,
+      showAll: (count: number) => `Show all ${count}`,
+      from: (company: string) => `Started from your lead ${company}. The lead is not changed. A lead holds no job post, so paste the post below.`,
+      tied: 'This application will be tied to that lead. If you later delete a person from the lead, their name is taken out of this post too, unless it is the company’s name.',
+      untiedCompany:
+        'You changed the company, so this application will not be tied to the lead. If you later delete a person from the lead, their name will stay in this post.',
+      untiedNoLink:
+        'This lead has no link the app can tie an application to. If you later delete a person from the lead, their name will stay in this post.',
+      gone: 'This lead is no longer here, so the application will not be tied to it.',
+      createdUntied: (company: string) => `Started an application for ${company}. It is not tied to the lead.`,
+      createdGone: (company: string) => `Started an application for ${company}. The lead was no longer here, so it is not tied to it.`,
+    },
     moved: (status: string) => `Moved to ${status}.`,
     nextAction: {
       title: 'Next action',
