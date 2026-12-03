@@ -66,7 +66,8 @@ import { anySourceOn, huntSources } from './sources';
 import { needsRekey, TabSync, type RecordOutcome, type WriteOutcome } from './tab-sync';
 import { applyInMemory, editInMemory } from './memory-records';
 import { postingErasure } from './erase';
-import { loadApplicationRecord, loadApplicationRecords, loadSavedState, saveRecordEdits, type ApplicationRecord, type RecordChange } from './storage';
+import { allowAgainIn, putBack, removeIfSaid, removeSentence, reservedFolders, type Removal, type RemoveTarget } from './application-remove';
+import { loadApplicationRecord, loadApplicationRecords, loadFolderHandle, loadSavedState, saveRecordEdits, type ApplicationRecord, type RecordChange } from './storage';
 import {
   applicationFolder,
   moveApplication as moveApplicationRow,
@@ -84,6 +85,8 @@ import type { EditResult } from '@/core/bank-edit';
 
 /** What a commit did: written, kept in memory (saving is off), or not saved. */
 type CommitOutcome = WriteOutcome | 'memory';
+/** Whether a folder is linked, for a sentence that names its files (FR-19.8). False when storage can't be read. */
+const folderLinked = async (): Promise<boolean> => (await loadFolderHandle().catch(() => null)) != null;
 type FoundVia = ApplicationRow['found_via'];
 import type { SettleResult } from './bank-screen';
 import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
@@ -207,6 +210,24 @@ interface Actions {
    * only. `day` is the saved date when it was saved.
    */
   setNextAction: (folder: string, day: string) => Promise<{ kind: 'ok'; day: string } | { kind: 'refused'; reason: string }>;
+  /**
+   * The confirm's sentence for removing this application now (FR-19.8, application-remove.ts): what goes, what
+   * stays, and whether a file can bring it back. Null when the entry at that place is no longer the one shown.
+   */
+  removalSentence: (target: RemoveTarget) => Promise<string | null>;
+  /**
+   * Removes an application from this browser (FR-19.8), only while its confirm sentence is still `shown`: the
+   * sentence is worked out again from the newest data in the same step as the change. The row goes, and with
+   * the last row on a folder name the app made, its record in the same save and its name onto the list of
+   * removed applications. No file is touched. "changed" carries the sentence to ask again with; "gone" means
+   * the entry is no longer the one shown, and nothing was removed.
+   */
+  removeApplication: (
+    target: RemoveTarget,
+    shown: string,
+  ) => Promise<{ kind: 'ok'; listed: boolean } | { kind: 'changed'; sentence: string } | { kind: 'gone' } | { kind: 'not-saved' }>;
+  /** Takes a name off the list of removed applications, so a file can bring that application back (FR-19.8). False when it wasn't saved. */
+  allowApplicationAgain: (folder: string) => Promise<boolean>;
   /** What is saved, rows and posts from one read, for a save to the linked folder (FRD D24). With saving off, what is in memory. */
   savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[] }>;
   /**
@@ -1206,7 +1227,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const outcome = await commit(
           (current) => {
             const rows = current.applications ?? [];
-            folder = applicationFolder(today, input.company, input.role, [...rows.map((application) => application.row.folder), ...records]);
+            // A removed application's name stays taken, allowed again or not: a file may still hold it (FR-19.8).
+            folder = applicationFolder(today, input.company, input.role, [...rows.map((application) => application.row.folder), ...records, ...reservedFolders(current)]);
             // The lead as it is now: one that left since the form opened ties nothing. Only read, never changed.
             const lead = input.leadKey === undefined ? null : (current.leads.find((known) => known.key === input.leadKey && !known.sample) ?? null);
             const row = newApplicationRow({ createdOn: today, company: input.company, role: input.role, postingUrl: made.posting.link, foundVia: input.foundVia, folder, lead });
@@ -1252,6 +1274,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (holder.result.kind !== 'ok') return holder.result;
         if (outcome !== 'saved' && outcome !== 'memory') return { kind: 'refused', reason: strings.applications.notSaved };
         return { kind: 'ok', day: holder.result.row.next_action_on };
+      },
+
+      removalSentence: async (target) => removeSentence(latest.current.applications ?? [], target, await folderLinked()),
+
+      removeApplication: async (target, shown) => {
+        const linked = await folderLinked();
+        type Result = Awaited<ReturnType<Actions['removeApplication']>>;
+        const holder: { result: Result; removal: Removal | null } = { result: { kind: 'gone' }, removal: null };
+        const outcome = await commit(
+          (current) => {
+            // The sentence the user said yes to must still be the one for the newest data, in this same step.
+            const said = removeIfSaid(current, target, linked, shown);
+            holder.removal = said.kind === 'ok' ? said.removal : null;
+            holder.result = said.kind === 'ok' ? { kind: 'ok', listed: said.removal.kind === 'listed' } : said;
+            return said.kind === 'ok' ? said.removal.data : current;
+          },
+          // The record goes in the data's transaction, so a refused save deletes nothing.
+          () => (holder.removal && holder.removal.records.length > 0 ? { remove: holder.removal.records } : undefined),
+        );
+        const removal = holder.removal;
+        if (!removal || outcome === 'saved' || outcome === 'memory') return holder.result;
+        // Not written, and this tab's copy was not replaced by another tab's: storage still holds the row and its
+        // record, so the row goes back on screen and its name off the list.
+        if (outcome === 'failed' || outcome === 'newer') setData((current) => putBack(current, removal));
+        return { kind: 'not-saved' };
+      },
+
+      allowApplicationAgain: async (folder) => {
+        const outcome = await commit((current) => allowAgainIn(current, folder));
+        return outcome === 'saved' || outcome === 'memory';
       },
 
       savedSnapshot: async () => {

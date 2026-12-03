@@ -193,6 +193,12 @@ export interface RecordChange {
   replace?: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number }[];
   /** A change to every stored record, made inside the transaction (erasure). Null leaves a record as it is. */
   each?: (record: ApplicationRecord) => RecordPatch | null;
+  /**
+   * Records deleted, by folder: an application the user removed (FR-19.8). Only this browser's own store is
+   * touched, never a file. A folder with no record is no error. Deleted before `each` runs, and whatever the
+   * record's `writtenAt` is: the user removed the application, a brief saved a moment ago included.
+   */
+  remove?: string[];
 }
 
 /**
@@ -203,7 +209,8 @@ export interface RecordChange {
  * nothing is written and it rejects with `StaleDataError`.
  *
  * Records in `change` are written in the same transaction, each counting its
- * `writtenAt` up. The data is written last, stamped with the format version its
+ * `writtenAt` up, and the records it removes are deleted there too, so a
+ * refused save deletes nothing. The data is written last, stamped with the format version its
  * contents need, records included (FRD D24).
  */
 export async function saveData(data: AppData, base: number, change: RecordChange = {}): Promise<number> {
@@ -240,6 +247,12 @@ export async function saveData(data: AppData, base: number, change: RecordChange
             store.put({ folder, posting, ...(brief ? { brief } : {}), writtenAt } satisfies ApplicationRecord, recordKey(folder));
             done();
           };
+        });
+      }
+      for (const folder of change.remove ?? []) {
+        steps.push((done) => {
+          const gone = store.delete(recordKey(folder));
+          gone.onsuccess = () => done();
         });
       }
       const each = change.each;

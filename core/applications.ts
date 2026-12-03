@@ -191,6 +191,17 @@ export function notesFolders(rows: readonly Pick<ApplicationRow, 'folder'>[]): S
   return new Set([...count].filter(([folder, named]) => named === 1 && isApplicationFolder(folder)).map(([folder]) => folder));
 }
 
+/**
+ * A list of folder names as kept for removed applications (FR-19.8, FRD §11.3):
+ * from any value, only the strings that are names the app makes, each once,
+ * sorted. Anything else in the value is left out, so a file can't put a name
+ * on the list that could never be an application's.
+ */
+export function folderNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((name): name is string => typeof name === 'string' && isApplicationFolder(name)))].sort();
+}
+
 export type MoveResult = { kind: 'ok'; row: ApplicationRow } | { kind: 'refused'; reason: string };
 
 /**

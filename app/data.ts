@@ -1,7 +1,7 @@
 // What the app keeps in the browser. Keys are never part of this (FRD §11.1).
 
 import type { Bank } from '@/core/bank';
-import type { ApplicationReview } from '@/core/applications';
+import { folderNames, type ApplicationReview } from '@/core/applications';
 import type { StoredApplication } from '@/core/application-scrub';
 import type { BlockEntry } from '@/core/block';
 import type { SpendRecord } from '@/core/budget';
@@ -26,11 +26,13 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  *      of the report would come back.
  *   5: an application that holds the user's notes (FR-19.7, FRD D24). An app that reads only 4 would lose
  *      them: an import there replaces the whole entry, and its Save would write get-me-hired.json without them.
- * A backup's format_version is 1 or 2, or 5 when it holds application notes, so that an app that reads only 4
- * refuses the file and never writes over it. A file never says 3 or 4: bank.json carries its own version, and a
- * deleted report needs none (FRD §11.4).
+ *   6: a list of removed applications (FR-19.8, FRD D24). An app that reads only 5 would bring a removed
+ *      application back from a file, and its Save would write get-me-hired.json without the list.
+ * A backup's format_version is 1 or 2, or 5 when it holds application notes, or 6 when it holds the list of
+ * removed applications, so that an app that reads less refuses the file and never writes over it. A file never
+ * says 3 or 4: bank.json carries its own version, and a deleted report needs none (FRD §11.4).
  */
-export const FORMAT_VERSION = 5;
+export const FORMAT_VERSION = 6;
 /** A report's file name in `runs/`: `YYYY-MM-DD.md`, or `-2`, `-3` for later hunts that day (FRD §11.1). */
 export const REPORT_FILE_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 export const DEFAULT_DAILY_TARGET = 20;
@@ -162,6 +164,19 @@ export interface AppData {
    */
   applications?: AppApplication[];
   /**
+   * The folder names of applications the user removed (FR-19.8), sorted, there only when not empty. A row, a
+   * post or a brief under one of these names is left out when a backup or the linked folder is brought in, and
+   * the name is never given to a new application. No name here is the folder of a row or a record held here.
+   */
+  removedApplications?: string[];
+  /**
+   * Names the user took off that list again (FR-19.8), sorted, there only when not empty. Only in this browser:
+   * never in a file or a backup, and no part of the format version. A file's own list can't put such a name
+   * back on the list here, so the file's application can come in; the name leaves once it has. It shares no
+   * name with `removedApplications`, and it stays taken for new applications too.
+   */
+  allowedAgain?: string[];
+  /**
    * In this tab's memory only, never saved: which read of the data this copy was
    * built on (tab-sync.ts), so a copy built before another tab's data was read in
    * can't be written over it.
@@ -187,9 +202,16 @@ export interface AppApplication extends StoredApplication {
  * refuses data it would be blind to, and data with nothing new stays as it
  * was. When the last CV data goes, nothing is left that a version 1 app can't
  * read, so 1 is right again. The same holds for 5: when the last note is
- * cleared, the data needs it no longer.
+ * cleared, the data needs it no longer. And for 6: when the last removed
+ * application is allowed again, the list is empty and nothing needs 6.
+ * `allowedAgain` is no part of this: it never leaves the browser.
  */
-export function formatVersionFor(data: Pick<AppData, 'bank' | 'applications'> & { runs?: readonly RunRecord[] }, hasRecords = false): number {
+export function formatVersionFor(
+  data: Pick<AppData, 'bank' | 'applications'> & { runs?: readonly RunRecord[]; removedApplications?: readonly string[] },
+  hasRecords = false,
+): number {
+  // An app that reads only 5 would bring a removed application back, and save the folder's file without the list.
+  if ((data.removedApplications?.length ?? 0) > 0) return 6;
   // An app that reads only 4 would replace the whole entry on an import, and save the folder's file without the notes.
   if (data.applications?.some((application) => application.notes)) return 5;
   // An app that reads only 3 would write the run without its report's name, so the folder's copy would come back.
@@ -242,9 +264,15 @@ export function addExtraSpend(data: AppData, record: SpendRecord): AppData {
 /** Fills in parts that data saved by an earlier build of the app doesn't have yet. */
 export function withDefaults(saved: AppData): AppData {
   const fresh = emptyData();
+  // The two lists of folder names (FR-19.8): only names the app makes, and a key only for a list that holds one.
+  const { removedApplications: _removed, allowedAgain: _allowed, ...rest } = saved;
+  const removed = folderNames(saved.removedApplications);
+  const allowed = folderNames(saved.allowedAgain).filter((name) => !removed.includes(name));
   return {
     ...fresh,
-    ...saved,
+    ...rest,
+    ...(removed.length > 0 ? { removedApplications: removed } : {}),
+    ...(allowed.length > 0 ? { allowedAgain: allowed } : {}),
     profile: saved.profile ? { ...emptyProfile(), ...saved.profile } : null,
     doNotContact: Array.isArray(saved.doNotContact) ? saved.doNotContact : [],
     huntInProgress: isHuntCheckpoint(saved.huntInProgress) ? saved.huntInProgress : null,

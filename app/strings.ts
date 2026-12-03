@@ -1176,6 +1176,9 @@ export const strings = {
       reviewDone: (count: number) => `${plural(count, 'row needs', 'rows need')} a look: see the notes on those leads.`,
       // Notes that came in for applications already here (FR-19.7), so a file that brought only notes is not "nothing new".
       notesTaken: (count: number) => `Notes came in for ${plural(count, 'application', 'applications')} you already had.`,
+      // Applications a file holds under a name on the list of removed applications (FR-19.8): left out, and said by name.
+      removedLeftOut: (names: readonly string[]) =>
+        `${plural(names.length, 'application was', 'applications were')} left out, because ${names.length === 1 ? 'its name is' : 'their names are'} on your list of removed applications (${names.join(', ')}). The app matches by folder name, so check ${names.length === 1 ? 'it isn’t another application' : 'they aren’t other applications'}. To bring ${names.length === 1 ? 'it' : 'them'} in, allow ${names.length === 1 ? 'it' : 'them'} again under Removed in Applications, then bring the file in again. Nothing in the file is changed.`,
       // What the app changed in the user's own judgement while bringing files in (FRD D24): always said.
       judgedChanged: (reset: number, marked: number) =>
         [
@@ -1444,6 +1447,35 @@ export const strings = {
     },
     gone: 'This application is no longer here.',
     notSaved: 'Nothing was saved: another tab saved changes at the same moment. Try again.',
+    // Removing an application (FR-19.8). The confirm's sentences say what goes, what stays, and whether a file can bring it back.
+    remove: {
+      title: 'Remove this application',
+      help: 'Removing deletes it from this browser for good. To keep it and stop working on it, move it to Skipped or Withdrawn instead.',
+      action: 'Remove',
+      confirmTitle: (company: string, role: string) => `Remove ${company}, ${role}?`,
+      confirm: 'Remove',
+      listed: (folder: string) =>
+        `This deletes the application, its saved job post, its brief and any notes you wrote on it from this browser. It can’t be undone. The app keeps its name, ${folder}, on a list of removed applications, so a backup that still holds it won’t bring it back unless you allow it again.`,
+      listedLinked: (folder: string, notes: boolean) =>
+        `This deletes the application, its saved job post, its brief and any notes you wrote on it from this browser. It can’t be undone. The files in your linked folder are not changed: its row in applications.csv and the files in applications/${folder} stay there. The app keeps the name on a list of removed applications, so it won’t read them back in unless you allow it again.${notes ? ' Your notes on it leave get-me-hired.json at the next Save.' : ''}`,
+      unlisted:
+        'This deletes the row from this browser. It can’t be undone here. Its folder name is not one the app made, so the app can’t put it on the list of removed applications: a backup or a linked folder that still holds the row will bring it back.',
+      shared: (notes: boolean) =>
+        `This deletes only this row from this browser${notes ? ', with your notes on it' : ''}. It can’t be undone here. Another application here has the same folder name, so the saved job post and brief stay with that one, and the app can’t put the name on the list of removed applications: a backup or a linked folder that still holds this row may bring it back.`,
+      done: (company: string, role: string) => `Removed ${company}, ${role}.`,
+      doneListed: (company: string, role: string) => `Removed ${company}, ${role}. Its name is under Removed below, where you can allow it again.`,
+      changed: 'This application changed while you were deciding, so nothing was removed. Look at it again, then try once more.',
+      notSaved: 'Nothing was removed: another tab saved changes at the same moment, or this browser couldn’t save. Try again.',
+    },
+    // The list of removed applications, by folder name, with the way back (FR-19.8).
+    removed: {
+      title: (count: number) => `Removed: ${count}`,
+      body: 'You removed these applications. A backup or your linked folder won’t bring them back. Allow one again and it comes back the next time you bring in a file that still holds it. Nothing comes back on its own.',
+      allow: 'Allow again',
+      allowLabel: (name: string) => `Allow ${name} again`,
+      allowed: (name: string) => `${name} is allowed again. It comes back when you bring in a backup, or read or save to your linked folder, if the file still holds it.`,
+      notSaved: 'Nothing was changed: another tab saved changes at the same moment, or this browser couldn’t save. Try again.',
+    },
   },
   bank: {
     title: 'Fact bank',
