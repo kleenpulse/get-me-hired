@@ -14,7 +14,7 @@ import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFo
 import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, saveFolderBase, saveFolderHandle } from '../storage';
 import { baseAfterRead } from '../folder-sync';
 import { saveToLinkedFolder } from '../folder-save';
-import { importCheckFirst, importMessage } from '../folder-message';
+import { checkFirst, importMessage } from '../folder-message';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -200,7 +200,7 @@ function ImportConfirm({
     ref.current?.close();
     if (!summary.saved) return onDone({ tone: 'failure', text: b.notSaved });
     await afterSaved?.(pending).catch(() => {});
-    onDone({ tone: importCheckFirst(summary) ? 'warning' : 'info', text: importMessage(summary) });
+    onDone({ tone: checkFirst(summary) ? 'warning' : 'info', text: importMessage(summary) });
   };
 
   return (
