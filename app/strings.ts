@@ -1481,6 +1481,33 @@ export const strings = {
           : `${name} is allowed again. It comes back when you bring in a backup that still holds it.`,
       notSaved: 'Nothing was changed: another tab saved changes at the same moment, or this browser couldn’t save. Try again.',
     },
+    // The board view (FR-19.3): open applications by status, moved by §8.4's rules only, each move undone for 10 seconds.
+    board: {
+      viewLabel: 'Show as',
+      views: { list: 'List', board: 'Board' },
+      intro: 'Open applications by status. Move one with its “Move to” menu, or drag it to a column it can move to.',
+      // Under 768px nothing can be dragged, so the line doesn't offer it.
+      introMenuOnly: 'Open applications by status. Move one with its “Move to” menu.',
+      count: (count: number) => plural(count, 'application', 'applications'),
+      emptyColumn: 'Nothing here.',
+      moveTo: 'Move to',
+      moveToFor: (name: string) => `Move ${name} to`,
+      moved: (name: string, status: string) => `${name} moved to ${status}.`,
+      leftBoard: 'It is closed now, so it left the board. It is in the list.',
+      undo: 'Undo',
+      dismiss: 'Dismiss',
+      undone: (name: string, status: string) => `${name} is back in ${status}.`,
+      cantUndo: (name: string) => `Can’t undo: ${name} changed since.`,
+      offBoard: (closed: number, unknown: number) =>
+        [
+          closed > 0 ? `${plural(closed, 'closed application is', 'closed applications are')} not on the board.` : '',
+          unknown > 0 ? `${plural(unknown, 'application has', 'applications have')} a status the app doesn’t know, so ${unknown === 1 ? 'it has' : 'they have'} no column.` : '',
+          closed + unknown === 1 ? 'It is in the list.' : 'They are in the list.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      shared: 'Another application has the same folder name, so this one can’t be opened or moved from the board.',
+    },
   },
   bank: {
     title: 'Fact bank',

@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APPLICATION_MOVES,
+  APPLICATION_STATUSES,
   APPLICATIONS_CSV_HEADER,
   applicationFolder,
   applicationLeadKey,
   duplicateWarnings,
   hasBadDate,
+  MOVE_CELLS,
   moveApplication,
+  moveRecord,
   nextAction,
   noReplySuggestions,
   parseApplicationsCsv,
   setNextAction,
+  undoMove,
   writeApplicationsCsv,
   type ApplicationReview,
   type ApplicationRow,
@@ -288,5 +293,95 @@ describe('the next-action date (FR-19.7)', () => {
       const marked = parsed.ok && parsed.applications[0]?.needsReview.includes('bad-date');
       expect(marked).toBe(nextAction(row({ next_action_on: value }), TODAY).kind === 'odd');
     }
+  });
+});
+
+describe('undoing a move (§8.5): the inverse of the last move, guarded on the row as it is now', () => {
+  const DAY = '2026-12-03';
+  const bytes = (rows: ApplicationRow[]) => writeApplicationsCsv(rows.map((entry) => ({ row: entry, extraFields: [] })));
+  const moved = (from: ApplicationRow, to: (typeof APPLICATION_STATUSES)[number]) => {
+    const result = moveApplication(from, to, DAY);
+    if (result.kind !== 'ok') throw new Error(result.reason);
+    return { after: result.row, record: moveRecord(from, result.row) };
+  };
+
+  it('a move writes only the four move cells, for every move §8.4 allows', () => {
+    for (const status of APPLICATION_STATUSES) {
+      for (const to of APPLICATION_MOVES[status]) {
+        // With and without a sent date and an outcome already there, so both branches of each cell are seen.
+        for (const start of [row({ status }), row({ status, applied_on: '2026-11-25', outcome: 'reply', outcome_on: '2026-11-28' })]) {
+          const { after } = moved(start, to);
+          for (const column of APPLICATIONS_CSV_HEADER) {
+            if (!(MOVE_CELLS as readonly string[]).includes(column)) expect(after[column]).toBe(start[column]);
+          }
+        }
+      }
+    }
+  });
+
+  it('move then undo gives the row back byte for byte, for every move §8.4 allows', () => {
+    let count = 0;
+    for (const status of APPLICATION_STATUSES) {
+      for (const to of APPLICATION_MOVES[status]) {
+        for (const start of [row({ status }), row({ status, applied_on: '2026-11-25', outcome: 'reply', outcome_on: '2026-11-28', next_action_on: '2026-12-20' })]) {
+          const { after, record } = moved(start, to);
+          const back = undoMove(after, record);
+          expect(back).not.toBeNull();
+          expect(bytes([back!])).toBe(bytes([start]));
+          count += 1;
+        }
+      }
+    }
+    // 2 + 2 + 5 + 3 + 3 + 0 + 0 + 0 + 0 + 1 moves in §8.4's table, each from two starting rows.
+    expect(count).toBe(32);
+  });
+
+  it('takes off a sent date the move set, and keeps one that was there before it', () => {
+    const fresh = moved(row({ status: 'ready' }), 'applied');
+    expect(fresh.after.applied_on).toBe(DAY);
+    expect(undoMove(fresh.after, fresh.record)).toMatchObject({ status: 'ready', applied_on: '' });
+    const kept = moved(row({ status: 'ready', applied_on: '2026-11-25' }), 'applied');
+    expect(undoMove(kept.after, kept.record)).toMatchObject({ status: 'ready', applied_on: '2026-11-25' });
+  });
+
+  it('takes back an outcome the move recorded, and never one recorded before it', () => {
+    const first = moved(row({ status: 'applied', applied_on: '2026-11-25' }), 'reply');
+    expect(first.after).toMatchObject({ outcome: 'reply', outcome_on: DAY });
+    expect(undoMove(first.after, first.record)).toMatchObject({ status: 'applied', outcome: '', outcome_on: '' });
+    const later = moved(row({ status: 'reply', applied_on: '2026-11-25', outcome: 'reply', outcome_on: '2026-11-28' }), 'interview');
+    expect(undoMove(later.after, later.record)).toMatchObject({ status: 'reply', outcome: 'reply', outcome_on: '2026-11-28' });
+  });
+
+  it('keeps every other cell as it is now: a next-action date set since the move stays', () => {
+    const { after, record } = moved(row({ status: 'ready' }), 'applied');
+    const since = { ...after, next_action_on: '2026-12-20', posting_url: 'https://boards.example/acme/jobs/999' };
+    const back = undoMove(since, record);
+    expect(back).toMatchObject({ status: 'ready', applied_on: '', next_action_on: '2026-12-20', posting_url: 'https://boards.example/acme/jobs/999' });
+    // The row passed in is not changed.
+    expect(since.status).toBe('applied');
+  });
+
+  it('refuses once the row moved again, and once any of the four cells was changed', () => {
+    const { after, record } = moved(row({ status: 'ready' }), 'applied');
+    const again = moveApplication(after, 'reply', DAY);
+    expect(again.kind === 'ok' && undoMove(again.row, record)).toBeNull();
+    for (const cell of MOVE_CELLS) expect(undoMove({ ...after, [cell]: `${after[cell]}x` }, record)).toBeNull();
+    // Moved away and back to the same status by hand is still "as the move left it" only when all four cells agree.
+    expect(undoMove({ ...after, applied_on: '2026-12-01' }, record)).toBeNull();
+  });
+
+  it('refuses another row: a different folder, or another application that now sits on the same folder', () => {
+    const { after, record } = moved(row({ status: 'ready' }), 'applied');
+    expect(undoMove({ ...after, folder: '2026-11-20-acme-frontend-engineer-2' }, record)).toBeNull();
+    expect(undoMove({ ...after, company: 'Birch' }, record)).toBeNull();
+    expect(undoMove({ ...after, role: 'Designer' }, record)).toBeNull();
+    expect(undoMove({ ...after, created_on: '2026-11-21' }, record)).toBeNull();
+  });
+
+  it('takes nothing from a record but the four cells', () => {
+    const { after, record } = moved(row({ status: 'ready' }), 'applied');
+    const loud = { ...record, before: { ...record.before, company: 'Mallory', folder: '../x' } as typeof record.before };
+    const back = undoMove(after, loud);
+    expect(back).toMatchObject({ company: 'Acme', folder: '2026-11-20-acme-frontend-engineer', status: 'ready' });
   });
 });

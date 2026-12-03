@@ -227,6 +227,46 @@ export function moveApplication(row: ApplicationRow, to: ApplicationStatus, toda
   return { kind: 'ok', row: next };
 }
 
+/** The cells a move writes (moveApplication). Nothing else of a row changes with a move. */
+export const MOVE_CELLS = ['status', 'applied_on', 'outcome', 'outcome_on'] as const satisfies readonly ApplicationColumn[];
+export type MoveCells = Pick<ApplicationRow, (typeof MOVE_CELLS)[number]>;
+
+/**
+ * One move the user made, kept for a short while so it can be undone (§8.5): which row it was (its folder
+ * and the cells that say which application it is), and the four cells a move writes, before and after.
+ */
+export interface MoveRecord {
+  folder: string;
+  created_on: string;
+  company: string;
+  role: string;
+  before: MoveCells;
+  after: MoveCells;
+}
+
+const moveCells = (row: ApplicationRow): MoveCells => ({ status: row.status, applied_on: row.applied_on, outcome: row.outcome, outcome_on: row.outcome_on });
+
+/** The record of a move: the row before it and the row moveApplication gave. */
+export function moveRecord(before: ApplicationRow, after: ApplicationRow): MoveRecord {
+  return { folder: before.folder, created_on: before.created_on, company: before.company, role: before.role, before: moveCells(before), after: moveCells(after) };
+}
+
+/**
+ * Undoes one move (§8.5): the inverse of the user's last move on this row, not a move of §8.4's table. It is
+ * guarded on the row as it is now: only while this is the row the move was made on, and its four move cells
+ * are still what that move left, they go back to what they were before it. So a sent date the move set comes
+ * off, and one that was there before stays. Every other cell keeps what it holds now (a next-action date set
+ * in the meantime is kept). Null when the row has moved again or been changed since, so Undo can say it
+ * can't. The row passed in is not changed.
+ */
+export function undoMove(row: ApplicationRow, record: MoveRecord): ApplicationRow | null {
+  if (row.folder !== record.folder || row.created_on !== record.created_on || row.company !== record.company || row.role !== record.role) return null;
+  if (MOVE_CELLS.some((cell) => row[cell] !== record.after[cell])) return null;
+  const back: ApplicationRow = { ...row };
+  for (const cell of MOVE_CELLS) back[cell] = record.before[cell];
+  return back;
+}
+
 export type NextActionResult = { kind: 'ok'; row: ApplicationRow; needsReview: ApplicationReview[] } | { kind: 'refused'; reason: string };
 
 /**
