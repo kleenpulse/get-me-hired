@@ -37,7 +37,7 @@ describe('the words after a Save to the folder (FIX 1)', () => {
 });
 
 describe('what bringing files in changed in your own judgement (FRD D24)', () => {
-  const apps = (reset: number, marked: number) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset, marked });
+  const apps = (reset: number, marked: number, notesTaken = 0) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset, marked, notesTaken });
   const summary = (reset: number, marked: number, reportsKeptAway: string[] = []): MergeSummary => ({ added: 0, alreadyHere: 0, profile: 'none', runsAdded: 0, reportsKeptAway, needsReview: 0, blocked: 0, bank: 'same', applications: apps(reset, marked) });
   const ONE_RESET = 'How well a fact backs a requirement went back to “not decided” in 1 place: the fact is gone, its words changed, or the files came without a fact bank. Check it in Applications.';
   const TWO_RESET = 'How well a fact backs a requirement went back to “not decided” in 2 places: the fact is gone, its words changed, or the files came without a fact bank. Check them in Applications.';
@@ -69,6 +69,18 @@ describe('what bringing files in changed in your own judgement (FRD D24)', () =>
     expect(folderSaveWithMerge(outcome({}), '2026-11-30', { applications: apps(2, 0), reportsKeptAway: [] })).toBe(`Your folder already has everything here. Nothing was changed. ${TWO_RESET}`);
     expect(folderSaveWithMerge(outcome({ wrote: 1 }), '2026-11-30', { applications: apps(0, 1), reportsKeptAway: [] })).toMatch(new RegExp(`^Saved 1 file to your folder\..* ${ONE_MARKED}$`));
     expect(folderSaveWithMerge(outcome({}), '2026-11-30', null)).toBe('Your folder already has everything here. Nothing was changed.');
+  });
+
+  it('says when notes came in for applications already here, after a Read and after a Save (FR-19.7)', () => {
+    const ONE_NOTED = 'Notes came in for 1 application you already had.';
+    const TWO_NOTED = 'Notes came in for 2 applications you already had.';
+    const noted = (count: number): MergeSummary => ({ ...summary(0, 0), applications: apps(0, 0, count) });
+    expect(importMessage(noted(0))).toBe('Added 0 leads and 0 reports.');
+    expect(importMessage(noted(1))).toBe(`Added 0 leads and 0 reports. ${ONE_NOTED}`);
+    expect(importMessage({ ...summary(1, 0), applications: apps(1, 0, 2) })).toBe(`Added 0 leads and 0 reports. ${TWO_NOTED} ${ONE_RESET}`);
+    // Notes coming in are no reason for a "check first" banner.
+    expect(checkFirst(noted(2))).toBe(false);
+    expect(folderSaveWithMerge(outcome({}), '2026-11-30', { applications: apps(0, 0, 1), reportsKeptAway: [] })).toBe(`Your folder already has everything here. Nothing was changed. ${ONE_NOTED}`);
   });
 
   // A report file left out because a deleted report here keeps its name (FRD D24): matched by name, so always said.

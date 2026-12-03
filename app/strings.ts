@@ -578,6 +578,8 @@ export const strings = {
         'Backups and reports you already downloaded are files on your computer. The app can’t change them.',
         'A later hunt may find this person again. To stop that, also add them to your do-not-contact list.',
       ],
+      // Shown after the first line above, only when some application holds notes (FR-19.7).
+      applicationNotes: 'Your notes on applications are kept as you wrote them too.',
       cancel: 'Cancel',
       deleteOnly: 'Delete',
       deleteAndBlock: 'Delete and don’t contact again',
@@ -1172,6 +1174,8 @@ export const strings = {
         damaged: 'The backup’s fact bank is damaged, so it wasn’t brought in. Everything else was.',
       },
       reviewDone: (count: number) => `${plural(count, 'row needs', 'rows need')} a look: see the notes on those leads.`,
+      // Notes that came in for applications already here (FR-19.7), so a file that brought only notes is not "nothing new".
+      notesTaken: (count: number) => `Notes came in for ${plural(count, 'application', 'applications')} you already had.`,
       // What the app changed in the user's own judgement while bringing files in (FRD D24): always said.
       judgedChanged: (reset: number, marked: number) =>
         [
@@ -1410,6 +1414,14 @@ export const strings = {
       createdGone: (company: string) => `Started an application for ${company}. The lead was no longer here, so it is not tied to it.`,
     },
     moved: (status: string) => `Moved to ${status}.`,
+    notes: {
+      title: 'Your notes',
+      help: 'Only for you. They’re never sent to your AI provider.',
+      left: (count: number) => `${count} characters left.`,
+      save: 'Save notes',
+      saved: 'Notes saved.',
+      closed: 'Notes are off for this application. Its folder name in the file is not one the app made, or another application has the same one.',
+    },
     nextAction: {
       title: 'Next action',
       intro: 'A day to come back to this application: to follow up, or to get ready for a call. Only you set it. Moving the application never changes it.',

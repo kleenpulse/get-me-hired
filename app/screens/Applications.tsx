@@ -47,15 +47,17 @@ import {
   leadsWithoutApplication,
   nextAction,
   noReplySuggestions,
+  notesFolders,
   tiedSourceUrl,
   type ApplicationRow,
   type ApplicationStatus,
 } from '@/core/applications';
 import { localDate } from '@/core/dates';
-import type { Lead } from '@/core/lead';
+import { cleanNotes, NOTES_MAX, type Lead } from '@/core/lead';
 import { webAddress } from '@/core/web-address';
 import type { AppApplication } from '../data';
 import { ageText, datedDay, freshness, roleText, shortDate } from '../format';
+import { createNotesSaver, type NotesSaver } from '../notes-saver';
 import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import type { ApplicationRecord } from '../storage';
@@ -160,6 +162,7 @@ export function Applications() {
     return (
       <OpenApplication
         application={application ?? null}
+        notesOpen={notesFolders(applications.map((known) => known.row)).has(view.folder)}
         number={index + 1}
         say={say}
         onBack={() => {
@@ -566,12 +569,15 @@ function NewApplication({
 
 function OpenApplication({
   application,
+  notesOpen,
   number,
   say,
   onBack,
   onMoved,
 }: {
   application: AppApplication | null;
+  /** Whether this application's folder can hold notes (notesFolders). */
+  notesOpen: boolean;
   number: number;
   say: React.ReactNode;
   onBack: () => void;
@@ -662,6 +668,7 @@ function OpenApplication({
         </Card>
       )}
       <NextActionCard row={row} onSaid={onMoved} />
+      <NotesCard key={row.folder} application={application} open={notesOpen} />
       <Card as="article" aria-labelledby="post-title" className="flex flex-col gap-3">
         <h2 id="post-title" className="type-card-title">
           {t.open.post}
@@ -685,6 +692,106 @@ function OpenApplication({
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * The user's own notes on an application (FR-19.7). Plain text in a text box, never shown as HTML or
+ * Markdown. Saved as a lead's notes are (notes-saver.ts): after a pause, when the box loses focus, when the
+ * page is hidden or closed, and when the card goes away. Only a real change is saved. They stay as written
+ * when a person is deleted, travel in backups by folder, and never go to a model. An application whose
+ * folder can't hold notes (notesFolders) says why, and shows notes it already holds as text.
+ */
+function NotesCard({ application, open }: { application: AppApplication; open: boolean }) {
+  const { actions } = useApp();
+  const n = t.notes;
+  const id = useId();
+  const held = application.notes ?? '';
+  const folder = application.row.folder;
+  const [text, setText] = useState(held);
+  const [saved, setSaved] = useState(false);
+  // What this box last saved, so a change made elsewhere (an import, another tab) shows here, and its own
+  // save never rewrites the box while you type (a trailing space would vanish).
+  const lastSaved = useRef(held);
+  const mounted = useRef(true);
+  const saver = useRef<NotesSaver | null>(null);
+  if (!saver.current) {
+    saver.current = createNotesSaver(
+      (notes) => {
+        lastSaved.current = notes;
+        actions.setApplicationNotes(folder, notes);
+        if (mounted.current) setSaved(true);
+      },
+      held,
+      { set: (run, ms) => window.setTimeout(run, ms), clear: (timer) => window.clearTimeout(timer) },
+      // The page is going away: write at once, there may be no render left to save in.
+      (notes) => {
+        lastSaved.current = notes;
+        actions.saveApplicationNotesNow(folder, notes);
+      },
+    );
+  }
+
+  useEffect(() => {
+    if (held === lastSaved.current) return;
+    lastSaved.current = held;
+    saver.current?.saved(held);
+    setText(held);
+  }, [held]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const onHide = () => saver.current?.flushNow();
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('pagehide', onHide);
+      saver.current?.dispose();
+    };
+  }, []);
+
+  const dirty = cleanNotes(text) !== held;
+  const save = () => saver.current?.flush();
+
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
+      <h2 id={`${id}-title`} className="type-card-title">
+        {n.title}
+      </h2>
+      {open ? (
+        <>
+          <textarea
+            name="application-notes"
+            rows={4}
+            maxLength={NOTES_MAX}
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value);
+              saver.current?.change(event.target.value);
+              setSaved(false);
+            }}
+            onBlur={save}
+            aria-labelledby={`${id}-title`}
+            aria-describedby={`${id}-help`}
+            className="min-h-24 w-full resize-y rounded-tile bg-card-nested px-4 py-3 text-foreground placeholder:text-ink-3 type-body"
+          />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
+              {n.help} {n.left(NOTES_MAX - text.length)}
+            </p>
+            {dirty && <Button onClick={save}>{n.save}</Button>}
+            <span role="status" className="text-ink-2 type-small">
+              {saved && !dirty ? n.saved : ''}
+            </span>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="max-w-[68ch] text-ink-2 type-small">{n.closed}</p>
+          {held && <p className="max-w-[68ch] whitespace-pre-wrap break-words type-body">{held}</p>}
+        </>
+      )}
+    </Card>
   );
 }
 

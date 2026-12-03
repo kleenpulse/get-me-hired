@@ -24,9 +24,13 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  *   4: a run whose report was deleted, by the user (FR-9.5) or by retention (FR-9.7), keeping its name
  *      (FRD D24). An app that reads only 3 would save it without its report's name, and the folder's copy
  *      of the report would come back.
- * A backup's format_version stays at most 2: its bank.json carries its own version (FRD §11.4).
+ *   5: an application that holds the user's notes (FR-19.7, FRD D24). An app that reads only 4 would lose
+ *      them: an import there replaces the whole entry, and its Save would write get-me-hired.json without them.
+ * A backup's format_version is 1 or 2, or 5 when it holds application notes, so that an app that reads only 4
+ * refuses the file and never writes over it. A file never says 3 or 4: bank.json carries its own version, and a
+ * deleted report needs none (FRD §11.4).
  */
-export const FORMAT_VERSION = 4;
+export const FORMAT_VERSION = 5;
 /** A report's file name in `runs/`: `YYYY-MM-DD.md`, or `-2`, `-3` for later hunts that day (FRD §11.1). */
 export const REPORT_FILE_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 export const DEFAULT_DAILY_TARGET = 20;
@@ -169,6 +173,11 @@ export interface AppData {
 export interface AppApplication extends StoredApplication {
   /** Empty for a row the app made. */
   needsReview: ApplicationReview[];
+  /**
+   * The user's own notes (FR-19.7): plain text, cleaned and capped by cleanNotes, kept as written when a person
+   * is deleted, and never sent to a model. The property is there only when the notes are not empty.
+   */
+  notes?: string;
 }
 
 /**
@@ -177,9 +186,12 @@ export interface AppApplication extends StoredApplication {
  * inside the save), else 1 (FRD D24). An app that reads only version 1 then
  * refuses data it would be blind to, and data with nothing new stays as it
  * was. When the last CV data goes, nothing is left that a version 1 app can't
- * read, so 1 is right again.
+ * read, so 1 is right again. The same holds for 5: when the last note is
+ * cleared, the data needs it no longer.
  */
 export function formatVersionFor(data: Pick<AppData, 'bank' | 'applications'> & { runs?: readonly RunRecord[] }, hasRecords = false): number {
+  // An app that reads only 4 would replace the whole entry on an import, and save the folder's file without the notes.
+  if (data.applications?.some((application) => application.notes)) return 5;
   // An app that reads only 3 would write the run without its report's name, so the folder's copy would come back.
   if (data.runs?.some((run) => run.reportDeleted)) return 4;
   // An app that reads only 2 reads the bank straight from storage, without readBank, so it would mint ids blind.

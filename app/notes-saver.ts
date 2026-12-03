@@ -1,9 +1,10 @@
-// Saves a lead's notes as they're typed (FR-6.7), so at most a moment of typing
+// Saves a lead's notes (FR-6.7), or an application's (FR-19.7), as they're typed, so at most a moment of typing
 // is ever at risk: after a short pause, when the box loses focus, when the page
 // is hidden or closed, and when the card goes away (another tab's data read in,
 // or a move to another screen). It saves only a real change, so mounting the
 // card twice in a row (React's dev check) saves nothing.
 
+import { notesFolders } from '@/core/applications';
 import { cleanNotes } from '@/core/lead';
 import type { AppData } from './data';
 
@@ -89,4 +90,24 @@ export function withNotes(data: AppData, key: string, notes: string): AppData {
     return { ...lead, notes: next };
   });
   return changed ? { ...data, leads } : data;
+}
+
+/**
+ * The data with one application's notes set (FR-19.7), found by folder, on the
+ * data as it is now. Nothing changes when the folder can't hold notes
+ * (notesFolders: a name the app makes, named by one row). Empty notes take the
+ * property away, so an entry with no notes is the object it was before notes.
+ */
+export function withApplicationNotes(data: AppData, folder: string, notes: string): AppData {
+  const held = data.applications ?? [];
+  if (!notesFolders(held.map((application) => application.row)).has(folder)) return data;
+  const next = cleanNotes(notes);
+  let changed = false;
+  const applications = held.map((application) => {
+    if (application.row.folder !== folder || (application.notes ?? '') === next) return application;
+    changed = true;
+    const { notes: _old, ...rest } = application;
+    return next ? { ...rest, notes: next } : rest;
+  });
+  return changed ? { ...data, applications } : data;
 }

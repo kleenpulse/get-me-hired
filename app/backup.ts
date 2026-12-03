@@ -28,7 +28,7 @@ import { looksLikeProfileMd, readProfileMd, writeProfileMd, type Profile } from 
 import { isProviderId } from '@/core/providers';
 import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/zip';
 import { mergedRetired, readBank, writeBank, type Bank } from '@/core/bank';
-import { isApplicationFolder, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
+import { isApplicationFolder, notesFolders, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief, type Brief } from '@/core/brief';
 import { bankRepair, repairedRecord } from './evidence-repair';
@@ -102,6 +102,35 @@ interface Extras {
   leads: Record<string, LeadExtras>;
   runs: RunExtras[];
   do_not_contact: string[];
+  /** The user's notes on applications, by folder (FRD §11.3). Written only when some application holds notes. */
+  applications?: Record<string, { notes: string }>;
+}
+
+/**
+ * The notes get-me-hired.json holds, by folder and sorted: only for a folder one row names (notesFolders), since
+ * the key could not tell two rows apart. Notes on any other entry stay in the browser and are not written.
+ */
+function notesByFolder(applications: readonly AppApplication[]): [string, { notes: string }][] {
+  const usable = notesFolders(applications.map((application) => application.row));
+  return applications
+    .flatMap((application): [string, { notes: string }][] => (application.notes && usable.has(application.row.folder) ? [[application.row.folder, { notes: application.notes }]] : []))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * The applications as read from a file, each with the notes the file's get-me-hired.json holds for its folder.
+ * Read whatever the file's version says. Anything that is not a string under a folder one row names is left out,
+ * and so is an entry no row names (FRD §11.3).
+ */
+function withFileNotes(applications: AppApplication[], held: unknown): AppApplication[] {
+  if (!isObject(held)) return applications;
+  const usable = notesFolders(applications.map((application) => application.row));
+  return applications.map((application) => {
+    const folder = application.row.folder;
+    const entry = usable.has(folder) ? held[folder] : null;
+    const notes = isObject(entry) && isString(entry.notes) ? cleanNotes(entry.notes) : '';
+    return notes ? { ...application, notes } : application;
+  });
 }
 
 const encoder = new TextEncoder();
@@ -114,7 +143,9 @@ const decoder = new TextDecoder();
  * every application record, one with no row included, since a backup that
  * leaves stored data out is not a backup. The format version is worked out
  * from what the backup holds (FRD D24), so a backup with no CV data is byte for
- * byte what it was before the CV half.
+ * byte what it was before the CV half. With notes on an application the file
+ * says 5 and carries them under `applications`; with none it is byte for byte
+ * what it was before notes (FRD §11.4).
  */
 export function backupFiles(data: AppData, records: readonly ApplicationRecord[] = []): ZipFile[] {
   const applications = data.applications ?? [];
@@ -122,9 +153,11 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
   const holdsCvData = data.bank != null || applications.length > 0 || postings.length > 0;
   const leads = data.leads.filter((lead) => !lead.sample);
   const runs = data.runs.filter((run) => !run.sample);
+  const notes = notesByFolder(applications);
   const extras: Extras = {
-    // Never 3: bank.json carries its own version, so an app that reads 2 refuses only the bank (FRD §11.4).
-    format_version: holdsCvData ? 2 : 1,
+    // Never 3 or 4: bank.json carries its own version, so an app that reads 2 refuses only the bank (FRD §11.4).
+    // 5 with notes, so an app that reads only 4 refuses the file and never writes over it without them.
+    format_version: notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
     app_version: APP_VERSION,
     settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: data.settings.sources, retention_days: data.settings.retentionDays },
     leads: Object.fromEntries(
@@ -160,6 +193,7 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
       ...(deletedReport(run) ? { report_deleted: true } : {}),
     })),
     do_not_contact: data.doNotContact.map(blockEntryText),
+    ...(notes.length > 0 ? { applications: Object.fromEntries(notes) } : {}),
   };
 
   const files: ZipFile[] = [];
@@ -415,6 +449,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
     const version = extras.format_version;
     if (typeof version !== 'number' || !Number.isInteger(version)) return { ok: false, problem: 'not-backup' };
     // A newer format is refused (FRD §11.4). Version 2 only adds bank.json, so version 1 needs no migrating.
+    // No file is written as 3 or 4; one that says so is read as 2. Notes are read whatever the number is.
     if (version > FORMAT_VERSION) return { ok: false, problem: 'newer' };
   }
 
@@ -453,6 +488,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
     else bankProblem = read.kind === 'newer' ? 'newer' : 'damaged';
   }
 
+  const cv = readApplications(applicationsText, postingFiles, briefFiles);
   return {
     ok: true,
     incoming: {
@@ -465,7 +501,8 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
       doNotContact: Array.isArray(extras.do_not_contact) ? extras.do_not_contact.flatMap((line) => readBlockLine(line, '') ?? []) : [],
       bank,
       bankProblem,
-      ...readApplications(applicationsText, postingFiles, briefFiles),
+      ...cv,
+      applications: withFileNotes(cv.applications, extras.applications),
     },
   };
 }
@@ -540,6 +577,8 @@ export interface ApplicationsMerge {
    * or holds as not for CVs, or, across a bank that came whole from elsewhere, a fact whose words differ there.
    */
   reset: number;
+  /** Applications already here, with no notes, that took the file's notes (FR-19.7). */
+  notesTaken: number;
 }
 
 const rowBytes = (application: Pick<AppApplication, 'row' | 'extraFields'>) => writeApplicationsCsv([application]);
@@ -561,6 +600,12 @@ type RecordState =
  * no post anywhere is refused. Rows whose folder can't be used, or that share
  * one, come in as they are, marked for review, with no files. Nothing this
  * browser holds is dropped.
+ *
+ * Notes follow the lead rule in every case that ends with an entry held here
+ * (FR-19.7): this browser's notes are kept when it has any, also when the user
+ * chose the backup's copy; the file's are taken only when this browser has
+ * none, and only for a folder one row names here (notesFolders). Notes are no
+ * part of "differs".
  */
 export function mergeApplications(
   current: readonly AppApplication[],
@@ -593,6 +638,18 @@ export function mergeApplications(
     refused: incoming.postingsRefused + incoming.briefsRefused + (incoming.applicationsDamaged ? 1 : 0),
     marked: 0,
     reset: 0,
+    notesTaken: 0,
+  };
+  // The folders one row names here, before anything comes in: the file's notes go only to such an entry, since
+  // with two rows on a folder here they could be either's. Notes an entry already holds stay whatever its folder.
+  const holdsNotes = notesFolders(current.map((application) => application.row));
+  /** The entry to hold for an application already here: the notes typed here, else the file's. */
+  const withNotesOf = (entry: AppApplication, mine: AppApplication, theirs: AppApplication): AppApplication => {
+    const notes = mine.notes || (holdsNotes.has(mine.row.folder) ? theirs.notes : '') || '';
+    if (!mine.notes && notes) summary.notesTaken += 1;
+    if ((entry.notes ?? '') === notes) return entry;
+    const { notes: _other, ...rest } = entry;
+    return notes ? { ...rest, notes } : rest;
   };
   const create: NonNullable<RecordChange['create']> = [];
   const replaceRecords: NonNullable<RecordChange['replace']> = [];
@@ -664,11 +721,13 @@ export function mergeApplications(
     const mine = applications[mineIndex];
     const sameRow = mine !== undefined && rowBytes(mine) === rowBytes(theirs);
     const sameRecord = record.state === 'none' || record.state === 'same' || record.state === 'refused';
+    const replaced = !(sameRow && sameRecord) && replace;
+    // Same, kept or replaced: the entry held here ends with this browser's notes, or the file's when it has none.
+    if (mine !== undefined) applications[mineIndex] = withNotesOf(replaced ? theirs : mine, mine, theirs);
     if (sameRow && sameRecord) summary.same += 1;
     else if (!replace) summary.kept += 1;
     else {
-      if (mineIndex === -1) applications.push(theirs);
-      else applications[mineIndex] = theirs;
+      if (mine === undefined) applications.push(theirs);
       if (record.state === 'differ') take(replaceRecords, record.record);
       else if (record.state === 'new') take(create, record.record);
       summary.replaced += 1;

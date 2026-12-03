@@ -55,6 +55,11 @@ export function judgedChangedMessage(applications: Pick<ApplicationsMerge, 'rese
   return b.judgedChanged(applications.reset, applications.marked);
 }
 
+/** The sentence on notes that came in for applications already here, whenever there are any (FR-19.7). */
+function notesTakenMessage(applications: Pick<ApplicationsMerge, 'notesTaken'>): string {
+  return applications.notesTaken > 0 ? b.notesTaken(applications.notesTaken) : '';
+}
+
 /** The words after a backup, or a folder Read, is brought in. */
 export function importMessage(summary: MergeSummary): string {
   return [
@@ -63,6 +68,7 @@ export function importMessage(summary: MergeSummary): string {
     b.profileDone[summary.profile],
     b.bankDone[summary.bank],
     b.applicationsDone(summary.applications),
+    notesTakenMessage(summary.applications),
     judgedChangedMessage(summary.applications),
     summary.needsReview > 0 ? b.reviewDone(summary.needsReview) : '',
   ]
@@ -72,5 +78,7 @@ export function importMessage(summary: MergeSummary): string {
 
 /** The words after a Save to the folder, with what bringing the folder in changed here, when it did. */
 export function folderSaveWithMerge(outcome: SaveOutcome, today: string, merged: Pick<MergeSummary, 'applications' | 'reportsKeptAway'> | null): string {
-  return [folderSaveMessage(outcome, today), merged ? keptAwayMessage(merged) : '', merged ? judgedChangedMessage(merged.applications) : ''].filter(Boolean).join(' ');
+  return [folderSaveMessage(outcome, today), merged ? keptAwayMessage(merged) : '', merged ? notesTakenMessage(merged.applications) : '', merged ? judgedChangedMessage(merged.applications) : '']
+    .filter(Boolean)
+    .join(' ');
 }

@@ -178,6 +178,19 @@ export function isApplicationFolder(name: string): boolean {
   return match !== null && name.length <= MAX_FOLDER_LENGTH && isDay(match[1] ?? '');
 }
 
+/**
+ * The folders whose application can hold notes (FR-19.7): a name the app makes,
+ * named by exactly one row. Notes are kept in get-me-hired.json by folder (FRD
+ * §11.3), so a name two rows share could not say whose they are. The rows are
+ * counted here, never read from a review mark: a file marks only the second row
+ * of a shared folder.
+ */
+export function notesFolders(rows: readonly Pick<ApplicationRow, 'folder'>[]): Set<string> {
+  const count = new Map<string, number>();
+  for (const { folder } of rows) count.set(folder, (count.get(folder) ?? 0) + 1);
+  return new Set([...count].filter(([folder, named]) => named === 1 && isApplicationFolder(folder)).map(([folder]) => folder));
+}
+
 export type MoveResult = { kind: 'ok'; row: ApplicationRow } | { kind: 'refused'; reason: string };
 
 /**
