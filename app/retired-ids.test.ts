@@ -32,7 +32,7 @@ describe('the stored format (FRD D24)', () => {
   it('is 3 only for a bank that holds retired ids, so an app that reads only 2 stops saving over it', () => {
     // 4 is a run whose report the user deleted (app/delete-reports.test.ts); 5 is an application that holds notes
     // (app/application-notes.test.ts).
-    expect(FORMAT_VERSION).toBe(5);
+    expect(FORMAT_VERSION).toBe(6);
     expect(formatVersionFor(withBank(null))).toBe(1);
     expect(formatVersionFor(withBank(sampleBank()))).toBe(2);
     expect(formatVersionFor(withBank(once('Kettle')))).toBe(3);

@@ -28,9 +28,10 @@ import { looksLikeProfileMd, readProfileMd, writeProfileMd, type Profile } from 
 import { isProviderId } from '@/core/providers';
 import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/zip';
 import { mergedRetired, readBank, writeBank, type Bank } from '@/core/bank';
-import { isApplicationFolder, notesFolders, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
+import { folderNames, isApplicationFolder, notesFolders, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief, type Brief } from '@/core/brief';
+import { settledLists } from './application-remove';
 import { bankRepair, repairedRecord } from './evidence-repair';
 import { FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
@@ -102,6 +103,8 @@ interface Extras {
   leads: Record<string, LeadExtras>;
   runs: RunExtras[];
   do_not_contact: string[];
+  /** The folder names of applications the user removed (FR-19.8, FRD §11.3), sorted. Written only when there are any. */
+  removed_applications?: string[];
   /** The user's notes on applications, by folder (FRD §11.3). Written only when some application holds notes. */
   applications?: Record<string, { notes: string }>;
 }
@@ -145,7 +148,10 @@ const decoder = new TextDecoder();
  * from what the backup holds (FRD D24), so a backup with no CV data is byte for
  * byte what it was before the CV half. With notes on an application the file
  * says 5 and carries them under `applications`; with none it is byte for byte
- * what it was before notes (FRD §11.4).
+ * what it was before notes (FRD §11.4). With removed applications the file says
+ * 6 and carries their folder names under `removed_applications`; with none it
+ * is byte for byte what it was before (FR-19.8). `allowedAgain` is never
+ * written: it belongs to this browser alone.
  */
 export function backupFiles(data: AppData, records: readonly ApplicationRecord[] = []): ZipFile[] {
   const applications = data.applications ?? [];
@@ -154,10 +160,12 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
   const leads = data.leads.filter((lead) => !lead.sample);
   const runs = data.runs.filter((run) => !run.sample);
   const notes = notesByFolder(applications);
+  const removed = folderNames(data.removedApplications);
   const extras: Extras = {
     // Never 3 or 4: bank.json carries its own version, so an app that reads 2 refuses only the bank (FRD §11.4).
     // 5 with notes, so an app that reads only 4 refuses the file and never writes over it without them.
-    format_version: notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
+    // 6 with removed applications, so an app that reads only 5 never brings one back or writes the file without the list.
+    format_version: removed.length > 0 ? 6 : notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
     app_version: APP_VERSION,
     settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: data.settings.sources, retention_days: data.settings.retentionDays },
     leads: Object.fromEntries(
@@ -193,6 +201,7 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
       ...(deletedReport(run) ? { report_deleted: true } : {}),
     })),
     do_not_contact: data.doNotContact.map(blockEntryText),
+    ...(removed.length > 0 ? { removed_applications: removed } : {}),
     ...(notes.length > 0 ? { applications: Object.fromEntries(notes) } : {}),
   };
 
@@ -253,6 +262,8 @@ export interface Incoming {
   briefsRefused: number;
   /** The names of report files no entry named, which came in as runs of their own ("loose", written by the skill). */
   looseReports?: string[];
+  /** The file's list of removed applications (FR-19.8): only folder names the app makes, each once, sorted. */
+  removedApplications?: string[];
 }
 
 export type ReadResult = { ok: true; incoming: Incoming } | { ok: false; problem: ImportProblem };
@@ -449,7 +460,8 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
     const version = extras.format_version;
     if (typeof version !== 'number' || !Number.isInteger(version)) return { ok: false, problem: 'not-backup' };
     // A newer format is refused (FRD §11.4). Version 2 only adds bank.json, so version 1 needs no migrating.
-    // No file is written as 3 or 4; one that says so is read as 2. Notes are read whatever the number is.
+    // No file is written as 3 or 4; one that says so is read as 2. Notes and the list of removed applications
+    // are read whatever the number is.
     if (version > FORMAT_VERSION) return { ok: false, problem: 'newer' };
   }
 
@@ -503,6 +515,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
       bankProblem,
       ...cv,
       applications: withFileNotes(cv.applications, extras.applications),
+      removedApplications: folderNames(extras.removed_applications),
     },
   };
 }
@@ -579,6 +592,12 @@ export interface ApplicationsMerge {
   reset: number;
   /** Applications already here, with no notes, that took the file's notes (FR-19.7). */
   notesTaken: number;
+  /**
+   * Folder names whose row, post or brief was left out because the name is on the list of removed applications
+   * (FR-19.8), sorted. Matched by folder name only, so another application under that name is left out too: the
+   * user is told.
+   */
+  removedLeftOut: string[];
 }
 
 const rowBytes = (application: Pick<AppApplication, 'row' | 'extraFields'>) => writeApplicationsCsv([application]);
@@ -606,6 +625,11 @@ type RecordState =
  * chose the backup's copy; the file's are taken only when this browser has
  * none, and only for a folder one row names here (notesFolders). Notes are no
  * part of "differs".
+ *
+ * Every row, post and brief under a folder name in `removed` is left out and
+ * its name listed in the summary (FR-19.8): the user removed that application,
+ * and a file never brings it back. The caller gives only names this browser
+ * holds no row and no record for, so nothing held here is hidden by the list.
  */
 export function mergeApplications(
   current: readonly AppApplication[],
@@ -615,6 +639,7 @@ export function mergeApplications(
     replace,
     bank = { skills: [], facts: [] },
     madeAgainst = null,
+    removed = new Set(),
   }: {
     /** Whether the user chose the backup's copy where an application differs. */
     replace: boolean;
@@ -626,6 +651,8 @@ export function mergeApplications(
      * is kept only to a fact with the same words in that bank and in `bank`. Left out, both are `bank`.
      */
     madeAgainst?: { theirs: Pick<Bank, 'facts'> | null; held: Pick<Bank, 'facts'> | null } | null;
+    /** The folder names of removed applications in force for this merge (FR-19.8). */
+    removed?: ReadonlySet<string>;
   },
 ): { applications: AppApplication[]; change: RecordChange; summary: ApplicationsMerge } {
   const applications = [...current];
@@ -639,7 +666,9 @@ export function mergeApplications(
     marked: 0,
     reset: 0,
     notesTaken: 0,
+    removedLeftOut: [],
   };
+  const leftOut = new Set<string>();
   // The folders one row names here, before anything comes in: the file's notes go only to such an entry, since
   // with two rows on a folder here they could be either's. Notes an entry already holds stay whatever its folder.
   const holdsNotes = notesFolders(current.map((application) => application.row));
@@ -698,6 +727,11 @@ export function mergeApplications(
   const rowFolders = new Set<string>();
   for (const theirs of incoming.applications) {
     const folder = theirs.row.folder;
+    // A removed application stays removed: every row under its name, a repeat included, and its files below.
+    if (removed.has(folder)) {
+      leftOut.add(folder);
+      continue;
+    }
     const usable = !theirs.needsReview.includes('bad-folder') && !theirs.needsReview.includes('shared-folder');
     if (!usable) {
       // Kept as it came, with no files, unless the same row is already here.
@@ -737,6 +771,10 @@ export function mergeApplications(
   // Posts and briefs with no row in the backup: kept too, since stored data is never left out (FRD D24).
   for (const folder of new Set([...theirPosting.keys(), ...theirBrief.keys()])) {
     if (rowFolders.has(folder)) continue;
+    if (removed.has(folder)) {
+      leftOut.add(folder);
+      continue;
+    }
     const record = recordFor(folder);
     if (record.state === 'refused') summary.refused += 1;
     else if (record.state === 'new') {
@@ -751,6 +789,7 @@ export function mergeApplications(
       }
     }
   }
+  summary.removedLeftOut = [...leftOut].sort();
   return { applications, change: { create, replace: replaceRecords }, summary };
 }
 
@@ -859,12 +898,24 @@ export function mergeBackup(
             : 'kept');
 
   const mergedBank = bank === 'added' || bank === 'replaced' ? incoming.bank : mine;
+  // The list of removed applications in force (FR-19.8): this browser's, and the file's names for applications
+  // this browser doesn't hold and didn't allow again. A name with a row or a record here is never in force: a
+  // file's list deletes nothing, and a held application is never hidden by a list.
+  const heldBefore = new Set([...(current.applications ?? []).map((application) => application.row.folder), ...applicationsHeld.records.map((record) => record.folder)]);
+  const allowedAgain = new Set(current.allowedAgain ?? []);
+  const removed = new Set([
+    ...(current.removedApplications ?? []).filter((name) => !heldBefore.has(name)),
+    ...(incoming.removedApplications ?? []).filter((name) => !heldBefore.has(name) && !allowedAgain.has(name)),
+  ]);
   const apps = mergeApplications(current.applications ?? [], applicationsHeld.records, incoming, {
     replace: applicationsHeld.replace,
     bank: { skills: mergedBank?.skills ?? [], facts: mergedBank?.facts ?? [] },
     // A refused bank.json vouches for nothing (incoming.bank is null then).
     madeAgainst: { theirs: incoming.bank, held: mine },
+    removed,
   });
+  // What this browser holds once the save lands: a name allowed again leaves that list when its application is back.
+  const heldAfter = new Set([...heldBefore, ...apps.applications.map((application) => application.row.folder), ...(apps.change.create ?? []).map((record) => record.folder)]);
 
   // A bank that came whole from the backup: every record held here and not written from the backup in this
   // save has its evidence read across it, in the same transaction (FRD D24). Counted from the records as read.
@@ -876,20 +927,21 @@ export function mergeBackup(
     for (const record of applicationsHeld.records) apps.summary.reset += repairedRecord(record, before, incoming.bank, { across: 'replace', skip })?.reset ?? 0;
   }
 
+  const merged: AppData = {
+    ...current,
+    applications: apps.applications,
+    profile: profile === 'added' || profile === 'replaced' ? incoming.profile : current.profile,
+    // Whichever bank stays, it never hands out an id either bank retired or this one held (FRD D24).
+    bank: mergedBank && incoming.bank ? mergedRetired(mine, incoming.bank, mergedBank) : mine,
+    leads,
+    doNotContact,
+    runs: [...current.runs, ...newRuns].sort((a, b) => a.at.localeCompare(b.at)),
+    // Settings come in only to a fresh browser, so a backup never quietly changes them.
+    settings: fresh && incoming.settings ? { ...current.settings, ...incoming.settings } : current.settings,
+  };
   return {
     records,
-    data: {
-      ...current,
-      applications: apps.applications,
-      profile: profile === 'added' || profile === 'replaced' ? incoming.profile : current.profile,
-      // Whichever bank stays, it never hands out an id either bank retired or this one held (FRD D24).
-      bank: mergedBank && incoming.bank ? mergedRetired(mine, incoming.bank, mergedBank) : mine,
-      leads,
-      doNotContact,
-      runs: [...current.runs, ...newRuns].sort((a, b) => a.at.localeCompare(b.at)),
-      // Settings come in only to a fresh browser, so a backup never quietly changes them.
-      settings: fresh && incoming.settings ? { ...current.settings, ...incoming.settings } : current.settings,
-    },
+    data: settledLists(merged, removed, heldAfter),
     summary: { added, alreadyHere, profile, runsAdded: newRuns.filter((run) => !run.reportDeleted).length, reportsKeptAway, needsReview: incoming.needsReview, blocked, bank, applications: apps.summary },
   };
 }

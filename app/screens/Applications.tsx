@@ -6,7 +6,7 @@
 // is shown as text, never as markup, and its link becomes a link only through
 // webAddress. Nothing here is sent anywhere.
 
-import { ArrowRight, ArrowLeft, Ban, Check, Circle, CircleAlert, CircleDashed, CircleDot, FileText, Info, Lightbulb, Minus, Plus, X } from 'lucide-react';
+import { ArrowRight, ArrowLeft, Ban, Check, Circle, CircleAlert, CircleDashed, CircleDot, FileText, Info, Lightbulb, Minus, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { INPUT, TextField } from '@/components/fields';
@@ -62,7 +62,7 @@ import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import type { ApplicationRecord } from '../storage';
 import { strings } from '../strings';
-import { askLeave } from '../confirm';
+import { askConfirm, askLeave, askThenAct } from '../confirm';
 
 const t = strings.applications;
 
@@ -170,12 +170,17 @@ export function Applications() {
           setView({ kind: 'list' });
         }}
         onMoved={setStatus}
+        onRemoved={(message) => {
+          setView({ kind: 'list' });
+          setStatus(message);
+        }}
       />
     );
   }
   return (
     <List
       applications={applications}
+      removed={data.removedApplications ?? []}
       say={say}
       onNew={(leadKey) => {
         setStatus(null);
@@ -206,12 +211,15 @@ function Header({ action }: { action?: React.ReactNode }) {
 
 function List({
   applications,
+  removed,
   say,
   onNew,
   onOpen,
   onMoved,
 }: {
   applications: AppApplication[];
+  /** The folder names of removed applications (FR-19.8). */
+  removed: readonly string[];
   say: React.ReactNode;
   onNew: (leadKey?: string) => void;
   onOpen: (folder: string) => void;
@@ -328,7 +336,50 @@ function List({
         </>
       )}
       <LeadsToStart onStart={onNew} />
+      <RemovedList names={removed} onSaid={onMoved} />
     </div>
+  );
+}
+
+/**
+ * The applications the user removed (FR-19.8), by folder name, each with the way back: "Allow again" takes the
+ * name off the list, so a backup or the linked folder that still holds the application can bring it in. Nothing
+ * comes back on its own, and nothing here touches a file.
+ */
+function RemovedList({ names, onSaid }: { names: readonly string[]; onSaid: (message: string) => void }) {
+  const { actions } = useApp();
+  const r = t.removed;
+  const id = useId();
+  const working = useRef(false);
+  const [busy, setBusy] = useState(false);
+  if (names.length === 0) return null;
+  const allow = async (name: string) => {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    const saved = await actions.allowApplicationAgain(name).finally(() => {
+      working.current = false;
+      setBusy(false);
+    });
+    onSaid(saved ? r.allowed(name) : r.notSaved);
+  };
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
+      <h2 id={`${id}-title`} className="type-card-title">
+        {r.title(names.length)}
+      </h2>
+      <p className="max-w-[68ch] text-ink-2 type-small">{r.body}</p>
+      <ul className="flex flex-col gap-2">
+        {names.map((name) => (
+          <li key={name} className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-background px-4 py-2">
+            <span className="break-all type-data">{name}</span>
+            <Button aria-label={r.allowLabel(name)} disabled={busy} onClick={() => void allow(name)}>
+              {r.allow}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
@@ -574,6 +625,7 @@ function OpenApplication({
   say,
   onBack,
   onMoved,
+  onRemoved,
 }: {
   application: AppApplication | null;
   /** Whether this application's folder can hold notes (notesFolders). */
@@ -582,6 +634,8 @@ function OpenApplication({
   say: React.ReactNode;
   onBack: () => void;
   onMoved: (message: string) => void;
+  /** The application was removed (FR-19.8): back to the list, with the words to say there. */
+  onRemoved: (message: string) => void;
 }) {
   const { actions, recordsTick } = useApp();
   const [record, setRecord] = useState<ApplicationRecord | null | 'loading'>('loading');
@@ -691,7 +745,83 @@ function OpenApplication({
           <SkillsCard record={record} />
         </>
       )}
+      <RemoveCard application={application} index={number - 1} onRemoved={onRemoved} onSaid={onMoved} />
     </div>
+  );
+}
+
+/**
+ * Remove an application (FR-19.8): the last card of an open application. The confirm's sentence comes from the
+ * newest data (application-remove.ts) and says what goes, what stays, and whether a file can bring it back.
+ * The removal checks that sentence again in the same step as the change, and asks again when it changed, so
+ * never more goes than the user said yes to. No file is touched.
+ */
+function RemoveCard({
+  application,
+  index,
+  onRemoved,
+  onSaid,
+}: {
+  application: AppApplication;
+  /** Its place in the list, as shown. */
+  index: number;
+  onRemoved: (message: string) => void;
+  onSaid: (message: string) => void;
+}) {
+  const { actions } = useApp();
+  const r = t.remove;
+  const id = useId();
+  // One removal at a time. The button is never disabled for it: the dialog gives the focus back to the button,
+  // and a disabled button can't take it.
+  const working = useRef(false);
+
+  const remove = async (origin: Element) => {
+    if (working.current) return;
+    working.current = true;
+    try {
+      // The entry as it is shown now: a removal is refused when another one sits at this place by then.
+      const target = { index, application };
+      const company = application.row.company || '—';
+      const role = application.row.role || '—';
+      const first = await actions.removalSentence(target);
+      if (first === null) return onSaid(r.changed);
+      const said = { listed: false, refusal: r.notSaved as string };
+      const outcome = await askThenAct(
+        (body) => askConfirm({ title: r.confirmTitle(company, role), body, confirm: r.confirm, tone: 'destructive', origin }),
+        first,
+        async (shown) => {
+          const result = await actions.removeApplication(target, shown);
+          if (result.kind === 'changed') return { kind: 'changed', body: result.sentence };
+          if (result.kind === 'ok') {
+            said.listed = result.listed;
+            return { kind: 'done' };
+          }
+          said.refusal = result.kind === 'gone' ? r.changed : r.notSaved;
+          return { kind: 'refused' };
+        },
+      );
+      if (outcome === 'done') onRemoved(said.listed ? r.doneListed(company, role) : r.done(company, role));
+      else if (outcome === 'refused') onSaid(said.refusal);
+      else if (outcome === 'too-often') onSaid(strings.confirm.tooOften);
+    } finally {
+      working.current = false;
+    }
+  };
+
+  return (
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
+      <h2 id={`${id}-title`} className="type-card-title">
+        {r.title}
+      </h2>
+      <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
+        {r.help}
+      </p>
+      <div>
+        <Button icon={Trash2} variant="destructive" aria-describedby={`${id}-help`} onClick={(event) => void remove(event.currentTarget)}>
+          {r.action}
+        </Button>
+      </div>
+    </Card>
   );
 }
 

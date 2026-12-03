@@ -18,6 +18,7 @@ export function applyInMemory(records: Map<string, ApplicationRecord>, change: R
   for (const { folder, posting, brief } of change.replace ?? []) {
     records.set(folder, { folder, posting, ...(brief ? { brief } : {}), writtenAt: (records.get(folder)?.writtenAt ?? 0) + 1 });
   }
+  for (const folder of change.remove ?? []) records.delete(folder);
   if (change.each) {
     for (const record of [...records.values()]) {
       const patch = change.each(record);

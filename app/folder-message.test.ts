@@ -37,7 +37,7 @@ describe('the words after a Save to the folder (FIX 1)', () => {
 });
 
 describe('what bringing files in changed in your own judgement (FRD D24)', () => {
-  const apps = (reset: number, marked: number, notesTaken = 0) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset, marked, notesTaken });
+  const apps = (reset: number, marked: number, notesTaken = 0, removedLeftOut: string[] = []) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset, marked, notesTaken, removedLeftOut });
   const summary = (reset: number, marked: number, reportsKeptAway: string[] = []): MergeSummary => ({ added: 0, alreadyHere: 0, profile: 'none', runsAdded: 0, reportsKeptAway, needsReview: 0, blocked: 0, bank: 'same', applications: apps(reset, marked) });
   const ONE_RESET = 'How well a fact backs a requirement went back to “not decided” in 1 place: the fact is gone, its words changed, or the files came without a fact bank. Check it in Applications.';
   const TWO_RESET = 'How well a fact backs a requirement went back to “not decided” in 2 places: the fact is gone, its words changed, or the files came without a fact bank. Check them in Applications.';

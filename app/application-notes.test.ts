@@ -104,7 +104,8 @@ describe('setting notes in the browser', () => {
 
 describe('the format version (FRD §11.4)', () => {
   it('is 5 for stored data while any application holds notes, and what the rest needs once they are cleared', () => {
-    expect(FORMAT_VERSION).toBe(5);
+    // The newest format the app reads is at least the one notes need (the exact number is pinned in retired-ids.test.ts).
+    expect(FORMAT_VERSION).toBeGreaterThanOrEqual(5);
     const data = withApps(app(ACME));
     expect(formatVersionFor(data)).toBe(2);
     const noted = withApplicationNotes(data, ACME, 'Something');
