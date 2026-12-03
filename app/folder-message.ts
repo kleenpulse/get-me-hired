@@ -46,16 +46,11 @@ export function checkFirst(summary: Pick<MergeSummary, 'applications' | 'reports
 }
 
 /**
- * Whether the message after a backup or a folder Read is a "check first" one: as checkFirst, or an application
- * was left out because its name is on the list of removed applications (FR-19.8). The names are matched by
- * folder name only, so the user is asked to check. A folder Save does not repeat this at every Save: the list
+ * The sentence on applications left out because their name is on the list of removed applications (FR-19.8),
+ * by name. It is said after a backup or a folder Read, as a plain message: it asks for no check, so it is no
+ * "check first" one (the owner's choice, 2026-12-03). A folder Save does not repeat it at every Save: the list
  * in Applications is the standing record.
  */
-export function importCheckFirst(summary: Pick<MergeSummary, 'applications' | 'reportsKeptAway'>): boolean {
-  return checkFirst(summary) || summary.applications.removedLeftOut.length > 0;
-}
-
-/** The sentence on applications left out because their name is on the list of removed applications, by name. */
 function removedLeftOutMessage(applications: Pick<ApplicationsMerge, 'removedLeftOut'>): string {
   return applications.removedLeftOut.length > 0 ? b.removedLeftOut(applications.removedLeftOut) : '';
 }

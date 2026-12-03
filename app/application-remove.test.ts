@@ -9,7 +9,7 @@ import { memFolder } from '@/fixtures/mem-folder';
 import { allowAgainIn, putBack, removeCase, removeFrom, removeIfSaid, removeSentence, reservedFolders, settledLists, type RemoveTarget } from './application-remove';
 import { backupFiles, backupZip, mergeApplications, mergeBackup, readBackupFiles, type Incoming, type MergeSummary } from './backup';
 import { emptyData, FORMAT_VERSION, formatVersionFor, withDefaults, type AppApplication, type AppData } from './data';
-import { checkFirst, folderSaveWithMerge, importCheckFirst, importMessage } from './folder-message';
+import { checkFirst, folderSaveWithMerge, importMessage } from './folder-message';
 import { writeFolder } from './folder-write';
 import { applyInMemory } from './memory-records';
 import { loadApplicationRecords, recordKey, saveData, saveRecordEdits, StaleDataError, StaleRecordError, type ApplicationRecord } from './storage';
@@ -530,7 +530,7 @@ describe('the words after files are brought in', () => {
   const summary = (removedLeftOut: string[]): MergeSummary => ({ added: 0, alreadyHere: 0, profile: 'none', runsAdded: 0, reportsKeptAway: [], needsReview: 0, blocked: 0, bank: 'same', applications: apps(removedLeftOut) });
   const outcome = { wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, copied: 0, cvLeft: 0, added: 0 };
 
-  it('a backup or a folder Read names each application left out, and asks for a check', () => {
+  it('a backup or a folder Read names each application left out, with the way back', () => {
     const one = importMessage(summary([ACME]));
     expect(one).toContain(
       `1 application was left out, because its name is on your list of removed applications (${ACME}). To bring it in, allow it again under Removed in Applications, then bring the file in again.`,
@@ -541,9 +541,16 @@ describe('the words after files are brought in', () => {
     );
     // What was left out, the names and the way back, and no more (the owner's choice, 2026-12-03).
     expect(strings.data.backup.removedLeftOut([ACME, BIRCH]).split('. ')).toHaveLength(2);
-    expect(importCheckFirst(summary([ACME]))).toBe(true);
-    expect(importCheckFirst(summary([]))).toBe(false);
     expect(importMessage(summary([]))).toBe('Added 0 leads and 0 reports.');
+  });
+
+  it('it is a plain message: it asks for no check, so it is no check-first one (the owner’s choice)', () => {
+    expect(checkFirst(summary([ACME]))).toBe(false);
+    // Something else in the same import that does need a check still makes the message a check-first one.
+    expect(checkFirst({ ...summary([ACME]), applications: { ...apps([ACME]), reset: 1 } })).toBe(true);
+    // The import and the folder Read take their tone from checkFirst alone.
+    expect(readFileSync('app/screens/Data.tsx', 'utf8')).toContain("tone: checkFirst(summary) ? 'warning' : 'info'");
+    expect(readFileSync('app/folder-message.ts', 'utf8')).not.toContain('importCheckFirst');
   });
 
   it('a folder Save does not repeat it at every Save, and is no check-first message for it', () => {
