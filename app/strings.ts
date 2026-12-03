@@ -1178,7 +1178,7 @@ export const strings = {
       notesTaken: (count: number) => `Notes came in for ${plural(count, 'application', 'applications')} you already had.`,
       // Applications a file holds under a name on the list of removed applications (FR-19.8): left out, and said by name.
       removedLeftOut: (names: readonly string[]) =>
-        `${plural(names.length, 'application was', 'applications were')} left out, because ${names.length === 1 ? 'its name is' : 'their names are'} on your list of removed applications (${names.join(', ')}). The app matches by folder name, so check ${names.length === 1 ? 'it isn’t another application' : 'they aren’t other applications'}. To bring ${names.length === 1 ? 'it' : 'them'} in, allow ${names.length === 1 ? 'it' : 'them'} again under Removed in Applications, then bring the file in again. Nothing in the file is changed.`,
+        `${plural(names.length, 'application was', 'applications were')} left out, because ${names.length === 1 ? 'its name is' : 'their names are'} on your list of removed applications (${names.join(', ')}). To bring ${names.length === 1 ? 'it' : 'them'} in, allow ${names.length === 1 ? 'it' : 'them'} again under Removed in Applications, then bring the file in again.`,
       // What the app changed in the user's own judgement while bringing files in (FRD D24): always said.
       judgedChanged: (reset: number, marked: number) =>
         [
@@ -1457,7 +1457,7 @@ export const strings = {
       listed: (folder: string) =>
         `This deletes the application, its saved job post, its brief and any notes you wrote on it from this browser. It can’t be undone. The app keeps its name, ${folder}, on a list of removed applications, so a backup that still holds it won’t bring it back unless you allow it again.`,
       listedLinked: (folder: string, notes: boolean) =>
-        `This deletes the application, its saved job post, its brief and any notes you wrote on it from this browser. It can’t be undone. The files in your linked folder are not changed: its row in applications.csv and the files in applications/${folder} stay there. The app keeps the name on a list of removed applications, so it won’t read them back in unless you allow it again.${notes ? ' Your notes on it leave get-me-hired.json at the next Save.' : ''}`,
+        `This deletes the application, its saved job post, its brief and any notes you wrote on it from this browser. It can’t be undone. The files in your linked folder are not changed: its row in applications.csv and the files in applications/${folder} stay there. The app keeps the name on a list of removed applications, so it won’t read them back in unless you allow it again. If you delete a person later, the app can’t take them out of those files: it can only name the files that still hold them.${notes ? ' Your notes on it leave get-me-hired.json at the next Save.' : ''}`,
       unlisted:
         'This deletes the row from this browser. It can’t be undone here. Its folder name is not one the app made, so the app can’t put it on the list of removed applications: a backup or a linked folder that still holds the row will bring it back.',
       shared: (notes: boolean) =>
@@ -1470,10 +1470,15 @@ export const strings = {
     // The list of removed applications, by folder name, with the way back (FR-19.8).
     removed: {
       title: (count: number) => `Removed: ${count}`,
-      body: 'You removed these applications. A backup or your linked folder won’t bring them back. Allow one again and it comes back the next time you bring in a file that still holds it. Nothing comes back on its own.',
+      // Both name the linked folder only while one is linked, as the confirm does.
+      body: (linked: boolean) =>
+        `You removed these applications. ${linked ? 'A backup or your linked folder won’t bring them back.' : 'A backup won’t bring them back.'} Allow one again and it comes back the next time you bring in a file that still holds it. Nothing comes back on its own.`,
       allow: 'Allow again',
       allowLabel: (name: string) => `Allow ${name} again`,
-      allowed: (name: string) => `${name} is allowed again. It comes back when you bring in a backup, or read or save to your linked folder, if the file still holds it.`,
+      allowed: (name: string, linked: boolean) =>
+        linked
+          ? `${name} is allowed again. It comes back when you bring in a backup, or read or save to your linked folder, if the file still holds it.`
+          : `${name} is allowed again. It comes back when you bring in a backup that still holds it.`,
       notSaved: 'Nothing was changed: another tab saved changes at the same moment, or this browser couldn’t save. Try again.',
     },
   },
