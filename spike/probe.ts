@@ -15,6 +15,7 @@ import { runFirecrawlChecks, type FirecrawlReport } from './firecrawl';
 import { runFreeHunt, type HuntReport, type HuntStage } from './hunt';
 import { PROVIDER_NAMES, providerKey, snippet, type ProviderId } from './keys';
 import { runSdkChecks, type SdkResult } from './sdk-probe';
+import { runSubqChecks, type SubqReport, type SubqStep } from './subq';
 
 interface Provider {
   id: ProviderId;
@@ -226,6 +227,8 @@ declare global {
     runSpikeHunt?: typeof runHunt;
     spikeFirecrawl?: FirecrawlReport;
     runSpikeFirecrawl?: typeof runFirecrawl;
+    spikeSubq?: SubqReport;
+    runSpikeSubq?: typeof runSubq;
   }
 }
 
@@ -312,6 +315,26 @@ async function runFirecrawl(): Promise<FirecrawlReport> {
   return report;
 }
 
+/**
+ * With no steps named, only the free ones run. A paid step runs only when its name is given.
+ * A list with a wrong entry is refused whole: the reason is shown and nothing is sent.
+ */
+async function runSubq(steps?: SubqStep[]): Promise<SubqReport> {
+  const output = document.querySelector('#subq-report');
+  if (output) output.textContent = 'Running…';
+  try {
+    const report = await runSubqChecks(steps);
+    window.spikeSubq = report;
+    if (output) output.textContent = JSON.stringify(report, null, 2);
+    return report;
+  } catch (error) {
+    if (output) output.textContent = error instanceof Error ? error.message : String(error);
+    throw error;
+  }
+}
+
+window.runSpikeSubq = runSubq;
+document.querySelector('#run-subq')?.addEventListener('click', () => void runSubq());
 window.runSpikeChecks = runChecks;
 window.runSpikeHunt = runHunt;
 window.runSpikeFirecrawl = runFirecrawl;

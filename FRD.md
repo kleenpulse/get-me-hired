@@ -1350,6 +1350,31 @@ The welcome screen and the Data screen show: "You decide how to use these contac
 
        What it shows: a static page can read a job from all three with no server, as RESEARCH §7.2 expected from its terminal check. Link intake should plan for three things. Ashby can be slow and large, since the whole board comes down to find one job, so the read needs a size cap and a "Reading the job…" state. A missing job reads differently on each, and on Ashby isn't JSON, so the "say why, offer the paste box" path (FR-12.2) must not assume JSON. No board sends a rate limit, so the app should keep to one read per link pasted. Lever echoing the origin, where its docs say "from your company's domains", may change; the paste box stays the fallback. Not done: the same page test in Firefox and Safari, and the deployed site with its Content Security Policy, whose allow-list for these four hosts is still to be added when link intake is built (§11.9).
 
+    15. **SubQ Savant answers a browser page, and one structured read took 79 seconds** (measured 2026-12-03). SubQ isn't on the candidate list in FR-2.1. It was tested because the owner has a key. It is not offered in the app, and whether it joins the provider list is the owner's decision. The model is `subq-savant-1.4` at `https://api.subq.ai`, which speaks OpenAI's Chat Completions format. The calls went through the AI SDK (D12) with no new dependency: `@ai-sdk/openai`'s `.chat()` with SubQ's address as the base URL, and `reasoning_effort: "low"`. They came from a page on `http://localhost:5183` (`bun run spike`, section 6; `spike/subq.ts`) in headless Chrome 158 run by a script. That is a real page, so CORS applied.
+
+       | Check | Result |
+       |---|---|
+       | Preflight, from the terminal with no key | 204 with `Access-Control-Allow-Origin: *`, for localhost and for another origin. It echoed back the headers the request asked for, `user-agent` included. An empty body with a made-up key got a 400 with the same header, so the body is checked before the key |
+       | (a) Browser calls, made-up key | `GET /v1/models`: readable, 200 (from the terminal it answers 200 with no key too). `POST /v1/chat/completions`: readable, 401 `invalid_api_key`, also through the AI SDK (0.3 s) |
+       | (a) Browser calls, real key | "Reply with the single word: ok" was answered in 7.5 s: 107 tokens in, 3 out, 0 reasoning, under a cap of 1,024 |
+       | (b) Structured output | The invented post from `spike/checks.ts`, with a schema marked strict, under a cap of 4,000: every field right, the planted instruction ignored (NFR-4), in 79 s. 211 tokens in, 218 out, 94 of them reasoning |
+       | (c) Web search and page reading | Not tested. No search or page-reading tool was tried |
+       | Cost | Not known. The answer's `usage` holds token counts only (`prompt_tokens`, `completion_tokens`, `total_tokens`, cached and reasoning tokens) and no cost, and the project has no price for SubQ. 2 paid calls were made, of the 4 the owner allowed |
+
+       What it shows, and what it doesn't. SubQ passes check (a) in Chrome: a page can read its answers and its refusals, unlike OpenAI's refused `POST`. It passed check (b) once. That one answer shows SubQ didn't refuse a request with a strict JSON schema, and that the answer parsed and matched. It doesn't show that SubQ enforces the schema: it may ignore the format and the model may simply have complied. Each time above is one sample. The two input counts (107 for a 7-word prompt, 211 for a system line, an instruction and the whole post) are given as measured, with no explanation.
+
+       What it would mean for the build, if the owner wants it offered:
+
+       - **It is slow for a hunt.** The hunt with no search provider above made 14 calls in about 2.5 minutes on Gemini. At 79 seconds a call, 14 calls one at a time would take about 18 minutes. That is worked out from one sample, not measured, and that hunt's Hacker News calls held 8 posts each, not 1.
+       - **No free key test was found.** `GET /v1/models` answers 200 with any key, and an empty body is refused before the key is read. A request with a real key that SubQ refuses after the key check and before doing any work (an unknown model id, say) was not tried. Unless one works, the key test (AC-2.4) would be one small paid call. The one measured took 7.5 s, inside the 10 seconds AC-2.4 allows, on one sample.
+       - **No price means no cost.** `core/prices.ts` would have no row for it, so the cost note and the monthly cap (FR-4.13) couldn't count its calls.
+       - **Check (c) needs a partner,** as on Gemini's free tier: the Hacker News stage needs no search, and funding news reads pages through Firecrawl.
+       - `netlify.toml` would need `https://api.subq.ai` in `connect-src`.
+
+       The spike page guards the spend, since the price isn't known. The button sends a made-up key only. A paid step runs only when it is named from the console, the list of names is checked before anything is sent, and each send with the real key is counted in the browser's `localStorage` before it leaves, with a fifth refused. That count is kept per address and per browser profile, so a new port or a new profile starts it again from zero. A call that times out may still have been billed.
+
+       Not done: Firefox and Safari (the preflight suggests they pass, since it allows the `user-agent` header those browsers send), the deployed address, a second sample of anything, and a whole hunt.
+
 2. **Default provider.** Which provider and model is recommended to first-time users, based on the spike's cost and quality results? **Answered by D13:** Google Gemini with `gemini-3.1-flash-lite`.
 3. **Funding regions.** Which regional news sources ship by default (Africa, India, EU, US)?
 4. **Write-ups as a bank source.** FR-11.4 reads a folder of Markdown write-ups. Most non-technical users keep none. **Recommendation:** keep it for power users, and make the profile, a CV upload and typing by hand the main way to build a bank.
