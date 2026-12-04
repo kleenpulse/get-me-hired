@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { checkFirst, folderSaveMessage, folderSaveWithMerge, importDialogWords, importMessage, judgedChanged, judgedChangedMessage, versionsMessage, type SaveOutcome } from './folder-message';
+import { checkFirst, folderSaveMessage, folderSaveWithMerge, importDialogWords, importMessage, judgedChanged, judgedChangedMessage, saveCheckFirst, versionsMessage, type SaveOutcome } from './folder-message';
 import type { MergeSummary } from './backup';
 import { strings } from './strings';
 
@@ -333,4 +333,88 @@ describe('a file kept out with its post or brief, where the folder holds nothing
           }
   });
 
+});
+
+describe('when the message after a Save to the folder is a check-first one', () => {
+  const f = strings.data.folder;
+  const DAY = '2026-11-30';
+  const apps = (change: Partial<MergeSummary['applications']> = {}): MergeSummary['applications'] => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset: 0, marked: 0, notesTaken: 0, removedLeftOut: [], versions: 0, versionsReplaced: 0, versionsToCheck: 0, versionsNewer: 0, ...change });
+  const quiet = { applications: apps(), reportsKeptAway: [] as string[] };
+  const ROWS = '1 row kept as it was may still hold people you deleted here. Edit leads.csv in the folder to remove them.';
+
+  it('a clean Save is plain, with nothing brought in and with a quiet merge', () => {
+    for (const merged of [null, quiet]) {
+      expect(saveCheckFirst(outcome({}), merged)).toBe(false);
+      expect(saveCheckFirst(outcome({ wrote: 3 }), merged)).toBe(false);
+    }
+  });
+
+  it('what a Save only states stays plain: rows kept or blocked, leads added, copies made', () => {
+    for (const change of [{ keptAsWritten: 2 }, { blockedRows: 2 }, { added: 2 }, { copied: 2 }, { backedUp: true }] satisfies Partial<SaveOutcome>[]) {
+      expect(saveCheckFirst(outcome({ wrote: 1, ...change }), null)).toBe(false);
+      expect(saveCheckFirst(outcome(change), quiet)).toBe(false);
+    }
+    // A list of removed applications left out, notes that came in, CVs brought in or left as newer: no check asked.
+    expect(saveCheckFirst(outcome({ wrote: 1 }), { applications: apps({ notesTaken: 1, removedLeftOut: ['x'], versions: 1, versionsReplaced: 1, versionsNewer: 1 }), reportsKeptAway: [] })).toBe(false);
+  });
+
+  it('a file left, kept out or not written makes it check-first, each alone, written or not, merge or none', () => {
+    for (const change of [{ cvLeft: 1 }, { cvHeldBack: 1 }, { cvNotWritten: 1 }] satisfies Partial<SaveOutcome>[])
+      for (const wrote of [0, 2])
+        for (const merged of [null, quiet]) expect(saveCheckFirst(outcome({ wrote, ...change }), merged)).toBe(true);
+  });
+
+  it('the reasons of what the folder held make it check-first whatever the Save did', () => {
+    const reasons = [
+      { applications: apps({ reset: 1 }), reportsKeptAway: [] },
+      { applications: apps({ marked: 1 }), reportsKeptAway: [] },
+      { applications: apps({ versionsToCheck: 1 }), reportsKeptAway: [] },
+      { applications: apps(), reportsKeptAway: ['2026-05-01.md'] },
+    ];
+    for (const merged of reasons) {
+      expect(checkFirst(merged)).toBe(true);
+      expect(saveCheckFirst(outcome({}), merged)).toBe(true);
+      expect(saveCheckFirst(outcome({ wrote: 1 }), merged)).toBe(true);
+    }
+  });
+
+  it('kept rows that may hold a deleted person make it check-first only when the sentence is said', () => {
+    // Files were written: the sentence is in the message, and the banner asks for a check.
+    expect(folderSaveMessage(outcome({ wrote: 1, keptAsWritten: 1, heldPeople: 1 }), DAY).endsWith(ROWS)).toBe(true);
+    expect(saveCheckFirst(outcome({ wrote: 1, keptAsWritten: 1, heldPeople: 1 }), null)).toBe(true);
+    expect(saveCheckFirst(outcome({ wrote: 1, keptAsWritten: 1, heldPeople: 1 }), quiet)).toBe(true);
+    // Nothing to write: the row is still counted, the sentence is not said, and the banner stays plain.
+    expect(folderSaveMessage(outcome({ keptAsWritten: 1, heldPeople: 1 }), DAY)).toBe('Your folder already has everything here. Nothing was changed.');
+    expect(saveCheckFirst(outcome({ keptAsWritten: 1, heldPeople: 1 }), null)).toBe(false);
+    expect(saveCheckFirst(outcome({ keptAsWritten: 1, heldPeople: 1 }), quiet)).toBe(false);
+    // Rows kept with nobody deleted: a statement.
+    expect(saveCheckFirst(outcome({ wrote: 1, keptAsWritten: 1 }), null)).toBe(false);
+  });
+
+  it('the tone never outruns the words: with nothing brought in, a Save is check-first exactly when its message holds a reason', () => {
+    for (const wrote of [0, 1])
+      for (const heldPeople of [0, 1])
+        for (const cvLeft of [0, 1])
+          for (const cvHeldBack of [0, 1])
+            for (const cvNotWritten of [0, 1]) {
+              const made = outcome({ wrote, keptAsWritten: heldPeople, heldPeople, cvLeft, cvHeldBack, cvNotWritten });
+              const said = folderSaveMessage(made, DAY);
+              const reason = said.includes(ROWS) || said.includes(f.cvLeft(1)) || said.includes(f.cvHeldBack(1)) || said.includes(f.cvsNotSaved(1));
+              expect(saveCheckFirst(made, null)).toBe(reason);
+              if (said === f.nothingToSave) expect(saveCheckFirst(made, null)).toBe(false);
+            }
+  });
+
+  it('the Save asks this one function for its tone, and a backup and a Read keep theirs', () => {
+    const save = readFileSync('app/folder-save.ts', 'utf8');
+    expect(save).toContain("tone: saveCheckFirst(result, merged) ? 'warning' : 'info'");
+    expect(save.match(/'warning'/g)).toHaveLength(2);
+    expect(save).not.toMatch(/\bcheckFirst\(/);
+    const screen = readFileSync('app/screens/Data.tsx', 'utf8');
+    expect(screen).toContain("tone: checkFirst(summary) ? 'warning' : 'info'");
+    expect(screen).not.toContain('saveCheckFirst');
+    // The mark that goes with the tint: every message banner on the Data screen draws it for anything but a plain message.
+    expect(screen.match(/<Banner tone=\{message\.tone\} icon=\{message\.tone === 'info' \? Check : TriangleAlert\}>/g)).toHaveLength(3);
+    expect(screen).toContain("setMessage(outcome.ok ? { tone: outcome.tone, text: outcome.text } : { tone: 'failure', text: outcome.text });");
+  });
 });

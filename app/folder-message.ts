@@ -79,6 +79,20 @@ export function checkFirst(summary: Pick<MergeSummary, 'applications' | 'reports
   return judgedChanged(summary) || summary.reportsKeptAway.length > 0 || summary.applications.versionsToCheck > 0;
 }
 
+/**
+ * Whether the message after a Save to the folder is a "check first" one: the reasons of what the folder held
+ * (checkFirst), a file left as the folder has it, a file of this browser’s kept out or not written, or kept
+ * rows that may still hold people deleted here. The tone never outruns the words: the row sentence is said
+ * only when files were written (folderSaveMessage), so only then does it count.
+ */
+export function saveCheckFirst(
+  outcome: Pick<SaveOutcome, 'wrote' | 'heldPeople' | 'cvLeft' | 'cvHeldBack' | 'cvNotWritten'>,
+  merged: Pick<MergeSummary, 'applications' | 'reportsKeptAway'> | null,
+): boolean {
+  const rowsSaid = outcome.wrote > 0 && outcome.heldPeople > 0;
+  return (merged !== null && checkFirst(merged)) || rowsSaid || outcome.cvLeft > 0 || outcome.cvHeldBack > 0 || outcome.cvNotWritten > 0;
+}
+
 /** The sentences on CV versions a backup or a folder Read brought (FRD D24): those brought in, the user's own written over, those to check, those left out as newer. */
 export function versionsMessage(applications: Pick<ApplicationsMerge, 'versions' | 'versionsReplaced' | 'versionsToCheck' | 'versionsNewer'>, from: Source): string {
   const { said } = BY_SOURCE[from];

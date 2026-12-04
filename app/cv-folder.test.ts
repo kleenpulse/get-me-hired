@@ -560,7 +560,7 @@ describe('counting a kept-out file apart moves no decision', () => {
     if (result.cvHeldBack > 0) expect(said.indexOf(f.cvHeldBack(result.cvHeldBack))).toBeGreaterThan(said.indexOf(f.cvLeft(result.cvLeft)));
   });
 
-  it('through the Save button’s own path, a kept-out file is said after its cause, as a plain message', async () => {
+  it('through the Save button’s own path, a kept-out file is said after its cause, as a check-first message', async () => {
     setUp({ data: { ...stored(), formatVersion: 2, revision: 1 }, [recordKey(ACME)]: record(ACME, { cv: version(), brief: undefined }), [recordKey(BIRCH)]: record(BIRCH) });
     const made = memFolder(folderOf([record(ACME, { posting: changed, brief: undefined }), record(BIRCH)]));
     const allowed = async () => 'granted' as const;
@@ -574,7 +574,7 @@ describe('counting a kept-out file apart moves no decision', () => {
       importBackup: async (incoming: Incoming) => ({ ...mergeBackup(stored(), incoming, false).summary, saved: true }),
     };
     const saved = await saveToLinkedFolder({ ...made.folder, queryPermission: allowed, requestPermission: allowed } as unknown as LinkedFolder, actions, DAY);
-    expect(saved).toMatchObject({ ok: true, tone: 'info' });
+    expect(saved).toMatchObject({ ok: true, tone: 'warning' });
     expect(saved.text).toBe(`${f.nothingWritten} ${f.cvLeft(1)} ${f.cvHeldBack(1)}`);
   });
 });
@@ -787,7 +787,7 @@ describe('a Save and a Read through the tab’s queue', () => {
     expect(await sync.write(held.current, { versions: [{ folder: ACME, readAt: 2, cv: OTHER }] })).toBe('saved');
     expect(recordIn(idb, ACME)).toMatchObject({ cv: OTHER });
     const second = await saveToLinkedFolder(folder, actions, DAY);
-    expect(second.ok).toBe(true);
+    expect(second).toMatchObject({ ok: true, tone: 'warning' });
     expect(second.text).toContain(f.cvLeft(1));
     expect(dec(files.get(CV(ACME)))).toBe(writeCv(version()));
     expect(recordIn(idb, ACME)).toMatchObject({ cv: OTHER });
