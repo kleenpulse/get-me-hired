@@ -262,7 +262,7 @@ export function writeCv(cv: CvVersion): string {
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** A role's end as it sorts: one still held ("present") is newer than any month. */
-const endKey = (role: Role) => (role.end === 'present' ? '9999-99' : role.end);
+export const endKey = (role: Pick<Role, 'end'>) => (role.end === 'present' ? '9999-99' : role.end);
 
 /**
  * The bank's roles as the experience section stands them (FR-14.3): newest first, by end month with "present"
@@ -389,7 +389,7 @@ export type LineWords = { kind: 'master' | 'reword' | 'user'; text: string };
 
 /**
  * What a line prints, or null when it can't print as it stands: an empty `text`; a line of the user's with no
- * words; a line that is not the user's with a fact the bank doesn't hold or holds as "not for CVs"; a line with no
+ * words; a line that is not the user's with no fact, or with one the bank doesn't hold or holds as "not for CVs"; a line with no
  * `text` and not exactly one fact (never the first of several). A line of the user's gives its words whatever its
  * facts are. It looks at neither where the line sits nor the version's touch level, so a reword in a version at
  * "choose-order" still comes back as `reword`: those are cvProblems' questions, and a caller prints only lines
