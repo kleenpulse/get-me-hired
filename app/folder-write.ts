@@ -106,6 +106,8 @@ export interface FolderPlan {
   preserve: ZipFile[];
   /** CV copies left as they are, changed outside this browser or not readable here (FRD D24). */
   cvLeft: number;
+  /** This browser’s briefs and CV versions kept out with a post or brief that was left, where the folder holds no file in their place. */
+  cvHeldBack: number;
   /** Rows of applications.csv whose every cell's text is carried over (the formula guard aside). */
   cvKeptAsWritten: number;
   /** What the folder base becomes once every write is done. */
@@ -201,6 +203,12 @@ interface CvPlan {
   writes: ZipFile[];
   /** Copies left as they are: changed outside this browser since it last settled them, or not readable here. */
   left: number;
+  /**
+   * Files of this browser’s kept out because the post or brief they go with was left, where the folder holds
+   * no file at their path. Nothing there was changed outside or left, so they are counted apart from `left`.
+   * Counting only: the same branch keeps them out either way.
+   */
+  heldBack: number;
   /** Rows of applications.csv whose every cell's text is carried over (a folder name the app can't use, or a repeat). */
   keptAsWritten: number;
   /** Stored CV versions this save did not write: the app can't read them as a version, or JSON can't carry them (cvForFolder). */
@@ -240,7 +248,7 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
   const hashOf = cv.hashOf ?? ((text: string) => text);
   const base = cv.base ?? emptyBase();
   const nextBase: FolderBase = { bank: base.bank, rows: { ...base.rows }, posts: { ...base.posts }, briefs: { ...(base.briefs ?? {}) }, cvs: { ...(base.cvs ?? {}) } };
-  const plan: CvPlan = { writes: [], left: 0, keptAsWritten: 0, notWritten: 0, nextBase, sets: new Map() };
+  const plan: CvPlan = { writes: [], left: 0, heldBack: 0, keptAsWritten: 0, notWritten: 0, nextBase, sets: new Map() };
   const raw = new Map(existing.filter((file) => CV_PATH.test(file.name)).map((file) => [file.name, file.data]));
   const read = raw.size > 0 ? readBackupFiles([...raw].map(([name, bytes]) => ({ name, data: bytes }))) : null;
   const folder = read?.ok ? read.incoming : null;
@@ -294,8 +302,10 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
       continue;
     }
     if (!postMine.has(record.folder)) {
-      // Its post was left as the folder has it, so the brief stays with it.
-      if (briefsHere.get(record.folder) !== appText) plan.left += 1;
+      // Its post was left as the folder has it, so the brief stays with it. With no brief.json there, nothing
+      // in the folder is left: this browser’s is kept out, and counted apart.
+      if (!raw.has(path)) plan.heldBack += 1;
+      else if (briefsHere.get(record.folder) !== appText) plan.left += 1;
       continue;
     }
     const choice = decide(briefsHere.get(record.folder), appText, base.briefs?.[record.folder], hashOf);
@@ -334,8 +344,10 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
       continue;
     }
     if (!postMine.has(record.folder) || !briefMine.has(record.folder)) {
-      // Its post or its brief was left as the folder has it, so the version stays with them.
-      if (cvsHere.get(record.folder) !== mine.text) plan.left += 1;
+      // Its post or its brief was left as the folder has it, so the version stays with them. With no cv.json
+      // there, nothing in the folder is left: this browser’s is kept out, and counted apart.
+      if (!raw.has(path)) plan.heldBack += 1;
+      else if (cvsHere.get(record.folder) !== mine.text) plan.left += 1;
       continue;
     }
     const choice = decide(cvsHere.get(record.folder), mine.text, base.cvs?.[record.folder], hashOf);
@@ -493,6 +505,7 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData, cv:
       return old ? [{ name: entry.name, data: old }] : [];
     }),
     cvLeft: cvPlan.left,
+    cvHeldBack: cvPlan.heldBack,
     cvNotWritten: cvPlan.notWritten,
     cvKeptAsWritten: cvPlan.keptAsWritten,
     nextBase: cvPlan.nextBase,
@@ -517,6 +530,8 @@ export type WriteResult =
       copied: number;
       /** CV copies left as they are: changed outside this browser, not readable, or there but never read (FRD D24). */
       cvLeft: number;
+      /** This browser’s briefs and CV versions kept out with a post or brief that was left, where the folder holds no file in their place. */
+      cvHeldBack: number;
       /** Stored CV versions not written to the folder: this browser holds them in a form the app can't read (FRD D24). */
       cvNotWritten: number;
       /** What the folder base is now. Store it: the save is complete. */
@@ -710,6 +725,7 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
   const briefSkipped = new Set<string>();
   const before = cv.base ?? emptyBase();
   let cvLeft = plan.cvLeft;
+  let cvHeldBack = plan.cvHeldBack;
   let wrote = 0;
   let backedUp = false;
   let copied = 0;
@@ -725,7 +741,11 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
       const pairLeft =
         (entry?.kind === 'briefs' && postSkipped.has(entry.folder)) || (entry?.kind === 'cvs' && (postSkipped.has(entry.folder) || briefSkipped.has(entry.folder)));
       if (pairLeft || (!read.has(file.name) && (await existsAt(folder, file.name)))) {
-        cvLeft += 1;
+        // Kept out with its post or brief, and no file is in its place: counted apart, since nothing there is
+        // left. The folder is asked only for such a file, and the answer changes the count alone.
+        const nothingThere = pairLeft && !(await existsAt(folder, file.name));
+        if (nothingThere) cvHeldBack += 1;
+        else cvLeft += 1;
         if (entry?.kind === 'posts') postSkipped.add(entry.folder);
         if (entry?.kind === 'briefs') briefSkipped.add(entry.folder);
         if (entry?.kind === 'bank') nextBase.bank = before.bank;
@@ -756,6 +776,7 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     backedUp,
     copied,
     cvLeft,
+    cvHeldBack,
     cvNotWritten: plan.cvNotWritten,
     nextBase,
   };

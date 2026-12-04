@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { checkFirst, folderSaveMessage, folderSaveWithMerge, importMessage, judgedChanged, judgedChangedMessage, type SaveOutcome } from './folder-message';
+import { checkFirst, folderSaveMessage, folderSaveWithMerge, importDialogWords, importMessage, judgedChanged, judgedChangedMessage, versionsMessage, type SaveOutcome } from './folder-message';
 import type { MergeSummary } from './backup';
+import { strings } from './strings';
 
-const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, cvNotWritten: 0, added: 0, copied: 0, ...change });
+const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, cvHeldBack: 0, cvNotWritten: 0, added: 0, copied: 0, ...change });
 
 describe('the words after a Save to the folder (FIX 1)', () => {
   it('says nothing changed only when nothing was written and nothing was left', () => {
@@ -49,7 +51,7 @@ describe('what bringing files in changed in your own judgement (FRD D24)', () =>
     expect(judgedChanged(summary(1, 0))).toBe(true);
     expect(judgedChanged(summary(0, 1))).toBe(true);
     expect(judgedChangedMessage(apps(0, 0))).toBe('');
-    expect(importMessage(summary(0, 0))).toBe('Added 0 leads and 0 reports.');
+    expect(importMessage(summary(0, 0), 'backup')).toBe('Added 0 leads and 0 reports.');
   });
 
   it('pins each wording, alone and together', () => {
@@ -61,8 +63,8 @@ describe('what bringing files in changed in your own judgement (FRD D24)', () =>
   });
 
   it('a backup or folder Read says it, even when nothing else came in', () => {
-    expect(importMessage(summary(1, 0))).toBe(`Added 0 leads and 0 reports. ${ONE_RESET}`);
-    expect(importMessage(summary(0, 1))).toBe(`Added 0 leads and 0 reports. ${ONE_MARKED}`);
+    expect(importMessage(summary(1, 0), 'backup')).toBe(`Added 0 leads and 0 reports. ${ONE_RESET}`);
+    expect(importMessage(summary(0, 1), 'backup')).toBe(`Added 0 leads and 0 reports. ${ONE_MARKED}`);
   });
 
   it('a folder Save says it after its own words, even when the folder had nothing to change', () => {
@@ -75,9 +77,9 @@ describe('what bringing files in changed in your own judgement (FRD D24)', () =>
     const ONE_NOTED = 'Notes came in for 1 application you already had.';
     const TWO_NOTED = 'Notes came in for 2 applications you already had.';
     const noted = (count: number): MergeSummary => ({ ...summary(0, 0), applications: apps(0, 0, count) });
-    expect(importMessage(noted(0))).toBe('Added 0 leads and 0 reports.');
-    expect(importMessage(noted(1))).toBe(`Added 0 leads and 0 reports. ${ONE_NOTED}`);
-    expect(importMessage({ ...summary(1, 0), applications: apps(1, 0, 2) })).toBe(`Added 0 leads and 0 reports. ${TWO_NOTED} ${ONE_RESET}`);
+    expect(importMessage(noted(0), 'backup')).toBe('Added 0 leads and 0 reports.');
+    expect(importMessage(noted(1), 'backup')).toBe(`Added 0 leads and 0 reports. ${ONE_NOTED}`);
+    expect(importMessage({ ...summary(1, 0), applications: apps(1, 0, 2) }, 'backup')).toBe(`Added 0 leads and 0 reports. ${TWO_NOTED} ${ONE_RESET}`);
     // Notes coming in are no reason for a "check first" banner.
     expect(checkFirst(noted(2))).toBe(false);
     expect(folderSaveWithMerge(outcome({}), '2026-11-30', { applications: apps(0, 0, 1), reportsKeptAway: [] })).toBe(`Your folder already has everything here. Nothing was changed. ${ONE_NOTED}`);
@@ -90,10 +92,245 @@ describe('what bringing files in changed in your own judgement (FRD D24)', () =>
   it('says which report files were left out, after a Read and after a Save, and asks for a check', () => {
     expect(checkFirst(summary(0, 0))).toBe(false);
     expect(checkFirst(summary(0, 0, ['2026-05-01.md']))).toBe(true);
-    expect(importMessage(summary(0, 0, ['2026-05-01.md']))).toBe(`Added 0 leads and 0 reports. ${ONE_AWAY}`);
-    expect(importMessage(summary(1, 0, ['2026-05-01.md', '2026-05-02.md']))).toBe(`Added 0 leads and 0 reports. ${TWO_AWAY} ${ONE_RESET}`);
+    expect(importMessage(summary(0, 0, ['2026-05-01.md']), 'backup')).toBe(`Added 0 leads and 0 reports. ${ONE_AWAY}`);
+    expect(importMessage(summary(1, 0, ['2026-05-01.md', '2026-05-02.md']), 'backup')).toBe(`Added 0 leads and 0 reports. ${TWO_AWAY} ${ONE_RESET}`);
     const saved = folderSaveWithMerge(outcome({ wrote: 1 }), '2026-11-30', { applications: apps(0, 0), reportsKeptAway: ['2026-05-01.md'] });
     expect(saved.startsWith('Saved 1 file to your folder.')).toBe(true);
     expect(saved.endsWith(` ${ONE_AWAY}`)).toBe(true);
   });
+});
+
+// A backup ZIP and a folder Read go through one dialog and one merge. Each says where the files came from in
+// its own words (the owner’s choice, 2026-12-04). Every sentence below is typed out here, never taken from
+// strings.ts: the backup’s are the words as they were before the folder had its own, and must not move.
+describe('a backup and a folder Read each name their own source', () => {
+  const b = strings.data.backup;
+  const r = strings.data.folder.afterRead;
+  type Said = typeof r;
+  const all = { added: 1, same: 1, kept: 1, replaced: 1, orphans: 1, refused: 1 };
+  const twice = { added: 2, same: 2, kept: 2, replaced: 2, orphans: 2, refused: 2 };
+  const none = { added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0 };
+  const ROWS: [what: string, say: (w: Said) => unknown, backup: unknown, folder: unknown][] = [
+    [
+      'nothing could be saved',
+      (w) => w.notSaved,
+      'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Open the backup again.',
+      'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Read the folder again.',
+    ],
+    ['an application replaced', (w) => w.applicationsDone({ ...none, replaced: 1 }), '1 application was replaced by the backup’s.', '1 application was replaced by the folder’s.'],
+    ['applications replaced', (w) => w.applicationsDone({ ...none, replaced: 2 }), '2 applications were replaced by the backup’s.', '2 applications were replaced by the folder’s.'],
+    [
+      'an application kept',
+      (w) => w.applicationsDone({ ...none, kept: 1 }),
+      '1 application in the backup differs from yours and was not brought in: yours was kept.',
+      '1 application in your folder differs from yours and was not brought in: yours was kept.',
+    ],
+    [
+      'applications kept',
+      (w) => w.applicationsDone({ ...none, kept: 2 }),
+      '2 applications in the backup differ from yours and were not brought in: yours were kept.',
+      '2 applications in your folder differ from yours and were not brought in: yours were kept.',
+    ],
+    [
+      'every clause on applications, one of each',
+      (w) => w.applicationsDone(all),
+      '1 application was added. 1 application was replaced by the backup’s. 1 application in the backup differs from yours and was not brought in: yours was kept. 1 job post with no application was brought in. 1 application file couldn’t be read and was left out.',
+      '1 application was added. 1 application was replaced by the folder’s. 1 application in your folder differs from yours and was not brought in: yours was kept. 1 job post with no application was brought in. 1 application file couldn’t be read and was left out.',
+    ],
+    [
+      'every clause on applications, two of each',
+      (w) => w.applicationsDone(twice),
+      '2 applications were added. 2 applications were replaced by the backup’s. 2 applications in the backup differ from yours and were not brought in: yours were kept. 2 job posts with no application were brought in. 2 application files couldn’t be read and were left out.',
+      '2 applications were added. 2 applications were replaced by the folder’s. 2 applications in your folder differ from yours and were not brought in: yours were kept. 2 job posts with no application were brought in. 2 application files couldn’t be read and were left out.',
+    ],
+    [
+      'the fact bank, every outcome',
+      (w) => w.bankDone,
+      {
+        added: 'The fact bank was added.',
+        replaced: 'Your fact bank was replaced.',
+        kept: 'Your fact bank was kept. The backup’s is different, and wasn’t brought in.',
+        same: '',
+        none: '',
+        newer: 'The backup’s fact bank is from a newer version of Get Me Hired, so it wasn’t brought in. Update the app first.',
+        damaged: 'The backup’s fact bank is damaged, so it wasn’t brought in. Everything else was.',
+      },
+      {
+        added: 'The fact bank was added.',
+        replaced: 'Your fact bank was replaced.',
+        kept: 'Your fact bank was kept. The folder’s is different, and wasn’t brought in.',
+        same: '',
+        none: '',
+        newer: 'The folder’s fact bank is from a newer version of Get Me Hired, so it wasn’t brought in. Update the app first.',
+        damaged: 'The folder’s fact bank is damaged, so it wasn’t brought in. Everything else was.',
+      },
+    ],
+    ['a CV of mine replaced', (w) => w.cvsReplaced(1), '1 of your CVs was replaced by the backup’s.', '1 of your CVs was replaced by the folder’s.'],
+    ['CVs of mine replaced', (w) => w.cvsReplaced(2), '2 of your CVs were replaced by the backup’s.', '2 of your CVs were replaced by the folder’s.'],
+    [
+      'a CV to check',
+      (w) => w.cvsToCheck(1),
+      'Check 1 CV from the backup before you use it: it was made with facts or a brief that differ from yours.',
+      'Check 1 CV from your folder before you use it: it was made with facts or a brief that differ from yours.',
+    ],
+    [
+      'CVs to check',
+      (w) => w.cvsToCheck(2),
+      'Check 2 CVs from the backup before you use them: they were made with facts or a brief that differ from yours.',
+      'Check 2 CVs from your folder before you use them: they were made with facts or a brief that differ from yours.',
+    ],
+    [
+      'a CV from a newer app',
+      (w) => w.cvsNewer(1),
+      '1 CV in the backup is from a newer version of Get Me Hired, so it wasn’t brought in. Update the app first.',
+      '1 CV in your folder is from a newer version of Get Me Hired, so it wasn’t brought in. Update the app first.',
+    ],
+    [
+      'CVs from a newer app',
+      (w) => w.cvsNewer(2),
+      '2 CVs in the backup are from a newer version of Get Me Hired, so they weren’t brought in. Update the app first.',
+      '2 CVs in your folder are from a newer version of Get Me Hired, so they weren’t brought in. Update the app first.',
+    ],
+    [
+      'an application on the removed list',
+      (w) => w.removedLeftOut(['2026-12-01-acme-engineer']),
+      '1 application was left out, because its name is on your list of removed applications (2026-12-01-acme-engineer). To bring it in, allow it again under Removed in Applications, then bring the file in again.',
+      '1 application was left out, because its name is on your list of removed applications (2026-12-01-acme-engineer). To bring it in, allow it again under Removed in Applications, then read the folder again.',
+    ],
+    [
+      'applications on the removed list',
+      (w) => w.removedLeftOut(['2026-12-01-acme-engineer', '2026-12-02-birch-designer']),
+      '2 applications were left out, because their names are on your list of removed applications (2026-12-01-acme-engineer, 2026-12-02-birch-designer). To bring them in, allow them again under Removed in Applications, then bring the file in again.',
+      '2 applications were left out, because their names are on your list of removed applications (2026-12-01-acme-engineer, 2026-12-02-birch-designer). To bring them in, allow them again under Removed in Applications, then read the folder again.',
+    ],
+  ];
+
+  it.each(ROWS)('%s: the backup’s words are the ones it had, and the folder has its own', (_what, say, backup, folder) => {
+    expect(say(b)).toEqual(backup);
+    expect(say(r)).toEqual(folder);
+    expect(say(b)).not.toEqual(say(r));
+  });
+
+  it('the dialog’s title, its three choices and the refusal, for each source', () => {
+    expect(importDialogWords('backup')).toEqual({
+      confirmTitle: 'Bring in this backup?',
+      replaceProfile: 'Replace my profile with the one in the backup',
+      replaceBank: 'Replace my fact bank with the one in the backup',
+      replaceApplications: 'Where an application in the backup differs from mine, use the backup’s',
+      keepNote: '',
+      notSaved: 'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Open the backup again.',
+    });
+    expect(importDialogWords('folder')).toEqual({
+      confirmTitle: 'Bring in the files from your folder?',
+      replaceProfile: 'Replace my profile with the one in the folder',
+      replaceBank: 'Replace my fact bank with the one in the folder',
+      replaceApplications: 'Where an application in the folder differs from mine, use the folder’s',
+      keepNote: 'Where you keep yours, the next Save writes yours into the folder, over the copy there.',
+      notSaved: 'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Read the folder again.',
+    });
+  });
+
+  // A row found is pinned above. This is for a row not found: whatever a Read can say, with every count above
+  // zero and every outcome of the bank, names no backup; and a backup names no folder.
+  const full = (bank: MergeSummary['bank'], count: number): MergeSummary => ({
+    added: count,
+    alreadyHere: count,
+    profile: 'replaced',
+    runsAdded: count,
+    reportsKeptAway: ['2026-05-01.md', '2026-05-02.md'].slice(0, count),
+    needsReview: count,
+    blocked: count,
+    bank,
+    applications: {
+      added: count,
+      same: count,
+      kept: count,
+      replaced: count,
+      orphans: count,
+      refused: count,
+      reset: count,
+      marked: count,
+      notesTaken: count,
+      removedLeftOut: ['2026-12-01-acme-engineer', '2026-12-02-birch-designer'].slice(0, count),
+      versions: count,
+      versionsReplaced: count,
+      versionsToCheck: count,
+      versionsNewer: count,
+    },
+  });
+  const BANKS = Object.keys(b.bankDone) as MergeSummary['bank'][];
+
+  it('nothing a folder Read can say names a backup, and nothing a backup says names a folder', () => {
+    expect(BANKS).toHaveLength(7);
+    for (const bank of BANKS)
+      for (const count of [1, 2]) {
+        const fromFolder = importMessage(full(bank, count), 'folder');
+        const fromBackup = importMessage(full(bank, count), 'backup');
+        expect(fromFolder).not.toMatch(/backup/i);
+        expect(fromFolder).not.toContain('bring the file in');
+        expect(fromBackup).not.toMatch(/folder/i);
+        // Every sentence that names a source is in the message, so each was looked at.
+        const counts = full(bank, count).applications;
+        for (const [said, w] of [[fromBackup, b], [fromFolder, r]] as const)
+          for (const sentence of [w.bankDone[bank], w.applicationsDone(counts), w.cvsReplaced(count), w.cvsToCheck(count), w.cvsNewer(count), w.removedLeftOut(counts.removedLeftOut)]) expect(said).toContain(sentence);
+      }
+    for (const text of Object.values(importDialogWords('folder'))) expect(text).not.toMatch(/backup/i);
+    for (const text of Object.values(importDialogWords('backup'))) expect(text).not.toMatch(/folder/i);
+  });
+
+  it('the sentences on CVs take the source too', () => {
+    const counts = { versions: 1, versionsReplaced: 1, versionsToCheck: 1, versionsNewer: 1 };
+    expect(versionsMessage(counts, 'backup')).toBe(`1 CV was brought in. ${b.cvsReplaced(1)} ${b.cvsToCheck(1)} ${b.cvsNewer(1)}`);
+    expect(versionsMessage(counts, 'folder')).toBe(`1 CV was brought in. ${r.cvsReplaced(1)} ${r.cvsToCheck(1)} ${r.cvsNewer(1)}`);
+    // After a Save and after a Read, the folder says the same sentence.
+    expect(strings.data.folder.cvsToCheck).toBe(r.cvsToCheck);
+  });
+
+  it('the dialog reads no word of the backup’s that names a source: only the five that name none', () => {
+    const screen = readFileSync(new URL('./screens/Data.tsx', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+    const start = screen.indexOf('function ImportConfirm(');
+    const dialog = screen.slice(start, screen.indexOf('\nfunction ', start + 1));
+    expect(start).toBeGreaterThan(0);
+    expect(dialog.length).toBeGreaterThan(1000);
+    const used = [...new Set([...dialog.matchAll(/\bb\.(\w+)/g)].map((match) => match[1]))].sort();
+    expect(used).toEqual(['bankRefused', 'cancel', 'confirm', 'contents', 'mergeNote']);
+    for (const text of [b.cancel, b.confirm, b.mergeNote, b.contents(1, 1, true), b.contents(2, 2, false), ...Object.values(b.bankRefused)]) expect(text).not.toMatch(/backup|folder/i);
+    // No other door to the strings: the source’s words come through importDialogWords and importMessage alone.
+    expect(dialog).not.toMatch(/\bt\.|\bstrings\.|\bf\./);
+    expect(dialog).toContain('const words = importDialogWords(from);');
+    expect(dialog).toContain('importMessage(summary, from)');
+    // And each card says which it is.
+    expect(screen.match(/<ImportConfirm[^>]*from="backup"/g)).toHaveLength(1);
+    expect(screen.match(/<ImportConfirm[\s\S]{0,80}?from="folder"/g)).toHaveLength(1);
+  });
+});
+
+describe('a file kept out with its post or brief, where the folder holds nothing in its place', () => {
+  const f = strings.data.folder;
+
+  it('the sentence, word for word', () => {
+    expect(f.cvHeldBack(1)).toBe('1 CV file wasn’t saved to your folder: it goes with a job post or brief there that was left as it is.');
+    expect(f.cvHeldBack(2)).toBe('2 CV files weren’t saved to your folder: they go with a job post or brief there that was left as it is.');
+  });
+
+  it('is said after the files that were left, and before a CV the app can’t read', () => {
+    expect(folderSaveMessage(outcome({ cvLeft: 1, cvHeldBack: 2, cvNotWritten: 1 }), '2026-11-30')).toBe(`${f.nothingWritten} ${f.cvLeft(1)} ${f.cvHeldBack(2)} ${f.cvsNotSaved(1)}`);
+    const wrote = folderSaveMessage(outcome({ wrote: 2, cvLeft: 1, cvHeldBack: 1 }), '2026-11-30');
+    expect(wrote).toBe(`Saved 2 files to your folder. ${f.cvLeft(1)} ${f.cvHeldBack(1)}`);
+    expect(folderSaveMessage(outcome({ wrote: 2, cvLeft: 1 }), '2026-11-30')).not.toContain('wasn’t saved');
+  });
+
+  it('“nothing was changed” is said in exactly the cases it was said before the count was split', () => {
+    for (const wrote of [0, 1])
+      for (const cvLeft of [0, 1])
+        for (const cvHeldBack of [0, 1])
+          for (const cvNotWritten of [0, 1]) {
+            const said = folderSaveMessage(outcome({ wrote, cvLeft, cvHeldBack, cvNotWritten }), '2026-11-30');
+            // Before: one count, cvLeft, held both. Nothing written, nothing in that count, nothing kept back.
+            const before = wrote === 0 && cvLeft + cvHeldBack === 0 && cvNotWritten === 0;
+            expect(said === f.nothingToSave).toBe(before);
+            expect(said.includes(f.nothingWritten)).toBe(wrote === 0 && !before);
+          }
+  });
+
 });

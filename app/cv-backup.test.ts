@@ -12,7 +12,7 @@ import { backupFiles, backupZip, cvFile, cvsNotInBackup, mergeBackup, readBackup
 import { storedCv } from './cv-store';
 import { emptyData, type AppApplication, type AppData } from './data';
 import { readFolder } from './folder';
-import { checkFirst, importMessage, versionsMessage } from './folder-message';
+import { checkFirst, importDialogWords, importMessage, versionsMessage } from './folder-message';
 import { writeFolder } from './folder-write';
 import { inflateRaw } from './inflate';
 import { applyInMemory } from './memory-records';
@@ -852,7 +852,11 @@ describe('the whole import, through the tab’s queue', () => {
     const state = readFileSync(new URL('./state.tsx', import.meta.url), 'utf8');
     expect(state).toContain("saved: outcome === 'saved' || outcome === 'memory' };");
     const screen = readFileSync(new URL('./screens/Data.tsx', import.meta.url), 'utf8');
-    expect(screen).toContain("if (!summary.saved) return onDone({ tone: 'failure', text: b.notSaved });");
+    // The refusal is said in the words of the source the dialog was opened for; the Backup card opens it for a backup.
+    expect(screen).toContain("if (!summary.saved) return onDone({ tone: 'failure', text: words.notSaved });");
+    expect(screen).toContain('const words = importDialogWords(from);');
+    expect(screen).toContain('<ImportConfirm ref={dialog} pending={pending} from="backup" onClose');
+    expect(importDialogWords('backup').notSaved).toBe(b.notSaved);
     expect(b.notSaved).toMatch(/Nothing was brought in.*Open the backup again\./);
   });
 });
@@ -865,33 +869,33 @@ describe('what the import says', () => {
   };
 
   it('nothing about CVs when none came', () => {
-    expect(versionsMessage(counts({}))).toBe('');
-    expect(importMessage(summaryOf({}))).not.toMatch(/CV/);
+    expect(versionsMessage(counts({}), 'backup')).toBe('');
+    expect(importMessage(summaryOf({}), 'backup')).not.toMatch(/CV/);
     expect(checkFirst(summaryOf({}))).toBe(false);
   });
 
   it('those brought in, one and many', () => {
-    expect(versionsMessage(counts({ versions: 1 }))).toBe('1 CV was brought in.');
-    expect(versionsMessage(counts({ versions: 3 }))).toBe('3 CVs were brought in.');
+    expect(versionsMessage(counts({ versions: 1 }), 'backup')).toBe('1 CV was brought in.');
+    expect(versionsMessage(counts({ versions: 3 }), 'backup')).toBe('3 CVs were brought in.');
   });
 
   it('mine written over is always said apart from those brought in', () => {
-    expect(versionsMessage(counts({ versionsReplaced: 1 }))).toBe('1 of your CVs was replaced by the backup’s.');
-    expect(versionsMessage(counts({ versions: 1, versionsReplaced: 2 }))).toBe('1 CV was brought in. 2 of your CVs were replaced by the backup’s.');
+    expect(versionsMessage(counts({ versionsReplaced: 1 }), 'backup')).toBe('1 of your CVs was replaced by the backup’s.');
+    expect(versionsMessage(counts({ versions: 1, versionsReplaced: 2 }), 'backup')).toBe('1 CV was brought in. 2 of your CVs were replaced by the backup’s.');
     expect(checkFirst(summaryOf({ versions: 1, versionsReplaced: 2 }))).toBe(false);
   });
 
   it('those to check make it a check-first message', () => {
-    expect(versionsMessage(counts({ versions: 1, versionsToCheck: 1 }))).toBe(
+    expect(versionsMessage(counts({ versions: 1, versionsToCheck: 1 }), 'backup')).toBe(
       '1 CV was brought in. Check 1 CV from the backup before you use it: it was made with facts or a brief that differ from yours.',
     );
     expect(b.cvsToCheck(2)).toBe('Check 2 CVs from the backup before you use them: they were made with facts or a brief that differ from yours.');
     expect(checkFirst(summaryOf({ versions: 1, versionsToCheck: 1 }))).toBe(true);
-    expect(importMessage(summaryOf({ versions: 1, versionsToCheck: 1 }))).toContain(b.cvsToCheck(1));
+    expect(importMessage(summaryOf({ versions: 1, versionsToCheck: 1 }), 'backup')).toContain(b.cvsToCheck(1));
   });
 
   it('those left out as newer, and the one the download can’t hold', () => {
-    expect(versionsMessage(counts({ versionsNewer: 1 }))).toBe('1 CV in the backup is from a newer version of Get Me Hired, so it wasn’t brought in. Update the app first.');
+    expect(versionsMessage(counts({ versionsNewer: 1 }), 'backup')).toBe('1 CV in the backup is from a newer version of Get Me Hired, so it wasn’t brought in. Update the app first.');
     expect(b.cvsNewer(2)).toBe('2 CVs in the backup are from a newer version of Get Me Hired, so they weren’t brought in. Update the app first.');
     expect(b.cvsNotInBackup(1)).toBe('1 CV couldn’t be put in the backup: this browser holds it in a form the app can’t read. Everything else is in it.');
     expect(b.cvsNotInBackup(2)).toBe('2 CVs couldn’t be put in the backup: this browser holds them in a form the app can’t read. Everything else is in it.');
@@ -899,6 +903,6 @@ describe('what the import says', () => {
 
   it('a real import says what its merge counted', () => {
     const merged = mergeBackup(stored(), theirs(), false, false, { records: [record(ACME, { cv: OTHER }), record(BIRCH)], replace: true });
-    expect(importMessage(merged.summary)).toContain('1 application was replaced by the backup’s. 1 of your CVs was replaced by the backup’s.');
+    expect(importMessage(merged.summary, 'backup')).toContain('1 application was replaced by the backup’s. 1 of your CVs was replaced by the backup’s.');
   });
 });

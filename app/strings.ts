@@ -31,6 +31,47 @@ const fieldNames: Record<RequiredField, string> = {
 /** "the roles you want and your pay floor", for the fields still empty (AC-3.6). */
 const missingWords = (fields: readonly RequiredField[]) => listWords(fields.map((field) => fieldNames[field]));
 
+/**
+ * The sentences, after files are brought in, that name where the files came from: a backup ZIP or the linked
+ * folder (FR-9.2, FR-9.3). Built once and called for each, so the two can’t drift apart in the words they
+ * share. Only the words in `from` differ.
+ */
+const broughtInFrom = (from: { place: string; its: string; Its: string; again: string; retry: string }) => ({
+  notSaved: `Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. ${from.again}`,
+  applicationsDone: (a: { added: number; same: number; kept: number; replaced: number; orphans: number; refused: number }) =>
+    [
+      a.added > 0 ? `${plural(a.added, 'application was', 'applications were')} added.` : '',
+      a.replaced > 0 ? `${plural(a.replaced, 'application was', 'applications were')} replaced by ${from.its}.` : '',
+      a.kept > 0
+        ? `${plural(a.kept, `application in ${from.place} differs`, `applications in ${from.place} differ`)} from yours and ${a.kept === 1 ? 'was' : 'were'} not brought in: yours ${a.kept === 1 ? 'was' : 'were'} kept.`
+        : '',
+      a.orphans > 0 ? `${plural(a.orphans, 'job post with no application was', 'job posts with no application were')} brought in.` : '',
+      a.refused > 0 ? `${plural(a.refused, 'application file couldn’t be read and was', 'application files couldn’t be read and were')} left out.` : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  bankDone: {
+    added: 'The fact bank was added.',
+    replaced: 'Your fact bank was replaced.',
+    kept: `Your fact bank was kept. ${from.Its} is different, and wasn’t brought in.`,
+    same: '',
+    none: '',
+    newer: `${from.Its} fact bank is from a newer version of Get Me Hired, so it wasn’t brought in. Update the app first.`,
+    damaged: `${from.Its} fact bank is damaged, so it wasn’t brought in. Everything else was.`,
+  },
+  // CV versions that came in (FR-14.1, FRD D24). A CV of the user’s that was written over is always counted apart
+  // from those brought in: it can’t be undone.
+  cvsReplaced: (count: number) => `${plural(count, 'of your CVs was', 'of your CVs were')} replaced by ${from.its}.`,
+  cvsToCheck: (count: number) =>
+    `Check ${plural(count, 'CV', 'CVs')} from ${from.place} before you use ${count === 1 ? 'it: it was' : 'them: they were'} made with facts or a brief that differ from yours.`,
+  cvsNewer: (count: number) =>
+    `${plural(count, `CV in ${from.place} is`, `CVs in ${from.place} are`)} from a newer version of Get Me Hired, so ${count === 1 ? 'it wasn’t' : 'they weren’t'} brought in. Update the app first.`,
+  // Applications a file holds under a name on the list of removed applications (FR-19.8): left out, and said by name.
+  removedLeftOut: (names: readonly string[]) =>
+    `${plural(names.length, 'application was', 'applications were')} left out, because ${names.length === 1 ? 'its name is' : 'their names are'} on your list of removed applications (${names.join(', ')}). To bring ${names.length === 1 ? 'it' : 'them'} in, allow ${names.length === 1 ? 'it' : 'them'} again under Removed in Applications, then ${from.retry}.`,
+});
+const fromBackup = broughtInFrom({ place: 'the backup', its: 'the backup’s', Its: 'The backup’s', again: 'Open the backup again.', retry: 'bring the file in again' });
+const fromFolder = broughtInFrom({ place: 'your folder', its: 'the folder’s', Its: 'The folder’s', again: 'Read the folder again.', retry: 'read the folder again' });
 export const strings = {
   appName: 'Get Me Hired',
   pwa: {
@@ -1088,8 +1129,12 @@ export const strings = {
       cvLeft: (count: number) =>
         `${plural(count, 'CV file or row in your folder was', 'CV files or rows in your folder were')} changed outside this browser, or couldn’t be read, so ${count === 1 ? 'it was' : 'they were'} left as ${count === 1 ? 'it is' : 'they are'}. ${count === 1 ? 'It' : 'They'} may still hold details of a person you deleted here. Read the folder to choose which to keep.`,
       mergeNotSaved: 'Your folder was saved, but what it held couldn’t be brought into this browser: another tab saved at the same moment. Read the folder again.',
-      cvsToCheck: (count: number) =>
-        `Check ${plural(count, 'CV', 'CVs')} from your folder before you use ${count === 1 ? 'it' : 'them'}: ${count === 1 ? 'it was' : 'they were'} made with facts or a brief that differ from yours.`,
+      // A file of this browser’s that a Save kept out because the post or brief it goes with was left, where the
+      // folder holds no file in its place: nothing there was "changed outside", so it is said apart from cvLeft.
+      cvHeldBack: (count: number) =>
+        `${plural(count, 'CV file wasn’t', 'CV files weren’t')} saved to your folder: ${count === 1 ? 'it goes' : 'they go'} with a job post or brief there that was left as it is.`,
+      // Said after a Save and after a Read: the same sentence.
+      cvsToCheck: fromFolder.cvsToCheck,
       cvsNotSaved: (count: number) =>
         `${plural(count, 'CV wasn’t', 'CVs weren’t')} saved to your folder: this browser holds ${count === 1 ? 'it' : 'them'} in a form the app can’t read.`,
       saved: (files: number, backup: { day: string; kind: 'first' | 'written-over' } | null, kept: number, blocked: number, added: number, heldPeople: number) =>
@@ -1119,6 +1164,10 @@ export const strings = {
       failed: 'The folder couldn’t be linked. Try again.',
       confirmTitle: 'Bring in the files from your folder?',
       replaceProfile: 'Replace my profile with the one in the folder',
+      replaceBank: 'Replace my fact bank with the one in the folder',
+      replaceApplications: 'Where an application in the folder differs from mine, use the folder’s',
+      // What a Read says after the files are brought in, where a backup would name itself.
+      afterRead: fromFolder,
       keepNote: 'Where you keep yours, the next Save writes yours into the folder, over the copy there.',
       problems: {
         'not-backup': 'This folder has none of the skill’s files (profile.md, leads.csv or get-me-hired.json).',
@@ -1153,47 +1202,21 @@ export const strings = {
         `${plural(names.length, 'report file was', 'report files were')} left out, because a report with that name was deleted here (${names.join(', ')}). The app matches by file name, so check it isn’t another report. ${names.length === 1 ? 'The file itself is not changed.' : 'The files themselves are not changed.'}`,
       replaceBank: 'Replace my fact bank with the one in the backup',
       replaceApplications: 'Where an application in the backup differs from mine, use the backup’s',
-      notSaved: 'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Open the backup again.',
-      applicationsDone: (a: { added: number; same: number; kept: number; replaced: number; orphans: number; refused: number }) =>
-        [
-          a.added > 0 ? `${plural(a.added, 'application was', 'applications were')} added.` : '',
-          a.replaced > 0 ? `${plural(a.replaced, 'application was', 'applications were')} replaced by the backup’s.` : '',
-          a.kept > 0 ? `${plural(a.kept, 'application in the backup differs', 'applications in the backup differ')} from yours and ${a.kept === 1 ? 'was' : 'were'} not brought in: yours ${a.kept === 1 ? 'was' : 'were'} kept.` : '',
-          a.orphans > 0 ? `${plural(a.orphans, 'job post with no application was', 'job posts with no application were')} brought in.` : '',
-          a.refused > 0 ? `${plural(a.refused, 'application file couldn’t be read and was', 'application files couldn’t be read and were')} left out.` : '',
-        ]
-          .filter(Boolean)
-          .join(' '),
+      // The sentences that name the backup, shared with the linked folder’s Read: notSaved, applicationsDone,
+      // bankDone, cvsReplaced, cvsToCheck, cvsNewer and removedLeftOut (broughtInFrom, above).
+      ...fromBackup,
       bankRefused: {
         newer: 'Its fact bank is from a newer version of Get Me Hired, so it won’t be brought in. The rest will.',
         damaged: 'Its fact bank is damaged, so it won’t be brought in. The rest will.',
       },
-      bankDone: {
-        added: 'The fact bank was added.',
-        replaced: 'Your fact bank was replaced.',
-        kept: 'Your fact bank was kept. The backup’s is different, and wasn’t brought in.',
-        same: '',
-        none: '',
-        newer: 'The backup’s fact bank is from a newer version of Get Me Hired, so it wasn’t brought in. Update the app first.',
-        damaged: 'The backup’s fact bank is damaged, so it wasn’t brought in. Everything else was.',
-      },
       reviewDone: (count: number) => `${plural(count, 'row needs', 'rows need')} a look: see the notes on those leads.`,
-      // CV versions in a backup (FR-14.1, FRD D24). A CV of the user's that was written over is always counted apart
-      // from those brought in: it can't be undone.
+      // CV versions that came in (FR-14.1, FRD D24), from a backup or the folder: the sentence names neither.
       cvsDone: (count: number) => `${plural(count, 'CV was', 'CVs were')} brought in.`,
-      cvsReplaced: (count: number) => `${plural(count, 'of your CVs was', 'of your CVs were')} replaced by the backup’s.`,
-      cvsToCheck: (count: number) =>
-        `Check ${plural(count, 'CV', 'CVs')} from the backup before you use ${count === 1 ? 'it: it was' : 'them: they were'} made with facts or a brief that differ from yours.`,
-      cvsNewer: (count: number) =>
-        `${plural(count, 'CV in the backup is', 'CVs in the backup are')} from a newer version of Get Me Hired, so ${count === 1 ? 'it wasn’t' : 'they weren’t'} brought in. Update the app first.`,
       // Said at Download when a stored CV can't be written to a file at all (backup.ts, cvFile).
       cvsNotInBackup: (count: number) =>
         `${plural(count, 'CV', 'CVs')} couldn’t be put in the backup: this browser holds ${count === 1 ? 'it' : 'them'} in a form the app can’t read. Everything else is in it.`,
       // Notes that came in for applications already here (FR-19.7), so a file that brought only notes is not "nothing new".
       notesTaken: (count: number) => `Notes came in for ${plural(count, 'application', 'applications')} you already had.`,
-      // Applications a file holds under a name on the list of removed applications (FR-19.8): left out, and said by name.
-      removedLeftOut: (names: readonly string[]) =>
-        `${plural(names.length, 'application was', 'applications were')} left out, because ${names.length === 1 ? 'its name is' : 'their names are'} on your list of removed applications (${names.join(', ')}). To bring ${names.length === 1 ? 'it' : 'them'} in, allow ${names.length === 1 ? 'it' : 'them'} again under Removed in Applications, then bring the file in again.`,
       // What the app changed in the user's own judgement while bringing files in (FRD D24): always said.
       judgedChanged: (reset: number, marked: number) =>
         [

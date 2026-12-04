@@ -13,7 +13,7 @@ import { backupFiles, cvForFolder, mergeBackup, readBackupFiles, type Incoming, 
 import { emptyData, FILE_FORMAT_VERSION, type AppApplication, type AppData } from './data';
 import { readFolder, type LinkedFolder } from './folder';
 import { clearCopies, scanForPerson } from './folder-clear';
-import { folderSaveMessage, folderSaveWithMerge, type SaveOutcome } from './folder-message';
+import { folderSaveMessage, folderSaveWithMerge, importDialogWords, importMessage, versionsMessage, type SaveOutcome } from './folder-message';
 import { saveToLinkedFolder } from './folder-save';
 import { baseAfterRead, emptyBase, sha256, type FolderBase } from './folder-sync';
 import { planFolderWrite, writeFolder, type WritableFolder } from './folder-write';
@@ -339,8 +339,8 @@ describe('a version stays with its post and its brief', () => {
     expect(own(files)).not.toContain(CV(ACME));
     expect(dec(files.get(POST_FILE(ACME)))).toBe(writePostingMd(post('Changed by hand in the folder.')));
     expect(result.nextBase.cvs).toEqual({});
-    // The post and the version are both counted: neither is in the folder as this browser has it.
-    expect(result.cvLeft).toBe(2);
+    // The post is left as the folder has it. The version has no file there, so it is counted apart: kept out, not left.
+    expect([result.cvLeft, result.cvHeldBack]).toEqual([1, 1]);
     expect(numberIn(files)).toBeLessThan(7);
   });
 
@@ -350,7 +350,7 @@ describe('a version stays with its post and its brief', () => {
     expect(own(files)).not.toContain(CV(ACME));
     expect(dec(files.get(BRIEF_FILE(ACME)))).toBe(writeBrief(brief([['q1', 'some TypeScript']])));
     expect(result.nextBase.cvs).toEqual({});
-    expect(result.cvLeft).toBe(2);
+    expect([result.cvLeft, result.cvHeldBack]).toEqual([1, 1]);
   });
 
   it('a brief in the folder that this browser never took in keeps the version out too', async () => {
@@ -358,7 +358,7 @@ describe('a version stays with its post and its brief', () => {
     const { result } = await save(files, mine({ brief: undefined }));
     expect(own(files)).not.toContain(CV(ACME));
     expect(result.nextBase.cvs).toEqual({});
-    expect(result.cvLeft).toBe(2);
+    expect([result.cvLeft, result.cvHeldBack]).toEqual([1, 1]);
   });
 
   it('a brief.json the app can’t read keeps the version out', async () => {
@@ -401,7 +401,7 @@ describe('a version stays with its post and its brief', () => {
     expect(result.nextBase.cvs[ACME]).toBeUndefined();
     expect(result.nextBase.briefs[ACME]).toBeUndefined();
     expect(result.nextBase.posts[ACME]).toBeUndefined();
-    expect(result.cvLeft).toBe(3);
+    expect([result.cvLeft, result.cvHeldBack]).toEqual([3, 0]);
   });
 
   it('with no brief to write, a post that can’t be written at write time still takes its version with it', async () => {
@@ -412,7 +412,7 @@ describe('a version stays with its post and its brief', () => {
     if (!result.ok) throw new Error(result.problem);
     expect([...files.keys()].some((name) => name.toLowerCase() === CV(ACME))).toBe(false);
     expect(result.nextBase.cvs[ACME]).toBeUndefined();
-    expect(result.cvLeft).toBe(2);
+    expect([result.cvLeft, result.cvHeldBack]).toEqual([1, 1]);
   });
 
   it('a brief that can’t be written at write time takes its version with it', async () => {
@@ -439,7 +439,143 @@ describe('a version stays with its post and its brief', () => {
     expect(result.nextBase.cvs[ACME]).toBeUndefined();
     expect(result.nextBase.briefs[ACME]).toBeUndefined();
     expect(result.nextBase.posts[ACME]).toBeDefined();
-    expect(result.cvLeft).toBe(2);
+    expect([result.cvLeft, result.cvHeldBack]).toEqual([1, 1]);
+  });
+});
+
+describe('a folder whose only CV file is one cv.json', () => {
+  it('is not read on its own, so it is left and counted, never written over; with its post beside it, the next Save reads it', async () => {
+    // readBackupFiles reads a cv.json beside the files of a backup: alone, the CV files of the folder are no
+    // backup to it, so nothing of them is read. The safe side: what was not read is never written over.
+    const files = new Map(backupFiles(emptyData(), []).map((file) => [file.name, file.data]));
+    files.set(CV(ACME), enc(writeCv(THIRD)));
+    expect(own(files).filter((name) => name.startsWith('applications') || name === 'bank.json')).toEqual([CV(ACME)]);
+    const records = [record(ACME, { cv: version() }), record(BIRCH)];
+    const first = await save(files, records);
+    expect(dec(files.get(CV(ACME)))).toBe(writeCv(THIRD));
+    expect(first.log.filter((line) => line.endsWith(`write ${CV(ACME)}`) || line === `write ${CV(ACME)}`)).toEqual([]);
+    expect([first.result.cvLeft, first.result.cvHeldBack]).toEqual([1, 0]);
+    expect(first.result.nextBase.cvs).toEqual({});
+    // The Save wrote this browser’s post and brief beside it, so now it is read: another version than mine,
+    // never settled here, so it is left again, this time as a file that was read.
+    expect(files.has(POST_FILE(ACME))).toBe(true);
+    const second = await save(files, records, first.result.nextBase);
+    expect(second.result.incoming?.versions).toEqual([{ folder: ACME, cv: THIRD }]);
+    expect(dec(files.get(CV(ACME)))).toBe(writeCv(THIRD));
+    expect([second.result.cvLeft, second.result.cvHeldBack]).toEqual([1, 0]);
+    expect(second.result.nextBase.cvs).toEqual({});
+  });
+});
+
+describe('a Read says where the files came from in the folder’s words', () => {
+  it('with the tick, a real merge of a folder says the folder’s CV replaced mine', async () => {
+    const incoming = await incomingOf(folderOf([record(ACME, { posting: post('Changed by hand in the folder.'), cv: THIRD }), record(BIRCH)]));
+    const merged = mergeBackup(stored(), incoming, false, false, { records: [record(ACME, { cv: OTHER }), record(BIRCH)], replace: true });
+    const said = importMessage(merged.summary, 'folder');
+    expect(said).toContain('1 application was replaced by the folder’s. 1 of your CVs was replaced by the folder’s.');
+    expect(said).not.toMatch(/backup/i);
+    // The same merge, had it been a backup, says it as a backup always has.
+    expect(importMessage(merged.summary, 'backup')).toContain('1 application was replaced by the backup’s. 1 of your CVs was replaced by the backup’s.');
+  });
+
+  it('with no tick, it says the folder’s application differs and mine was kept', async () => {
+    const incoming = await incomingOf(folderOf([record(ACME, { posting: post('Changed by hand in the folder.'), cv: THIRD }), record(BIRCH)]));
+    const merged = mergeBackup(stored(), incoming, false, false, { records: [record(ACME, { cv: OTHER }), record(BIRCH)], replace: false });
+    expect(importMessage(merged.summary, 'folder')).toContain('1 application in your folder differs from yours and was not brought in: yours was kept.');
+  });
+});
+
+// The owner’s choice, 2026-12-04: a file of this browser’s kept out with a post or brief that was left is
+// counted apart (cvHeldBack) where the folder holds no file in its place. It is counting only. Each case below
+// carries what main f155262 gave before the split: its one count, and a hash of every file in the folder after
+// the Save with what the Save settled. The sum must be main’s count and the hash main’s hash.
+describe('counting a kept-out file apart moves no decision', () => {
+  const changed = post('Changed by hand in the folder.');
+  const otherBrief = brief([['q1', 'some TypeScript']]);
+  const upper = ACME.replace('acme', 'ACME');
+  const mine = (extra: Partial<ApplicationRecord> = {}) => [record(ACME, { cv: version(), ...extra }), record(BIRCH)];
+  const without = (files: Map<string, Uint8Array>, ...names: string[]) => {
+    for (const name of names) files.delete(name);
+    return files;
+  };
+  const byHand = () => enc(writePostingMd(post('Written by hand.')));
+  interface Case {
+    name: string;
+    files: () => Map<string, Uint8Array>;
+    records: ApplicationRecord[];
+    caseless?: boolean;
+    /** A brief.json that appears after the folder was read. */
+    plant?: boolean;
+    main: { left: number; sha: string };
+    now: [left: number, heldBack: number];
+  }
+  const cases: Case[] = [
+    { name: 'a post left, no brief on either side, no cv.json there', files: () => folderOf([record(ACME, { posting: changed, brief: undefined }), record(BIRCH)]), records: mine({ brief: undefined }), main: { left: 2, sha: 'c37a2882f155aa24150c8f927eb908105b4c1e3246b12cf4706621a2e05dabac' }, now: [1, 1] },
+    { name: 'a post left, no brief.json and no cv.json there', files: () => without(folderOf([record(ACME, { posting: changed }), record(BIRCH)]), BRIEF_FILE(ACME)), records: mine(), main: { left: 3, sha: 'c37a2882f155aa24150c8f927eb908105b4c1e3246b12cf4706621a2e05dabac' }, now: [1, 2] },
+    { name: 'a post left, another brief.json and another cv.json there', files: () => folderOf([record(ACME, { posting: changed, brief: otherBrief, cv: THIRD }), record(BIRCH)]), records: mine(), main: { left: 3, sha: 'c6d36262bbae2aa9882752dccdcd0c64847a8bd70466c00ce4fd66fe2df40f4b' }, now: [3, 0] },
+    { name: 'a brief left, no cv.json there', files: () => folderOf([record(ACME, { brief: otherBrief }), record(BIRCH)]), records: mine(), main: { left: 2, sha: '0fffc209c57f86220883497a6aff7f37cfc98123ab16badb68882b27b3a6b704' }, now: [1, 1] },
+    { name: 'a brief left, another cv.json there', files: () => folderOf([record(ACME, { brief: otherBrief, cv: THIRD }), record(BIRCH)]), records: mine(), main: { left: 2, sha: '4a8508af3d69c465bb67e020ea1eadef1c56c2b05133512e8d81f96c4e76e240' }, now: [2, 0] },
+    { name: 'a brief this browser never took in, no cv.json there', files: () => folderOf([record(ACME), record(BIRCH)]), records: mine({ brief: undefined }), main: { left: 2, sha: 'dd6d519ffabf01733d01d06cbd190e4a171c18dafb90f776d1a333ac45b19f25' }, now: [1, 1] },
+    { name: 'a post skipped at write time, with no brief to write', files: () => new Map([[POST_FILE(upper), byHand()]]), records: mine({ brief: undefined }), caseless: true, main: { left: 2, sha: '6821c53838d4c4518f30053ceb3f87eab409f5e13024e804d90c4a0efb971c2a' }, now: [1, 1] },
+    { name: 'a post skipped at write time, with a brief to write', files: () => new Map([[POST_FILE(upper), byHand()]]), records: mine(), caseless: true, main: { left: 3, sha: '6821c53838d4c4518f30053ceb3f87eab409f5e13024e804d90c4a0efb971c2a' }, now: [1, 2] },
+    {
+      name: 'a post skipped at write time, its brief and cv.json there under the same other name',
+      files: () => new Map([[POST_FILE(upper), byHand()], [BRIEF_FILE(upper), enc(writeBrief(otherBrief))], [CV(upper), enc(writeCv(THIRD))]]),
+      records: mine(),
+      caseless: true,
+      main: { left: 3, sha: '3d7d01502ea96461c1bada96ead42afca93fafb4a055c53bb6e49d0d5464c318' },
+      now: [3, 0],
+    },
+    { name: 'a brief skipped at write time', files: () => new Map(), records: mine(), plant: true, main: { left: 2, sha: 'cc17080656bdbf971592c76648be58d4c9d02846ecb94ed4c2fb97cc0635d44e' }, now: [1, 1] },
+  ];
+
+  it.each(cases)('$name', async ({ files: build, records, caseless, plant, main, now }) => {
+    const files = build();
+    const made = memFolder(files, { caseless });
+    let planted = false;
+    const folder: WritableFolder = !plant
+      ? made.folder
+      : {
+          ...made.folder,
+          getDirectoryHandle: async (name, options) => {
+            // The first directory the writer makes is for its writes: the read is over.
+            if (options?.create && !planted) {
+              planted = true;
+              files.set(BRIEF_FILE(ACME), enc(writeBrief(otherBrief)));
+            }
+            return made.folder.getDirectoryHandle(name, options);
+          },
+        };
+    const result = await writeFolder(folder, stored(), DAY, { records });
+    if (!result.ok) throw new Error(result.problem);
+    const after = [...files].sort(([a], [z]) => (a < z ? -1 : a > z ? 1 : 0)).map(([name, data]) => [name, dec(data)]);
+    const sha = await sha256(JSON.stringify([after, result.nextBase, result.wrote, result.copied, result.backedUp]));
+    expect({ left: result.cvLeft + result.cvHeldBack, sha }).toEqual(main);
+    expect([result.cvLeft, result.cvHeldBack]).toEqual(now);
+    // A kept-out file never comes alone: what kept it out is a file in the folder that was left, and counted.
+    if (result.cvHeldBack > 0) expect(result.cvLeft).toBeGreaterThan(0);
+    const said = folderSaveMessage({ ...result, added: 0 }, DAY);
+    expect(said.includes(f.cvLeft(result.cvLeft))).toBe(true);
+    expect(said.includes('wasn’t saved to your folder: it goes') || said.includes('weren’t saved to your folder: they go')).toBe(result.cvHeldBack > 0);
+    if (result.cvHeldBack > 0) expect(said.indexOf(f.cvHeldBack(result.cvHeldBack))).toBeGreaterThan(said.indexOf(f.cvLeft(result.cvLeft)));
+  });
+
+  it('through the Save button’s own path, a kept-out file is said after its cause, as a plain message', async () => {
+    setUp({ data: { ...stored(), formatVersion: 2, revision: 1 }, [recordKey(ACME)]: record(ACME, { cv: version(), brief: undefined }), [recordKey(BIRCH)]: record(BIRCH) });
+    const made = memFolder(folderOf([record(ACME, { posting: changed, brief: undefined }), record(BIRCH)]));
+    const allowed = async () => 'granted' as const;
+    const actions = {
+      savedSnapshot: async () => {
+        const saved = await loadSavedState();
+        if (!saved.data) throw new Error('nothing saved');
+        return { data: saved.data, records: saved.records };
+      },
+      // What the folder held is not brought in here: this test is about what the Save itself says.
+      importBackup: async (incoming: Incoming) => ({ ...mergeBackup(stored(), incoming, false).summary, saved: true }),
+    };
+    const saved = await saveToLinkedFolder({ ...made.folder, queryPermission: allowed, requestPermission: allowed } as unknown as LinkedFolder, actions, DAY);
+    expect(saved).toMatchObject({ ok: true, tone: 'info' });
+    expect(saved.text).toBe(`${f.nothingWritten} ${f.cvLeft(1)} ${f.cvHeldBack(1)}`);
   });
 });
 
@@ -545,7 +681,7 @@ describe('two stated limits of the number (FRD D24)', () => {
 });
 
 describe('what a Save says', () => {
-  const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, cvNotWritten: 0, added: 0, copied: 0, ...change });
+  const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, cvHeldBack: 0, cvNotWritten: 0, added: 0, copied: 0, ...change });
   const merged = (change: Partial<MergeSummary['applications']>): Pick<MergeSummary, 'applications' | 'reportsKeptAway'> => {
     const read = readBackupFiles(backupFiles(emptyData(), []));
     if (!read.ok) throw new Error(read.problem);
@@ -576,7 +712,8 @@ describe('what a Save says', () => {
     expect(text).not.toMatch(/backup’s|the backup|newer version|brought in/);
     expect(folderSaveWithMerge(outcome({ wrote: 1 }), DAY, merged({ versions: 3, versionsNewer: 2 }))).not.toContain('CV');
     expect(folderSaveWithMerge(outcome({ wrote: 1 }), DAY, null)).not.toContain('CV');
-    // A Read's message is the backup's, with the backup's own sentences.
+    // A Read says it in the same sentence as a Save, and a backup in its own.
+    expect(versionsMessage({ versions: 0, versionsReplaced: 0, versionsToCheck: 2, versionsNewer: 0 }, 'folder')).toBe(f.cvsToCheck(2));
     expect(b.cvsToCheck(1)).toContain('from the backup');
   });
 });
@@ -690,9 +827,11 @@ describe('a Save and a Read through the tab’s queue', () => {
     expect(await sync.write(merged.data, merged.records)).toBe('stale');
     expect(JSON.stringify([...idb.records])).toBe(before);
     expect(recordIn(idb, ACME)).not.toHaveProperty('cv');
-    // The screen says nothing was brought in, and settles nothing: afterSaved comes after the check.
+    // The screen says nothing was brought in, in the folder’s words, and settles nothing: afterSaved comes after the check.
     const screen = readFileSync(new URL('./screens/Data.tsx', import.meta.url), 'utf8');
-    const refused = screen.indexOf("if (!summary.saved) return onDone({ tone: 'failure', text: b.notSaved });");
+    const refused = screen.indexOf("if (!summary.saved) return onDone({ tone: 'failure', text: words.notSaved });");
+    expect(importDialogWords('folder').notSaved).toBe('Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Read the folder again.');
+    expect(screen).toMatch(/<ImportConfirm\s+ref=\{dialog\}\s+pending=\{pending\}\s+from="folder"/);
     const settles = screen.indexOf('await afterSaved?.(pending)');
     expect(refused).toBeGreaterThan(0);
     expect(settles).toBeGreaterThan(refused);
