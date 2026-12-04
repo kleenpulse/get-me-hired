@@ -416,3 +416,52 @@ export function summaryWords(cv: Pick<CvVersion, 'summary'>, bank: Bank): { kind
   const held = usableSummaries(bank).find((summary) => summary.id === cv.summary.from);
   return held ? { kind: 'bank', text: held.text } : null;
 }
+
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+
+/**
+ * Whether everything a version names by id reads the same in two banks: each fact (its words, its numbers, the
+ * role or project it stands under), each role and project (what a page prints of it), and a summary named by
+ * id. False when either bank lacks one of them. A version holds ids, never copies, so one made against `from`
+ * and read against `to` prints `to`'s words: this says whether they are the words it was made with.
+ *
+ * It asks nothing cvProblems asks (the headline and the skills are held as text, and cvProblems reads them
+ * against the bank in force), and it reads no line's `text`: a reword that came across a bank was worded
+ * against the other bank's fact, and only the truth guard (FRD §6.15) can say whether it still holds.
+ */
+export function namesTheSame(cv: CvVersion, from: Bank, to: Bank): boolean {
+  const both = <T extends { id: string }>(a: readonly T[], b: readonly T[], id: string, same: (x: T, y: T) => boolean): boolean => {
+    const x = a.find((item) => item.id === id);
+    const y = b.find((item) => item.id === id);
+    return x !== undefined && y !== undefined && same(x, y);
+  };
+  const factIds = new Set([...cv.roles, ...cv.projects].flatMap((entry) => entry.facts.flatMap((line) => line.factIds)));
+  for (const id of factIds) {
+    if (!both(from.facts, to.facts, id, (x, y) => x.text === y.text && x.parent === y.parent && sameList(x.numbers, y.numbers))) return false;
+  }
+  for (const { id } of cv.roles) {
+    const same = both(
+      from.roles,
+      to.roles,
+      id,
+      (x, y) => x.employer === y.employer && x.title === y.title && x.start === y.start && x.end === y.end && x.link === y.link && sameList(x.stack, y.stack),
+    );
+    if (!same) return false;
+  }
+  for (const { id } of cv.projects) {
+    const same = both(
+      from.projects,
+      to.projects,
+      id,
+      (x, y) => x.name === y.name && x.tagline === y.tagline && x.link === y.link && x.source === y.source && x.date === y.date && sameList(x.stack, y.stack),
+    );
+    if (!same) return false;
+  }
+  if (cv.summary.from !== SUMMARY_WRITTEN && !both(from.summaries, to.summaries, cv.summary.from, (x, y) => x.text === y.text)) return false;
+  return true;
+}
+
+/** Every requirement id a version's lines say they back, each once. */
+export function backedIds(cv: Pick<CvVersion, 'roles' | 'projects'>): string[] {
+  return [...new Set([...cv.roles, ...cv.projects].flatMap((entry) => entry.facts.flatMap((line) => line.backs)))];
+}

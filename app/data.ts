@@ -35,17 +35,24 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  */
 export const FORMAT_VERSION = 7;
 /**
- * The newest get-me-hired.json this app reads, in a backup or the linked folder (FRD §11.4). A file's
+ * The newest get-me-hired.json this app reads in a backup (FRD §11.4). A file's
  * format_version is 1 or 2, or 5 when it holds application notes, or 6 when it holds the list of removed
  * applications, so that an app that reads less refuses the file and never writes over it. A file never says 3 or
  * 4: bank.json carries its own version, and a deleted report needs none.
  *
- * It parts from FORMAT_VERSION at 7: stored data can hold a CV version, and no file can yet. A file that says 7
- * was written by an app that also reads and writes what 7 means in a file (most likely cv.json). Read as a
- * format this app knows, it would come in looking whole with those files left out, so it is refused as newer.
- * The change that reads them raises this.
+ * Or 7 when the backup holds a CV version, as `applications/<folder>/cv.json` (FRD §11.8): an app that reads
+ * only 6 would bring the rest in and leave the CVs out without a word, so it refuses the file instead.
+ *
+ * This is the ceiling for a backup ZIP. The linked folder has its own, FOLDER_FORMAT_VERSION, below.
  */
-export const FILE_FORMAT_VERSION = 6;
+export const FILE_FORMAT_VERSION = 7;
+/**
+ * The newest get-me-hired.json this app reads in the linked folder (FRD §11.4). It stays at 6 while the folder
+ * neither reads nor writes cv.json: a folder that says 7 holds CV files this app would leave out without a word,
+ * so it is refused as newer, and a Save here never says 7. The change that carries cv.json in the folder raises
+ * this to FILE_FORMAT_VERSION, and the two become one.
+ */
+export const FOLDER_FORMAT_VERSION = 6;
 /** A report's file name in `runs/`: `YYYY-MM-DD.md`, or `-2`, `-3` for later hunts that day (FRD §11.1). */
 export const REPORT_FILE_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 export const DEFAULT_DAILY_TARGET = 20;

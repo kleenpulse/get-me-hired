@@ -187,7 +187,8 @@ interface Actions {
     dropReports?: readonly ShownReport[],
   ) => Promise<{ outcome: 'deleted' | 'gone' | 'not-saved'; longerLeft: number; reportsDeleted: number; reportsStill: { date: string; reportName: string }[] }>;
   /** Downloads a backup ZIP of the real data, and notes the date (FR-9.2). */
-  exportBackup: () => Promise<void>;
+  /** Downloads a backup. `cvsLeftOut` counts the stored CVs no file can hold (backup.ts, cvFile), for the screen to say. */
+  exportBackup: () => Promise<{ cvsLeftOut: number }>;
   /**
    * Brings a read backup in, merged by lead key (FR-6.8). The profile and the fact bank are
    * replaced only when the user says so. Resolves with what happened.
@@ -1141,7 +1142,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // The backup code loads only when it's used, so the first page load doesn't pay for it.
       exportBackup: async () => {
-        const { backupFileName, backupZip } = await import('./backup');
+        const { backupFileName, backupZip, cvsNotInBackup } = await import('./backup');
         const now = new Date();
         // The rows and the posts come from one read of what is saved, so a backup holds one save and never
         // mixes two. With saving off, both are in memory.
@@ -1150,6 +1151,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const bytes = backupZip(saved?.data ?? latest.current, now, records);
         downloadBlob(backupFileName(localDate(now)), new Blob([new Uint8Array(bytes)], { type: 'application/zip' }));
         setData((current) => ({ ...current, settings: { ...current.settings, lastBackupOn: localDate(now) } }));
+        return { cvsLeftOut: cvsNotInBackup(records) };
       },
 
       // Loaded with the screen that uses them, so the first page load doesn't pay for the bank's code.

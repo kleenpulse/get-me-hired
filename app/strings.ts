@@ -1174,6 +1174,17 @@ export const strings = {
         damaged: 'The backup’s fact bank is damaged, so it wasn’t brought in. Everything else was.',
       },
       reviewDone: (count: number) => `${plural(count, 'row needs', 'rows need')} a look: see the notes on those leads.`,
+      // CV versions in a backup (FR-14.1, FRD D24). A CV of the user's that was written over is always counted apart
+      // from those brought in: it can't be undone.
+      cvsDone: (count: number) => `${plural(count, 'CV was', 'CVs were')} brought in.`,
+      cvsReplaced: (count: number) => `${plural(count, 'of your CVs was', 'of your CVs were')} replaced by the backup’s.`,
+      cvsToCheck: (count: number) =>
+        `Check ${plural(count, 'CV', 'CVs')} from the backup before you use ${count === 1 ? 'it: it was' : 'them: they were'} made with facts or a brief that differ from yours.`,
+      cvsNewer: (count: number) =>
+        `${plural(count, 'CV in the backup is', 'CVs in the backup are')} from a newer version of Get Me Hired, so ${count === 1 ? 'it wasn’t' : 'they weren’t'} brought in. Update the app first.`,
+      // Said at Download when a stored CV can't be written to a file at all (backup.ts, cvFile).
+      cvsNotInBackup: (count: number) =>
+        `${plural(count, 'CV', 'CVs')} couldn’t be put in the backup: this browser holds ${count === 1 ? 'it' : 'them'} in a form the app can’t read. Everything else is in it.`,
       // Notes that came in for applications already here (FR-19.7), so a file that brought only notes is not "nothing new".
       notesTaken: (count: number) => `Notes came in for ${plural(count, 'application', 'applications')} you already had.`,
       // Applications a file holds under a name on the list of removed applications (FR-19.8): left out, and said by name.

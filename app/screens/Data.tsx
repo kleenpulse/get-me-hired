@@ -441,13 +441,20 @@ function BackupCard() {
     dialog.current?.showModal();
   };
 
+  const download = async () => {
+    setMessage(null);
+    const { cvsLeftOut } = await actions.exportBackup();
+    // A backup that leaves something out says so (FRD D24).
+    if (cvsLeftOut > 0) setMessage({ tone: 'warning', text: b.cvsNotInBackup(cvsLeftOut) });
+  };
+
   return (
     <Card className="flex flex-col gap-3">
       <h2 className="type-card-title">{b.title}</h2>
       <p className="max-w-[68ch] type-body">{b.body}</p>
       <p className="text-ink-2 type-small">{last ? b.last(shortDate(last)) : b.never}</p>
       <div className="flex flex-wrap gap-2">
-        <Button icon={Download} onClick={() => void actions.exportBackup()}>
+        <Button icon={Download} onClick={() => void download()}>
           {b.export}
         </Button>
         <Button icon={FileUp} disabled={reading} onClick={() => fileInput.current?.click()}>

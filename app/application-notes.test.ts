@@ -7,7 +7,7 @@ import type { Posting } from '@/core/posting';
 import { buildSampleFinds } from '@/core/sample-leads';
 import { memFolder } from '@/fixtures/mem-folder';
 import { backupFiles, mergeApplications, mergeBackup, readBackupFiles, type Incoming } from './backup';
-import { emptyData, FILE_FORMAT_VERSION, FORMAT_VERSION, formatVersionFor, type AppApplication, type AppData } from './data';
+import { emptyData, FOLDER_FORMAT_VERSION, FORMAT_VERSION, formatVersionFor, type AppApplication, type AppData } from './data';
 import { deletePerson } from './erase';
 import { planFolderWrite, writeFolder } from './folder-write';
 import { withApplicationNotes } from './notes-saver';
@@ -124,7 +124,7 @@ describe('the format version (FRD §11.4)', () => {
     expect(version).toBe(5);
     // app/backup.ts: `if (version > FORMAT_VERSION) return { ok: false, problem: 'newer' }`, with FORMAT_VERSION 4 there.
     expect(version > 4).toBe(true);
-    const newer = readBackupFiles(filesWith([app(ACME)], { format_version: FILE_FORMAT_VERSION + 1, applications: { [ACME]: { notes: 'x' } } }));
+    const newer = readBackupFiles(filesWith([app(ACME)], { format_version: FOLDER_FORMAT_VERSION + 1, applications: { [ACME]: { notes: 'x' } } }));
     expect(newer).toEqual({ ok: false, problem: 'newer' });
   });
 });
@@ -398,7 +398,7 @@ describe('a Save to the linked folder', () => {
   });
 
   it('writes nothing at all into a folder whose file is from a newer app: no file, no copy, no folder made or removed', async () => {
-    const newer = `${JSON.stringify({ format_version: FILE_FORMAT_VERSION + 1, applications: { [ACME]: { notes: 'From a newer app' } } }, null, 2)}\n`;
+    const newer = `${JSON.stringify({ format_version: FOLDER_FORMAT_VERSION + 1, applications: { [ACME]: { notes: 'From a newer app' } } }, null, 2)}\n`;
     const start = new Map<string, Uint8Array>([
       [JSON_FILE, enc(newer)],
       ['applications.csv', enc(writeApplicationsCsv([app(ACME)]))],
