@@ -28,11 +28,24 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  *      them: an import there replaces the whole entry, and its Save would write get-me-hired.json without them.
  *   6: a list of removed applications (FR-19.8, FRD D24). An app that reads only 5 would bring a removed
  *      application back from a file, and its Save would write get-me-hired.json without the list.
- * A backup's format_version is 1 or 2, or 5 when it holds application notes, or 6 when it holds the list of
- * removed applications, so that an app that reads less refuses the file and never writes over it. A file never
- * says 3 or 4: bank.json carries its own version, and a deleted report needs none (FRD §11.4).
+ *   7: an application record that holds a CV version (FR-14.1, FRD D24), told by `cvFolders`, which
+ *      storage.ts keeps. An app that reads only 6 would lose the version: its import's "use the backup's"
+ *      writes the record again without it.
+ * This is the ceiling for stored data only. Files have their own, FILE_FORMAT_VERSION, below.
  */
-export const FORMAT_VERSION = 6;
+export const FORMAT_VERSION = 7;
+/**
+ * The newest get-me-hired.json this app reads, in a backup or the linked folder (FRD §11.4). A file's
+ * format_version is 1 or 2, or 5 when it holds application notes, or 6 when it holds the list of removed
+ * applications, so that an app that reads less refuses the file and never writes over it. A file never says 3 or
+ * 4: bank.json carries its own version, and a deleted report needs none.
+ *
+ * It parts from FORMAT_VERSION at 7: stored data can hold a CV version, and no file can yet. A file that says 7
+ * was written by an app that also reads and writes what 7 means in a file (most likely cv.json). Read as a
+ * format this app knows, it would come in looking whole with those files left out, so it is refused as newer.
+ * The change that reads them raises this.
+ */
+export const FILE_FORMAT_VERSION = 6;
 /** A report's file name in `runs/`: `YYYY-MM-DD.md`, or `-2`, `-3` for later hunts that day (FRD §11.1). */
 export const REPORT_FILE_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 export const DEFAULT_DAILY_TARGET = 20;
@@ -177,6 +190,15 @@ export interface AppData {
    */
   allowedAgain?: string[];
   /**
+   * The folder names of the application records that hold a CV version (FR-14.1, FRD D24), sorted, there only
+   * when not empty. It is why the data is stamped 7 (`formatVersionFor`): which records hold a version can't
+   * be known in a save without reading every record, each a whole job post. Like `revision`, it is storage's
+   * own: saveData works it out from the stored list and what the save does to the records, and never takes a
+   * tab's copy, so no change made in a tab can part the list from the records. Nothing outside storage.ts
+   * reads it: what a record holds is read from the record. Only in this browser: never in a file or a backup.
+   */
+  cvFolders?: string[];
+  /**
    * In this tab's memory only, never saved: which read of the data this copy was
    * built on (tab-sync.ts), so a copy built before another tab's data was read in
    * can't be written over it.
@@ -203,13 +225,17 @@ export interface AppApplication extends StoredApplication {
  * was. When the last CV data goes, nothing is left that a version 1 app can't
  * read, so 1 is right again. The same holds for 5: when the last note is
  * cleared, the data needs it no longer. And for 6: when the last removed
- * application is allowed again, the list is empty and nothing needs 6.
+ * application is allowed again, the list is empty and nothing needs 6. And
+ * for 7: when the last CV version is cleared, or goes with its application,
+ * storage leaves `cvFolders` out.
  * `allowedAgain` is no part of this: it never leaves the browser.
  */
 export function formatVersionFor(
-  data: Pick<AppData, 'bank' | 'applications'> & { runs?: readonly RunRecord[]; removedApplications?: readonly string[] },
+  data: Pick<AppData, 'bank' | 'applications'> & { runs?: readonly RunRecord[]; removedApplications?: readonly string[]; cvFolders?: readonly string[] },
   hasRecords = false,
 ): number {
+  // An app that reads only 6 writes a record again without its CV version (an import's "use the backup's").
+  if ((data.cvFolders?.length ?? 0) > 0) return 7;
   // An app that reads only 5 would bring a removed application back, and save the folder's file without the list.
   if ((data.removedApplications?.length ?? 0) > 0) return 6;
   // An app that reads only 4 would replace the whole entry on an import, and save the folder's file without the notes.

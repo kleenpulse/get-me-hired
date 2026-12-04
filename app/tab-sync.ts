@@ -38,8 +38,12 @@ export interface SyncEvents {
   newer: () => void;
 }
 
-/** `newer`: nothing was written, because the saved data is in a newer format (see `SyncEvents.newer`). */
-export type WriteOutcome = 'saved' | 'dropped' | 'failed' | 'newer';
+/**
+ * `newer`: nothing was written, because the saved data is in a newer format (see `SyncEvents.newer`).
+ * `stale`: nothing was written, because a record the change sets a CV version on is gone or was written since
+ * it was read (storage.ts, `RecordChange.versions`). The data itself was not behind: this tab's copy stands.
+ */
+export type WriteOutcome = 'saved' | 'dropped' | 'failed' | 'newer' | 'stale';
 
 /** JSON with object keys in order, so two copies built in different ways compare equal. */
 function stable(value: unknown): string {
@@ -55,9 +59,11 @@ function stable(value: unknown): string {
  * anything a screen shows. A hunt in another tab saves its progress about once
  * a second (FR-4.15): those saves change only `huntInProgress`, and must not
  * make every screen here start over, closing dialogs and clearing typed values.
+ * Nor must storage's own list of the records that hold a CV version, which no
+ * screen reads and which this tab's copy lacks after its own save.
  */
 export function needsRekey(before: AppData, after: AppData): boolean {
-  const shown = ({ huntInProgress: _hunt, revision: _revision, tabGeneration: _generation, ...rest }: AppData) => rest;
+  const shown = ({ huntInProgress: _hunt, revision: _revision, tabGeneration: _generation, cvFolders: _cv, ...rest }: AppData) => rest;
   return stable(shown(before)) !== stable(shown(after));
 }
 
@@ -114,6 +120,7 @@ export class TabSync {
         this.revision = await this.storage.save(stored, this.revision, change);
         return 'saved';
       } catch (error) {
+        if (error instanceof StaleRecordError) return 'stale';
         if (!(error instanceof StaleDataError)) return 'failed';
         await this.readNow();
         if (this.outdated) return 'newer';

@@ -8,7 +8,7 @@ import { fakeIndexedDb } from '@/fixtures/idb';
 import { memFolder } from '@/fixtures/mem-folder';
 import { allowAgainIn, putBack, removeCase, removeFrom, removeIfSaid, removeSentence, reservedFolders, settledLists, type RemoveTarget } from './application-remove';
 import { backupFiles, backupZip, mergeApplications, mergeBackup, readBackupFiles, type Incoming, type MergeSummary } from './backup';
-import { emptyData, FORMAT_VERSION, formatVersionFor, withDefaults, type AppApplication, type AppData } from './data';
+import { emptyData, FILE_FORMAT_VERSION, FORMAT_VERSION, formatVersionFor, withDefaults, type AppApplication, type AppData } from './data';
 import { checkFirst, folderSaveWithMerge, importMessage } from './folder-message';
 import { writeFolder } from './folder-write';
 import { applyInMemory } from './memory-records';
@@ -300,7 +300,8 @@ describe('allowing a removed application again', () => {
 
 describe('the format version (FRD §11.4)', () => {
   it('is 6 for stored data while the list holds a name, and what the rest needs once it is empty', () => {
-    expect(FORMAT_VERSION).toBe(6);
+    // The newest format the app reads is at least the one the list needs (the exact number is pinned in retired-ids.test.ts).
+    expect(FORMAT_VERSION).toBeGreaterThanOrEqual(6);
     expect(formatVersionFor(removed(emptyData(), ACME))).toBe(6);
     expect(formatVersionFor(removed(withApps(app(BIRCH, {}, 'Notes')), ACME))).toBe(6);
     expect(formatVersionFor(removed(emptyData()))).toBe(1);
@@ -319,7 +320,7 @@ describe('the format version (FRD §11.4)', () => {
     expect(version).toBe(6);
     // app/backup.ts: `if (version > FORMAT_VERSION) return { ok: false, problem: 'newer' }`, with FORMAT_VERSION 5 there.
     expect(version > 5).toBe(true);
-    const newer = readBackupFiles([{ name: JSON_FILE, data: enc(JSON.stringify({ format_version: FORMAT_VERSION + 1, removed_applications: [ACME] })) }]);
+    const newer = readBackupFiles([{ name: JSON_FILE, data: enc(JSON.stringify({ format_version: FILE_FORMAT_VERSION + 1, removed_applications: [ACME] })) }]);
     expect(newer).toEqual({ ok: false, problem: 'newer' });
   });
 });

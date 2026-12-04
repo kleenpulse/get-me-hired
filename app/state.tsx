@@ -65,6 +65,8 @@ import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntSources } from './sources';
 import { needsRekey, TabSync, type RecordOutcome, type WriteOutcome } from './tab-sync';
 import { applyInMemory, editInMemory } from './memory-records';
+import type { CvSaved } from './cv-store';
+import type { CvVersion } from '@/core/cv';
 import { postingErasure } from './erase';
 import { allowAgainIn, putBack, removeIfSaid, removeSentence, reservedFolders, type Removal, type RemoveTarget } from './application-remove';
 import { loadApplicationRecord, loadApplicationRecords, loadFolderHandle, loadSavedState, saveRecordEdits, type ApplicationRecord, type RecordChange } from './storage';
@@ -247,6 +249,13 @@ interface Actions {
    * written then. On `saved`, `writtenAt` is the record's new count.
    */
   saveBrief: (folder: string, readAt: number, brief: Brief) => Promise<{ outcome: RecordOutcome; writtenAt: number }>;
+  /**
+   * Sets an application's CV version, or clears it with null (FR-14.1, FRD D24), over the copy of its record
+   * read (`readAt`, its writtenAt then). A version is checked first, against the bank in the newest data
+   * (cv-store.ts): one that fails is refused with why, and the record is not written. The version goes into the record
+   * in the data's transaction, where storage keeps its list of such records. No screen calls this yet.
+   */
+  saveCv: (folder: string, readAt: number, cv: CvVersion | null) => Promise<CvSaved>;
   /** An application's record (its post), read with the data it belongs to. Null when it has none. */
   readApplication: (folder: string) => Promise<ApplicationRecord | null>;
   /**
@@ -1349,6 +1358,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { outcome, writtenAt: outcome === 'saved' ? readAt + 1 : readAt };
       },
 
+      saveCv: async (folder, readAt, cv) => {
+        // Loaded when first used: the checks bring the CV core with them, and the first page load doesn't pay for it.
+        const { saveCvThrough } = await import('./cv-store');
+        return saveCvThrough({ bank: () => latest.current.bank, commit, tell: () => channel.current?.postMessage('records') }, folder, readAt, cv);
+      },
+
       readApplication: async (folder) => {
         if (savingOffRef.current) return memoryRecords.current.get(folder) ?? null;
         // The record and the data are read together. When another tab saved since this tab last read, read
@@ -1481,6 +1496,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           channel.current?.postMessage('saved');
         }
         const fresh = tabSync.stamp(emptyData());
+        // With saving off, the posts, briefs and CV versions held in memory go too.
+        memoryRecords.current.clear();
         // The theme and text size copy goes too: Delete everything wipes all app data (FR-9.5).
         clearDisplayCopy();
         // With saving off, the welcome screens stay skipped: their last step says data is saved.
