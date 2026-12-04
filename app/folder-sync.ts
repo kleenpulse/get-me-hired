@@ -1,6 +1,7 @@
 // What this browser last settled with its linked folder (FR-9.3, FR-9.8, FRD
 // D24), for the CV files a save replaces whole: bank.json, each row of
-// applications.csv (by its folder name) and each posting.md.
+// applications.csv (by its folder name), and each posting.md, brief.json and
+// cv.json.
 //
 // A save writes the app's copy over the folder's only when the folder's copy is
 // the one this browser last settled: it read it and the user chose, or it
@@ -18,6 +19,7 @@ import { writeApplicationsCsv } from '@/core/applications';
 import { writeBank } from '@/core/bank';
 import { writePostingMd } from '@/core/posting';
 import { writeBrief } from '@/core/brief';
+import { writeCv } from '@/core/cv';
 import type { Incoming } from './backup';
 import type { FolderBase } from './storage';
 
@@ -56,11 +58,21 @@ export async function baseAfterRead(incoming: Incoming, before: FolderBase): Pro
   // A brief as it was read, before checkBrief: one the app marked on import then differs, and is written back with its marks.
   // A brief the merge refused (no post anywhere) is settled too; no record holds it, so nothing ever writes it.
   const briefs = incoming.briefs.map(({ folder, brief }) => [folder, writeBrief(brief)] as const);
-  const hashes = await hashAll([...(bankText ? [bankText] : []), ...rows.map(([, text]) => text), ...posts.map(([, text]) => text), ...briefs.map(([, text]) => text)]);
+  // A cv.json as readCv read it, whichever side the user kept: the folder's copy is the one settled. One the
+  // reader refused (newer, damaged) is not in the list, and sets nothing.
+  const cvs = (incoming.versions ?? []).map(({ folder, cv }) => [folder, writeCv(cv)] as const);
+  const hashes = await hashAll([
+    ...(bankText ? [bankText] : []),
+    ...rows.map(([, text]) => text),
+    ...posts.map(([, text]) => text),
+    ...briefs.map(([, text]) => text),
+    ...cvs.map(([, text]) => text),
+  ]);
   return {
     bank: incoming.bankProblem ? before.bank : bankText ? (hashes.get(bankText) ?? null) : before.bank,
     rows: { ...before.rows, ...Object.fromEntries(rows.map(([folder, text]) => [folder, hashes.get(text) ?? ''])) },
     posts: { ...before.posts, ...Object.fromEntries(posts.map(([folder, text]) => [folder, hashes.get(text) ?? ''])) },
     briefs: { ...(before.briefs ?? {}), ...Object.fromEntries(briefs.map(([folder, text]) => [folder, hashes.get(text) ?? ''])) },
+    cvs: { ...(before.cvs ?? {}), ...Object.fromEntries(cvs.map(([folder, text]) => [folder, hashes.get(text) ?? ''])) },
   };
 }

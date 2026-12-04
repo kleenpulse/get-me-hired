@@ -135,7 +135,7 @@ describe('reading the CV files from a linked folder (FR-9.8, FRD D24)', () => {
   };
   const post = writePostingMd({ link: '', source: 'paste', receivedAt: '2026-11-30T09:00:00.000Z', text: 'We are hiring a frontend engineer for our checkout.' });
 
-  it('reads bank.json, applications.csv and the post and brief of each folder the app names, and opens nothing else', async () => {
+  it('reads bank.json, applications.csv and the post, brief and CV version of each folder the app names, and opens nothing else', async () => {
     const writes: string[] = [];
     const opened: string[] = [];
     const files = {
@@ -153,7 +153,7 @@ describe('reading the CV files from a linked folder (FR-9.8, FRD D24)', () => {
     expect(result.incoming.bank).toEqual(sampleBank());
     expect(result.incoming.applications.map((entry) => entry.row.folder)).toEqual([FOLDER]);
     expect(result.incoming.postings.map((entry) => entry.folder)).toEqual([FOLDER]);
-    expect(opened.filter((path) => path.startsWith('applications/'))).toEqual([`applications/${FOLDER}/posting.md`, `applications/${FOLDER}/brief.json`]);
+    expect(opened.filter((path) => path.startsWith('applications/'))).toEqual([`applications/${FOLDER}/posting.md`, `applications/${FOLDER}/brief.json`, `applications/${FOLDER}/cv.json`]);
     expect(writes).toEqual([]);
   });
 

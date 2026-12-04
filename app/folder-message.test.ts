@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkFirst, folderSaveMessage, folderSaveWithMerge, importMessage, judgedChanged, judgedChangedMessage, type SaveOutcome } from './folder-message';
 import type { MergeSummary } from './backup';
 
-const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, added: 0, copied: 0, ...change });
+const outcome = (change: Partial<SaveOutcome>): SaveOutcome => ({ wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, cvLeft: 0, cvNotWritten: 0, added: 0, copied: 0, ...change });
 
 describe('the words after a Save to the folder (FIX 1)', () => {
   it('says nothing changed only when nothing was written and nothing was left', () => {

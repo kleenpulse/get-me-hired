@@ -30,10 +30,11 @@ import { leadToRow, rowLosesData, rowToLead } from '@/core/lead-row';
 import { LEADS_CSV_HEADER, parseLeadsCsv } from '@/core/leads-csv';
 import { looksLikeProfileMd, readProfileMd } from '@/core/profile';
 import type { ZipFile } from '@/core/zip';
-import { backupFiles, mergeBackup, readBackupFiles, type ImportProblem, type Incoming, type MergeSummary } from './backup';
+import { backupFiles, cvForFolder, mergeBackup, readBackupFiles, type ImportProblem, type Incoming, type MergeSummary } from './backup';
 import { isApplicationFolder, writeApplicationsCsv } from '@/core/applications';
 import { writeBank } from '@/core/bank';
 import { writeBrief } from '@/core/brief';
+import { writeCv } from '@/core/cv';
 import { writePostingMd } from '@/core/posting';
 import { hashAll, rowText, sha256 } from './folder-sync';
 import { emptyBase, type ApplicationRecord, type FolderBase } from './storage';
@@ -109,8 +110,10 @@ export interface FolderPlan {
   cvKeptAsWritten: number;
   /** What the folder base becomes once every write is done. */
   nextBase: FolderBase;
+  /** Stored CV versions this save doesn't write: this browser holds them in a form the app can't read (FRD D24). */
+  cvNotWritten: number;
   /** Which base entry each write sets. */
-  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts' | 'briefs'; folder: string }>;
+  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts' | 'briefs' | 'cvs'; folder: string }>;
 }
 
 const decoder = new TextDecoder();
@@ -200,15 +203,24 @@ interface CvPlan {
   left: number;
   /** Rows of applications.csv whose every cell's text is carried over (a folder name the app can't use, or a repeat). */
   keptAsWritten: number;
+  /** Stored CV versions this save did not write: the app can't read them as a version, or JSON can't carry them (cvForFolder). */
+  notWritten: number;
   /** The base once every write is done. */
   nextBase: FolderBase;
   /** Which settled entry each write sets, so a write that can't be made leaves its entry as it was. */
-  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts' | 'briefs'; folder: string }>;
+  sets: Map<string, { kind: 'bank' } | { kind: 'rows' | 'posts' | 'briefs' | 'cvs'; folder: string }>;
 }
 
-const CV_PATH = /^(?:bank\.json|applications\.csv|applications\/[^/]+\/(?:posting\.md|brief\.json))$/;
+const CV_PATH = /^(?:bank\.json|applications\.csv|applications\/[^/]+\/(?:posting\.md|brief\.json|cv\.json))$/;
 const POST_PATH = (folder: string) => `applications/${folder}/posting.md`;
 const BRIEF_PATH = (folder: string) => `applications/${folder}/brief.json`;
+const VERSION_PATH = (folder: string) => `applications/${folder}/cv.json`;
+const VERSION_FILE = /^applications\/([^/]+)\/cv\.json$/;
+/** A cv.json under a folder name the app makes: the only place one counts (folder.ts reads no other). */
+const isVersionFile = (name: string) => {
+  const folder = name.match(VERSION_FILE)?.[1];
+  return folder !== undefined && isApplicationFolder(folder);
+};
 const reviewed = (entry: AppApplication) => entry.needsReview.includes('bad-folder') || entry.needsReview.includes('shared-folder');
 
 /**
@@ -227,8 +239,8 @@ function decide(folderText: string | undefined, appText: string, settled: string
 function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): CvPlan {
   const hashOf = cv.hashOf ?? ((text: string) => text);
   const base = cv.base ?? emptyBase();
-  const nextBase: FolderBase = { bank: base.bank, rows: { ...base.rows }, posts: { ...base.posts }, briefs: { ...(base.briefs ?? {}) } };
-  const plan: CvPlan = { writes: [], left: 0, keptAsWritten: 0, nextBase, sets: new Map() };
+  const nextBase: FolderBase = { bank: base.bank, rows: { ...base.rows }, posts: { ...base.posts }, briefs: { ...(base.briefs ?? {}) }, cvs: { ...(base.cvs ?? {}) } };
+  const plan: CvPlan = { writes: [], left: 0, keptAsWritten: 0, notWritten: 0, nextBase, sets: new Map() };
   const raw = new Map(existing.filter((file) => CV_PATH.test(file.name)).map((file) => [file.name, file.data]));
   const read = raw.size > 0 ? readBackupFiles([...raw].map(([name, bytes]) => ({ name, data: bytes }))) : null;
   const folder = read?.ok ? read.incoming : null;
@@ -263,12 +275,16 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
   // already the same), since its quotes were checked against that post and no other: a brief.json never sits on
   // disk beside a post it wasn't checked against, unmarked (FRD D24).
   const briefsHere = new Map((folder?.briefs ?? []).map(({ folder: name, brief }) => [name, writeBrief(brief)]));
+  // Where the brief in the folder after this save is this browser's: written now, already the same, or neither
+  // side holds one. A cv.json is written only there (below).
+  const briefMine = new Set<string>();
   for (const record of cv.records ?? []) {
     if (!isApplicationFolder(record.folder)) continue;
     const path = BRIEF_PATH(record.folder);
     if (!record.brief) {
       // The folder has a brief this browser never took in: it stays, and a deletion here can't reach it.
       if (raw.has(path)) plan.left += 1;
+      else briefMine.add(record.folder);
       continue;
     }
     const appText = writeBrief(record.brief);
@@ -286,7 +302,47 @@ function planCvFiles(existing: readonly ZipFile[], data: AppData, cv: CvSave): C
     if (choice === 'leave') plan.left += 1;
     else {
       nextBase.briefs[record.folder] = hashOf(appText);
+      briefMine.add(record.folder);
       if (choice === 'write') put(path, appText, { kind: 'briefs', folder: record.folder });
+    }
+  }
+
+  // The CV versions: decided with their post and their brief. A cv.json is written only beside this browser's
+  // post and this browser's brief, since its lines name that brief's requirements and no other's (FRD D24).
+  // It is not tied to bank.json: like a brief's evidence, it can sit beside a bank the folder kept.
+  const cvsHere = new Map((folder?.versions ?? []).map(({ folder: name, cv: version }) => [name, writeCv(version)]));
+  for (const record of cv.records ?? []) {
+    if (!isApplicationFolder(record.folder)) continue;
+    const path = VERSION_PATH(record.folder);
+    const mine = cvForFolder(record);
+    if (mine.kind === 'none') {
+      // Not counted as left when the folder's was read, unlike a brief in the same place: a version comes into a
+      // record that has none by the merge that follows this save (backup.ts), and a brief never does. It is not
+      // settled here either: this browser doesn't hold it until that merge is saved, and the next save settles
+      // it once both are the same. One the reader couldn't read stays, and is counted.
+      if (raw.has(path) && !cvsHere.has(record.folder)) plan.left += 1;
+      continue;
+    }
+    if (mine.kind === 'unwritable') {
+      // Never written to the folder, and said (the owner's choice, 2026-12-04). What the folder holds there stays.
+      plan.notWritten += 1;
+      continue;
+    }
+    // A cv.json that is there but couldn't be read (damaged, or from a newer app) is never written over.
+    if (raw.has(path) && !cvsHere.has(record.folder)) {
+      plan.left += 1;
+      continue;
+    }
+    if (!postMine.has(record.folder) || !briefMine.has(record.folder)) {
+      // Its post or its brief was left as the folder has it, so the version stays with them.
+      if (cvsHere.get(record.folder) !== mine.text) plan.left += 1;
+      continue;
+    }
+    const choice = decide(cvsHere.get(record.folder), mine.text, base.cvs?.[record.folder], hashOf);
+    if (choice === 'leave') plan.left += 1;
+    else {
+      nextBase.cvs[record.folder] = hashOf(mine.text);
+      if (choice === 'write') put(path, mine.text, { kind: 'cvs', folder: record.folder });
     }
   }
 
@@ -408,9 +464,15 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData, cv:
   const extras = file('get-me-hired.json');
   // The format version says what the folder holds after the save, CV files left in place included.
   const leftCvFiles = existing.some((entry) => CV_PATH.test(entry.name));
-  if (extras && leftCvFiles && (JSON.parse(decoder.decode(extras.data)) as { format_version: number }).format_version < 2) {
+  // 7 when the folder will hold a cv.json: one that was read there, whatever is in it, or one this save writes.
+  // Never from this browser's records alone: a version that isn't written leaves the number as it is. An app
+  // that reads only 6 then stops saving here, and never writes a post or a brief over the ones a cv.json was
+  // made beside (FRD §11.4).
+  const holdsVersion = existing.some((entry) => isVersionFile(entry.name)) || cvPlan.writes.some((entry) => isVersionFile(entry.name));
+  const atLeast = holdsVersion ? 7 : leftCvFiles ? 2 : 0;
+  if (extras && (JSON.parse(decoder.decode(extras.data)) as { format_version: number }).format_version < atLeast) {
     const json = JSON.parse(decoder.decode(extras.data)) as Record<string, unknown>;
-    writes.push({ name: extras.name, data: encoder.encode(`${JSON.stringify({ ...json, format_version: 2 }, null, 2)}
+    writes.push({ name: extras.name, data: encoder.encode(`${JSON.stringify({ ...json, format_version: atLeast }, null, 2)}
 `) });
   } else if (extras) writes.push(extras);
 
@@ -431,6 +493,7 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData, cv:
       return old ? [{ name: entry.name, data: old }] : [];
     }),
     cvLeft: cvPlan.left,
+    cvNotWritten: cvPlan.notWritten,
     cvKeptAsWritten: cvPlan.keptAsWritten,
     nextBase: cvPlan.nextBase,
     sets: cvPlan.sets,
@@ -454,6 +517,8 @@ export type WriteResult =
       copied: number;
       /** CV copies left as they are: changed outside this browser, not readable, or there but never read (FRD D24). */
       cvLeft: number;
+      /** Stored CV versions not written to the folder: this browser holds them in a form the app can't read (FRD D24). */
+      cvNotWritten: number;
       /** What the folder base is now. Store it: the save is complete. */
       nextBase: FolderBase;
     }
@@ -632,9 +697,17 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     else hashes = new Map([...known, ...(await hashAll(missing))]);
   }
   const read = new Set(collected.files.map((file) => file.name));
-  const nextBase: FolderBase = { bank: plan.nextBase.bank, rows: { ...plan.nextBase.rows }, posts: { ...plan.nextBase.posts }, briefs: { ...plan.nextBase.briefs } };
-  // A post that couldn't be written at write time takes its brief with it: the pair stays together.
+  const nextBase: FolderBase = {
+    bank: plan.nextBase.bank,
+    rows: { ...plan.nextBase.rows },
+    posts: { ...plan.nextBase.posts },
+    briefs: { ...plan.nextBase.briefs },
+    cvs: { ...plan.nextBase.cvs },
+  };
+  // A post that couldn't be written at write time takes its brief and its cv.json with it, and a brief takes its
+  // cv.json: the three stay together.
   const postSkipped = new Set<string>();
+  const briefSkipped = new Set<string>();
   const before = cv.base ?? emptyBase();
   let cvLeft = plan.cvLeft;
   let wrote = 0;
@@ -649,13 +722,15 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     for (const file of plan.writes) {
       // A file that is there but was never read (another case of a name, on a disk that ignores case) is never written over.
       const entry = plan.sets.get(file.name);
-      const pairLeft = entry?.kind === 'briefs' && postSkipped.has(entry.folder);
+      const pairLeft =
+        (entry?.kind === 'briefs' && postSkipped.has(entry.folder)) || (entry?.kind === 'cvs' && (postSkipped.has(entry.folder) || briefSkipped.has(entry.folder)));
       if (pairLeft || (!read.has(file.name) && (await existsAt(folder, file.name)))) {
         cvLeft += 1;
         if (entry?.kind === 'posts') postSkipped.add(entry.folder);
+        if (entry?.kind === 'briefs') briefSkipped.add(entry.folder);
         if (entry?.kind === 'bank') nextBase.bank = before.bank;
         else if (entry) {
-          // A base stored before briefs were carried has none.
+          // A base stored before briefs, or before CV versions, were carried has none.
           const was = (before[entry.kind] ?? {})[entry.folder];
           if (was === undefined) delete nextBase[entry.kind][entry.folder];
           else nextBase[entry.kind][entry.folder] = was;
@@ -681,6 +756,7 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
     backedUp,
     copied,
     cvLeft,
+    cvNotWritten: plan.cvNotWritten,
     nextBase,
   };
 }
