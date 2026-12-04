@@ -19,6 +19,9 @@ import { parseCsv } from '@/core/csv';
 import { backupFiles } from './backup';
 import { emptyData, FILE_FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
 import { BACKUP_FOLDER, planFolderWrite, pruneBackups, writeFolder } from './folder-write';
+import type { LinkedFolder } from './folder';
+import { saveToLinkedFolder } from './folder-save';
+import { strings } from './strings';
 import { memFolder } from '@/fixtures/mem-folder';
 
 const NOW = new Date('2026-11-15T12:00:00Z');
@@ -827,5 +830,35 @@ describe('retired ids in a linked folder settle (FRD D24, review R4)', () => {
       if (data === a.data) a = { data, base: again.nextBase };
     }
     expect([...files.keys()].filter((name) => !name.startsWith(BACKUP_FOLDER)).every((name) => dec(files.get(name)) === dec(before.get(name)))).toBe(true);
+  });
+});
+
+describe('the banner of a Save whose kept rows may hold a deleted person', () => {
+  it('is check-first when the Save says so, and plain on the next Save, which has nothing to write and says nothing was changed', async () => {
+    const row = fields({ status: 'maybe-later', people: 'Ada Obi (Founder); Femi Ade (CTO)', contacts: 'ada@kettle.example; femi@kettle.example', contact_confidence: 'guess; guess' });
+    const { folder, files } = memFolder(new Map([['leads.csv', enc(csv(row))]]));
+    const parsed = parseLeadsCsv(csv(row));
+    if (!parsed.ok) throw new Error('bad csv');
+    const lead = rowToLead(parsed.leads[0]!);
+    const data: AppData = { ...emptyData(), leads: [{ ...lead, people: lead.people.filter((person) => person.name !== 'Femi Ade') }] };
+    const allowed = async () => 'granted' as const;
+    const linked = { ...folder, queryPermission: allowed, requestPermission: allowed } as unknown as LinkedFolder;
+    const actions = {
+      savedSnapshot: async () => ({ data, records: [] }),
+      // What the folder held is not brought in here: this test is about what the Save itself says.
+      importBackup: async (incoming: Parameters<typeof mergeBackup>[1]) => ({ ...mergeBackup(data, incoming, false).summary, saved: true }),
+    };
+    const sentence = '1 row kept as it was may still hold people you deleted here. Edit leads.csv in the folder to remove them.';
+    const first = await saveToLinkedFolder(linked, actions, DAY);
+    expect(first).toMatchObject({ ok: true, tone: 'warning' });
+    expect(first.text).toContain(sentence);
+    expect(dec(files.get('leads.csv'))).toContain('Femi Ade');
+
+    const second = await saveToLinkedFolder(linked, actions, DAY);
+    expect(second).toEqual({ ok: true, tone: 'info', text: strings.data.folder.nothingToSave });
+    // The row is still there and still counted: only the words decide the tone.
+    const again = await writeFolder(folder, data, DAY);
+    if (!again.ok) throw new Error(again.problem);
+    expect([again.wrote, again.heldPeople]).toEqual([0, 1]);
   });
 });

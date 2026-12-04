@@ -8,7 +8,7 @@
 import type { Incoming, MergeSummary } from './backup';
 import type { AppData } from './data';
 import type { LinkedFolder } from './folder';
-import { checkFirst, folderSaveWithMerge } from './folder-message';
+import { folderSaveWithMerge, saveCheckFirst } from './folder-message';
 import type { WritableFolder } from './folder-write';
 import { loadFolderBase, saveFolderBase, type ApplicationRecord } from './storage';
 import { strings } from './strings';
@@ -40,9 +40,8 @@ export async function saveToLinkedFolder(folder: LinkedFolder, actions: FolderSa
     const merged = result.incoming ? await actions.importBackup(result.incoming, false, false) : null;
     // The folder was written, but what it held didn't come into this browser: say so, not "saved".
     if (merged && !merged.saved) return { ok: false, text: f.mergeNotSaved };
-    // A CV the save kept back is the user's to look at, like a CV to check first.
-    const warn = (merged !== null && checkFirst(merged)) || result.cvNotWritten > 0;
-    return { ok: true, tone: warn ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) };
+    // A file left, kept out or not written, or a kept row that may hold a deleted person, is the user's to look at.
+    return { ok: true, tone: saveCheckFirst(result, merged) ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) };
   } catch {
     return { ok: false, text: f.writeProblems['write-failed'] };
   }
