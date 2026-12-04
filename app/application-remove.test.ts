@@ -529,20 +529,20 @@ describe('bringing files in (mergeBackup): a removed application stays removed',
 describe('the words after files are brought in', () => {
   const apps = (removedLeftOut: string[]) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset: 0, marked: 0, notesTaken: 0, removedLeftOut, versions: 0, versionsReplaced: 0, versionsToCheck: 0, versionsNewer: 0 });
   const summary = (removedLeftOut: string[]): MergeSummary => ({ added: 0, alreadyHere: 0, profile: 'none', runsAdded: 0, reportsKeptAway: [], needsReview: 0, blocked: 0, bank: 'same', applications: apps(removedLeftOut) });
-  const outcome = { wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, copied: 0, cvLeft: 0, cvNotWritten: 0, added: 0 };
+  const outcome = { wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, copied: 0, cvLeft: 0, cvHeldBack: 0, cvNotWritten: 0, added: 0 };
 
   it('a backup or a folder Read names each application left out, with the way back', () => {
-    const one = importMessage(summary([ACME]));
+    const one = importMessage(summary([ACME]), 'backup');
     expect(one).toContain(
       `1 application was left out, because its name is on your list of removed applications (${ACME}). To bring it in, allow it again under Removed in Applications, then bring the file in again.`,
     );
-    const two = importMessage(summary([ACME, BIRCH]));
+    const two = importMessage(summary([ACME, BIRCH]), 'backup');
     expect(two).toContain(
       `2 applications were left out, because their names are on your list of removed applications (${ACME}, ${BIRCH}). To bring them in, allow them again under Removed in Applications, then bring the file in again.`,
     );
     // What was left out, the names and the way back, and no more (the owner's choice, 2026-12-03).
     expect(strings.data.backup.removedLeftOut([ACME, BIRCH]).split('. ')).toHaveLength(2);
-    expect(importMessage(summary([]))).toBe('Added 0 leads and 0 reports.');
+    expect(importMessage(summary([]), 'backup')).toBe('Added 0 leads and 0 reports.');
   });
 
   it('it is a plain message: it asks for no check, so it is no check-first one (the owner’s choice)', () => {

@@ -14,7 +14,7 @@ import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFo
 import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, saveFolderBase, saveFolderHandle } from '../storage';
 import { baseAfterRead } from '../folder-sync';
 import { saveToLinkedFolder } from '../folder-save';
-import { checkFirst, importMessage } from '../folder-message';
+import { checkFirst, importDialogWords, importMessage, type Source } from '../folder-message';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -170,20 +170,22 @@ type Message = { tone: 'info' | 'warning' | 'failure'; text: string };
 
 /**
  * "Bring in this backup?": the same check and merge for a backup ZIP and a linked
- * folder (FR-9.2, FR-9.3). This browser's status, marks and notes win.
+ * folder (FR-9.2, FR-9.3). This browser's status, marks and notes win. Every word
+ * that names the source comes from `from` (folder-message.ts), so a folder Read
+ * never says "backup".
  */
 function ImportConfirm({
   ref,
   pending,
-  words,
+  from,
   onClose,
   onDone,
   afterSaved,
 }: {
   ref: React.RefObject<HTMLDialogElement | null>;
   pending: Incoming | null;
-  /** The title and the profile choice, worded for a backup or a folder. */
-  words: { confirmTitle: string; replaceProfile: string; keepNote?: string };
+  /** Where the files come from: it words the title, the three choices, the refusal and the message. */
+  from: Source;
   onClose: () => void;
   onDone: (message: Message) => void;
   /** Runs once what was brought in is saved: a folder records which of its copies are now settled. */
@@ -193,14 +195,15 @@ function ImportConfirm({
   const [replaceProfile, setReplaceProfile] = useState(false);
   const [replaceBank, setReplaceBank] = useState(false);
   const [replaceApplications, setReplaceApplications] = useState(false);
+  const words = importDialogWords(from);
 
   const bringIn = async () => {
     if (!pending) return;
     const summary = await actions.importBackup(pending, replaceProfile, replaceBank, replaceApplications);
     ref.current?.close();
-    if (!summary.saved) return onDone({ tone: 'failure', text: b.notSaved });
+    if (!summary.saved) return onDone({ tone: 'failure', text: words.notSaved });
     await afterSaved?.(pending).catch(() => {});
-    onDone({ tone: checkFirst(summary) ? 'warning' : 'info', text: importMessage(summary) });
+    onDone({ tone: checkFirst(summary) ? 'warning' : 'info', text: importMessage(summary, from) });
   };
 
   return (
@@ -246,7 +249,7 @@ function ImportConfirm({
                 checked={replaceBank}
                 onChange={(event) => setReplaceBank(event.target.checked)}
               />
-              {b.replaceBank}
+              {words.replaceBank}
             </label>
           )}
           {pending.bankProblem && <p className="max-w-[68ch] type-small">{b.bankRefused[pending.bankProblem]}</p>}
@@ -257,7 +260,7 @@ function ImportConfirm({
                 checked={replaceApplications}
                 onChange={(event) => setReplaceApplications(event.target.checked)}
               />
-              {b.replaceApplications}
+              {words.replaceApplications}
             </label>
           )}
           <div className="flex flex-wrap justify-end gap-2">
@@ -408,7 +411,7 @@ function FolderCard() {
       <ImportConfirm
         ref={dialog}
         pending={pending}
-        words={f}
+        from="folder"
         onClose={() => setPending(null)}
         onDone={setMessage}
         // What the user just settled from the folder is what the next Save may write over (FRD D24).
@@ -473,7 +476,7 @@ function BackupCard() {
         )}
       </div>
 
-      <ImportConfirm ref={dialog} pending={pending} words={b} onClose={() => setPending(null)} onDone={setMessage} />
+      <ImportConfirm ref={dialog} pending={pending} from="backup" onClose={() => setPending(null)} onDone={setMessage} />
     </Card>
   );
 }
