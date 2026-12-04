@@ -11,6 +11,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
+import { StrengthMark } from '@/components/StrengthMark';
 import { Banner, Button, Card, cx, EmptyState, Eyebrow, IconButton, IconTile, Reason, SignalDot } from '@/components/ui';
 import {
   addKnockout,
@@ -65,6 +66,7 @@ import type { ApplicationRecord } from '../storage';
 import { strings } from '../strings';
 import { askConfirm, askLeave, askThenAct } from '../confirm';
 import { ApplicationsBoard } from './ApplicationsBoard';
+import { ProposalCard } from './ProposalCard';
 
 const t = strings.applications;
 
@@ -776,6 +778,7 @@ function OpenApplication({
           <BriefCard record={record} postRef={postRef} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
           <EvidenceCard record={record} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
           <SkillsCard record={record} />
+          <ProposalCard record={record} role={row.role} />
         </>
       )}
       <RemoveCard application={application} index={number - 1} onRemoved={onRemoved} onSaid={onMoved} />
@@ -1431,25 +1434,6 @@ function FitCard({ record, onRecord, onReload }: { record: ApplicationRecord; on
       </ul>
       {reason}
     </Card>
-  );
-}
-
-const STRENGTH_TILE: Record<Strength | 'undecided', { mark: typeof Check; fill: string }> = {
-  backed: { mark: Check, fill: 'bg-tint-lime-deep' },
-  partly: { mark: CircleDot, fill: 'bg-tint-peach-deep' },
-  gap: { mark: Circle, fill: 'bg-card-nested' },
-  undecided: { mark: CircleDashed, fill: 'bg-card-nested' },
-};
-
-/** DESIGN.md, Strength mark: the tile, its mark, and its word, never colour alone. */
-function StrengthMark({ strength, compact }: { strength: Strength | null; compact?: boolean }) {
-  const key = strength ?? 'undecided';
-  const { mark: Mark, fill } = STRENGTH_TILE[key];
-  return (
-    <span className={cx('flex shrink-0 items-center justify-center rounded-tile', compact ? 'size-5' : 'size-9', fill)} title={t.evidence.strengths[key]}>
-      <Mark size={compact ? 12 : 18} strokeWidth={1.75} aria-hidden />
-      <span className="sr-only">{t.evidence.strengths[key]}</span>
-    </span>
   );
 }
 
