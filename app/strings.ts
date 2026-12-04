@@ -1398,6 +1398,46 @@ export const strings = {
       toCheck: (count: number) =>
         `${plural(count, 'requirement is', 'requirements are')} no longer in the post as written, so ${count === 1 ? 'its' : 'their'} skills are not shown. Check ${count === 1 ? 'it' : 'them'} in the brief.`,
     },
+    /** The Proposed CV card (FR-14.2 to FR-14.5): read only. A mark named here is the user's mark on a requirement, never the app's on a fact. */
+    proposal: {
+      title: 'Proposed CV',
+      intro:
+        'What the app would put on a CV for this job: your own facts, picked first by what you linked in Evidence. No word is changed. Nothing here is saved, and no page is made yet.',
+      noFacts: 'Your fact bank has no facts a CV can use yet. Add them in the Bank first.',
+      readout: (c: { lines: number; rolesFull: number; roles: number; projects: number; skills: number }) =>
+        [plural(c.lines, 'line', 'lines'), `${c.rolesFull} of ${plural(c.roles, 'role', 'roles')} in full`, plural(c.projects, 'project', 'projects'), plural(c.skills, 'skill', 'skills')].join(' · '),
+      notMeasured: 'The page length is not measured yet, so this is every line the app would take. Fitting it to one page comes later.',
+      master: 'No fact is linked to a requirement yet, so this is your whole bank. Link facts in Evidence to get a CV picked for this job.',
+      undecided: (count: number) => `${plural(count, 'line has', 'lines have')} a link you have not judged yet. Say how well in Evidence.`,
+      cantShow: (count: number) => `${plural(count, 'line', 'lines')} can’t be shown. Check your facts in the Bank.`,
+      headline: 'Headline',
+      noHeadline: 'Your bank has no headline yet. Add one in the Bank, under CV parts.',
+      summary: 'Summary',
+      noSummary: 'Your bank has no summary a CV can use.',
+      sections: { experience: 'Experience', projects: 'Projects', skills: 'Skills' },
+      projectsFirst: 'Projects come first: their lines are linked to more musts than your roles’ lines.',
+      role: (title: string, employer: string) => `${title}, ${employer}`,
+      oneLine: 'One line: no fact picked for this job',
+      alwaysShow: 'Always show',
+      noLink: 'Linked to no requirement',
+      /**
+       * A requirement a line is linked to, then the user's mark on that requirement. A label can be the post's own
+       * words, so one that already ends its sentence keeps its own mark and gets no second full stop.
+       */
+      link: (kind: string, label: string, mark: string) => `${kind}: ${label.trim()}${/[.!?…]$/.test(label.trim()) ? '' : '.'} ${mark}.`,
+      marks: { backed: 'You marked it backed', partly: 'You marked it partly backed', undecided: 'Not decided yet' },
+      inBank: (name: string) => `(${name} in your bank)`,
+      noSkills: 'No skill in your bank has a fact a CV can use.',
+      leftOut: 'Skills not shown',
+      leftOutNote: 'These have no fact a CV can use. Add a fact for one in the Bank and it will show.',
+      fixed: (education: number, awards: number) => {
+        const parts = [education > 0 ? plural(education, 'education entry', 'education entries') : '', awards > 0 ? plural(awards, 'award', 'awards') : ''].filter(Boolean);
+        const one = education + awards === 1;
+        return `${listWords(parts)} ${one ? 'prints' : 'print'} as your bank holds ${one ? 'it' : 'them'}.`;
+      },
+      toCheck: (count: number) =>
+        `${plural(count, 'requirement is', 'requirements are')} no longer in the post as written, so ${count === 1 ? 'it picks' : 'they pick'} nothing here. Check ${count === 1 ? 'it' : 'them'} in the brief.`,
+    },
     created: (company: string) => `Started an application for ${company}.`,
     fromLead: {
       eyebrow: 'Leads with no application yet',
