@@ -4,6 +4,7 @@
 import { isDamagedSealedKeys, isSealedKeys, type SealedKeys } from '@/core/key-crypto';
 import { isKeyId, type KeyId } from '@/core/providers';
 import type { Brief } from '@/core/brief';
+import type { CvVersion } from '@/core/cv';
 import type { Posting } from '@/core/posting';
 import { FORMAT_VERSION, formatVersionFor, withDefaults, type AppData } from './data';
 
@@ -100,6 +101,14 @@ export interface ApplicationRecord {
   posting: Posting;
   /** The brief the user marked by hand (FR-12.5), when there is one. */
   brief?: Brief;
+  /**
+   * The CV version for this job (FR-14.1, FRD D24), when there is one: a `CvVersion` as core/cv.ts holds it,
+   * with no `version` of its own, so its shape is told by the data's format stamp. Typed as what storage
+   * gives, not as what was put there: read it through `storedCv` (cv-store.ts), which checks it by cv.json's
+   * own shape rules. Set and cleared only by `RecordChange.versions`, and the data's `cvFolders` follows in
+   * the same save. Every other write of a record keeps it as it is, one this app can't read included.
+   */
+  cv?: unknown;
   /** Counts the writes of this record, so a copy read before a later write can be told apart. */
   writtenAt: number;
 }
@@ -115,7 +124,7 @@ export function isApplicationRecord(value: unknown): value is ApplicationRecord 
   return typeof record.folder === 'string' && typeof record.writtenAt === 'number' && typeof record.posting === 'object' && record.posting !== null;
 }
 
-/** What a change to every record may set on one: its post, its brief, or both. */
+/** What a change to every record may set on one: its post, its brief, or both. Never its CV version. */
 export type RecordPatch = Partial<Pick<ApplicationRecord, 'posting' | 'brief'>>;
 
 /** Thrown when a record changed, or went, since this tab read it: nothing was written. */
@@ -181,6 +190,12 @@ export async function saveRecordEdits(edits: readonly RecordEdit[]): Promise<voi
   }
 }
 
+/** The stored data's own list of the records that hold a CV version: every text in it, whatever the name. */
+function storedCvFolders(saved: unknown): string[] {
+  const list = typeof saved === 'object' && saved !== null ? (saved as { cvFolders?: unknown }).cvFolders : undefined;
+  return Array.isArray(list) ? list.filter((name): name is string => typeof name === 'string') : [];
+}
+
 /** Records written together with the data, in its transaction (FRD D24). */
 export interface RecordChange {
   /** New records. The whole save is refused when a key is already used. */
@@ -189,9 +204,19 @@ export interface RecordChange {
    * Records written over, as the user chose (a backup's copy). `writtenAt` is the
    * count of the copy the change was built from: the whole save is refused when
    * the stored record has moved since (a brief saved on its own in another tab).
+   * The post and the brief are written over; the stored record's CV version stays.
    */
   replace?: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number }[];
-  /** A change to every stored record, made inside the transaction (erasure). Null leaves a record as it is. */
+  /**
+   * A CV version set on one record, or cleared from it with `null`, over the copy this tab read (`readAt`, its
+   * writtenAt then). When the record is gone or has moved since, the whole save is refused with
+   * StaleRecordError. The folder joins or leaves the stored data's `cvFolders` in the same save.
+   */
+  versions?: { folder: string; readAt: number; cv: CvVersion | null }[];
+  /**
+   * A change to every stored record, made inside the transaction (erasure). Null leaves a record as it is.
+   * A record's CV version is never changed here, whatever the patch holds.
+   */
   each?: (record: ApplicationRecord) => RecordPatch | null;
   /**
    * Records deleted, by folder: an application the user removed (FR-19.8). Only this browser's own store is
@@ -212,6 +237,14 @@ export interface RecordChange {
  * `writtenAt` up, and the records it removes are deleted there too, so a
  * refused save deletes nothing. The data is written last, stamped with the format version its
  * contents need, records included (FRD D24).
+ *
+ * A CV version is saved only here, never by saveRecordEdits: the save that sets the first one must also stamp
+ * the data 7, so both are one transaction. The list the stamp is worked out from, `cvFolders`, is kept here
+ * and nowhere else: the stored list, plus each folder a version is set on in this save, less each one it is
+ * cleared from or whose record is removed. The list in `data` is never read, so a tab's copy, however it was
+ * built, can't take a record's mark away or add one (FRD D24). (Once a folder is listed, a later save of its
+ * version changes no data. A save of the record alone, which only checks that the data still lists the
+ * folder, would then do, and would not wait on another tab's hunt. Not built: nothing saves a version often.)
  */
 export async function saveData(data: AppData, base: number, change: RecordChange = {}): Promise<number> {
   const database = await open();
@@ -220,9 +253,9 @@ export async function saveData(data: AppData, base: number, change: RecordChange
       const transaction = database.transaction(STORE, 'readwrite');
       const store = transaction.objectStore(STORE);
       const next = base + 1;
-      let stale = false;
-      const refuse = () => {
-        stale = true;
+      let refusal: Error | null = null;
+      const refuse = (error: Error = new StaleDataError()) => {
+        refusal = error;
         transaction.abort();
       };
       // Each step runs when the one before it is done, so the last one sees every record written.
@@ -241,10 +274,15 @@ export async function saveData(data: AppData, base: number, change: RecordChange
         steps.push((done) => {
           const old = store.get(recordKey(folder));
           old.onsuccess = () => {
-            const held = isApplicationRecord(old.result) ? old.result.writtenAt : undefined;
+            const stored = isApplicationRecord(old.result) ? old.result : undefined;
+            const held = stored?.writtenAt;
             if (builtOn !== undefined && held !== builtOn) return refuse();
             const writtenAt = held !== undefined ? held + 1 : 1;
-            store.put({ folder, posting, ...(brief ? { brief } : {}), writtenAt } satisfies ApplicationRecord, recordKey(folder));
+            // This browser's CV version stays (the data's cvFolders still lists it). It was chosen against the
+            // post and brief written over here, so its `backs` may name requirements the new brief doesn't
+            // hold: nothing reads `backs` as evidence (FRD §11.8). What a backup's own version does is not built.
+            const cv = stored && stored.cv !== undefined ? { cv: stored.cv } : {};
+            store.put({ folder, posting, ...(brief ? { brief } : {}), ...cv, writtenAt } satisfies ApplicationRecord, recordKey(folder));
             done();
           };
         });
@@ -255,6 +293,17 @@ export async function saveData(data: AppData, base: number, change: RecordChange
           gone.onsuccess = () => done();
         });
       }
+      for (const { folder, readAt, cv } of change.versions ?? []) {
+        steps.push((done) => {
+          const found = store.get(recordKey(folder));
+          found.onsuccess = () => {
+            if (!isApplicationRecord(found.result) || found.result.writtenAt !== readAt) return refuse(new StaleRecordError());
+            const { cv: _held, ...rest } = found.result;
+            store.put({ ...rest, ...(cv ? { cv } : {}), writtenAt: readAt + 1 } satisfies ApplicationRecord, recordKey(folder));
+            done();
+          };
+        });
+      }
       const each = change.each;
       if (each) {
         steps.push((done) => {
@@ -263,17 +312,30 @@ export async function saveData(data: AppData, base: number, change: RecordChange
             for (const record of all.result) {
               if (!isApplicationRecord(record)) continue;
               const patch = each(record);
-              if (patch) store.put({ ...record, ...patch, writtenAt: record.writtenAt + 1 } satisfies ApplicationRecord, recordKey(record.folder));
+              if (!patch) continue;
+              // Only `versions` changes a CV version: one a patch carries is left out, so the record's stays.
+              const { cv: _never, ...allowed } = patch as RecordPatch & { cv?: unknown };
+              store.put({ ...record, ...allowed, writtenAt: record.writtenAt + 1 } satisfies ApplicationRecord, recordKey(record.folder));
             }
             done();
           };
         });
       }
+      /** The folders the stored data lists as holding a CV version, as read at the start of this save. */
+      let listed: string[] = [];
       steps.push(() => {
         const records = store.count(recordRange());
         records.onsuccess = () => {
+          const holds = new Set(listed);
+          for (const { folder, cv } of change.versions ?? []) {
+            if (cv) holds.add(folder);
+            else holds.delete(folder);
+          }
+          for (const folder of change.remove ?? []) holds.delete(folder);
+          const { cvFolders: _tabs, ...rest } = data;
+          const kept: AppData = holds.size > 0 ? { ...rest, cvFolders: [...holds].sort() } : rest;
           // Stamped with the version its contents need, so an older app refuses data it would be blind to (FRD D24).
-          store.put({ ...data, formatVersion: formatVersionFor(data, records.result > 0), revision: next }, RECORD);
+          store.put({ ...kept, formatVersion: formatVersionFor(kept, records.result > 0), revision: next }, RECORD);
         };
       });
       const run = (index: number) => steps[index]?.(() => run(index + 1));
@@ -281,11 +343,12 @@ export async function saveData(data: AppData, base: number, change: RecordChange
       const read = store.get(RECORD);
       read.onsuccess = () => {
         if (revisionOf(read.result) !== base) return refuse();
+        listed = storedCvFolders(read.result);
         run(0);
       };
       transaction.oncomplete = () => resolve(next);
       transaction.onerror = () => reject(transaction.error ?? new Error('The save failed'));
-      transaction.onabort = () => reject(stale ? new StaleDataError() : (transaction.error ?? new Error('The save was stopped')));
+      transaction.onabort = () => reject(refusal ?? transaction.error ?? new Error('The save was stopped'));
     });
   } finally {
     database.close();

@@ -33,7 +33,7 @@ import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief, type Brief } from '@/core/brief';
 import { settledLists } from './application-remove';
 import { bankRepair, repairedRecord } from './evidence-repair';
-import { FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
+import { FILE_FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
 
@@ -151,7 +151,8 @@ const decoder = new TextDecoder();
  * what it was before notes (FRD §11.4). With removed applications the file says
  * 6 and carries their folder names under `removed_applications`; with none it
  * is byte for byte what it was before (FR-19.8). `allowedAgain` is never
- * written: it belongs to this browser alone.
+ * written: it belongs to this browser alone. Nor is `cvFolders`, and a
+ * record's CV version is in no file yet (FRD D24): a backup does not carry it.
  */
 export function backupFiles(data: AppData, records: readonly ApplicationRecord[] = []): ZipFile[] {
   const applications = data.applications ?? [];
@@ -461,8 +462,9 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
     if (typeof version !== 'number' || !Number.isInteger(version)) return { ok: false, problem: 'not-backup' };
     // A newer format is refused (FRD §11.4). Version 2 only adds bank.json, so version 1 needs no migrating.
     // No file is written as 3 or 4; one that says so is read as 2. Notes and the list of removed applications
-    // are read whatever the number is.
-    if (version > FORMAT_VERSION) return { ok: false, problem: 'newer' };
+    // are read whatever the number is. The ceiling is the files' own, below the stored data's: a file that
+    // says 7 holds files this app would leave out without a word (data.ts, FILE_FORMAT_VERSION).
+    if (version > FILE_FORMAT_VERSION) return { ok: false, problem: 'newer' };
   }
 
   let leads: Lead[] = [];
