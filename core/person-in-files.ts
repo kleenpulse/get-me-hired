@@ -92,8 +92,11 @@ const DELETABLE = new RegExp(
   `^(?:leads${BESIDE}\\.csv|get-me-hired${BESIDE}\\.json|applications${BESIDE}\\.csv|runs/\\d{4}-\\d{2}-\\d{2}(?:-\\d+)?${BESIDE}\\.md|applications/${APP_DIR}/(?:posting${BESIDE}\\.md|brief${BESIDE}\\.json))$`,
 );
 
-/** Copies the owner chose to keep: profile.md, bank.json and their beside copies. Named in the result when they hold the person. */
-const KEPT = new RegExp(`^(?:profile${BESIDE}\\.md|bank${BESIDE}\\.json)$`);
+/**
+ * Copies the owner chose to keep: profile.md, bank.json, each application's cv.json (2026-12-04: a CV is left
+ * as written), and their beside copies. Read, and named in the result when they hold the person; never deleted.
+ */
+const KEPT = new RegExp(`^(?:profile${BESIDE}\\.md|bank${BESIDE}\\.json|applications/${APP_DIR}/cv${BESIDE}\\.json)$`);
 
 export function isDeletableCopy(path: string): boolean {
   return DELETABLE.test(path);

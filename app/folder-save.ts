@@ -40,7 +40,9 @@ export async function saveToLinkedFolder(folder: LinkedFolder, actions: FolderSa
     const merged = result.incoming ? await actions.importBackup(result.incoming, false, false) : null;
     // The folder was written, but what it held didn't come into this browser: say so, not "saved".
     if (merged && !merged.saved) return { ok: false, text: f.mergeNotSaved };
-    return { ok: true, tone: merged && checkFirst(merged) ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) };
+    // A CV the save kept back is the user's to look at, like a CV to check first.
+    const warn = (merged !== null && checkFirst(merged)) || result.cvNotWritten > 0;
+    return { ok: true, tone: warn ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) };
   } catch {
     return { ok: false, text: f.writeProblems['write-failed'] };
   }

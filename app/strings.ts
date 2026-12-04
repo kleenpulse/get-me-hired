@@ -604,7 +604,7 @@ export const strings = {
       stopped: 'Deleting stopped partway, so some of these files may already be gone and others not. Look in .get-me-hired/backups in your folder.',
       confirmTitle: (count: number, name: string) => `Delete ${plural(count, 'copied file', 'copied files')} that still hold ${name}?`,
       confirmBody:
-        'They are in .get-me-hired/backups in your folder. Each day’s profile.md and bank.json copies are kept, so a day’s copy will be partial. This can’t be undone.',
+        'They are in .get-me-hired/backups in your folder. Each day’s profile.md, bank.json and cv.json copies are kept, so a day’s copy will be partial. This can’t be undone.',
       listLabel: 'Files to delete',
       deleteFiles: (count: number) => `Delete ${plural(count, 'file', 'files')}`,
       cancel: 'Cancel',
@@ -612,7 +612,7 @@ export const strings = {
       noneFound: 'No copied file held them.',
       live: 'Still in your folder, not changed by the app (old reports are never written over, and some rows are kept as written). While these hold them, later copies will too:',
       held: 'This browser now holds these too, brought in from your folder when it saved, and they name them. The app writes them to your folder again on each save, so deleting the files there won’t keep them out:',
-      kept: 'Kept by your choice, the profile.md and bank.json copies:',
+      kept: 'Kept by your choice, the profile.md, bank.json and cv.json copies:',
       couldNotCheck: 'Couldn’t be checked, so left as they are:',
       changed: 'Changed since the check, so left as they are:',
       failed: 'Your folder refused to delete these:',
@@ -1088,6 +1088,10 @@ export const strings = {
       cvLeft: (count: number) =>
         `${plural(count, 'CV file or row in your folder was', 'CV files or rows in your folder were')} changed outside this browser, or couldn’t be read, so ${count === 1 ? 'it was' : 'they were'} left as ${count === 1 ? 'it is' : 'they are'}. ${count === 1 ? 'It' : 'They'} may still hold details of a person you deleted here. Read the folder to choose which to keep.`,
       mergeNotSaved: 'Your folder was saved, but what it held couldn’t be brought into this browser: another tab saved at the same moment. Read the folder again.',
+      cvsToCheck: (count: number) =>
+        `Check ${plural(count, 'CV', 'CVs')} from your folder before you use ${count === 1 ? 'it' : 'them'}: ${count === 1 ? 'it was' : 'they were'} made with facts or a brief that differ from yours.`,
+      cvsNotSaved: (count: number) =>
+        `${plural(count, 'CV wasn’t', 'CVs weren’t')} saved to your folder: this browser holds ${count === 1 ? 'it' : 'them'} in a form the app can’t read.`,
       saved: (files: number, backup: { day: string; kind: 'first' | 'written-over' } | null, kept: number, blocked: number, added: number, heldPeople: number) =>
         [
           `Saved ${plural(files, 'file', 'files')} to your folder.`,

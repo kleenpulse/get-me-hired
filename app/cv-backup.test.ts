@@ -21,7 +21,7 @@ import { strings } from './strings';
 import { TabSync } from './tab-sync';
 
 // A CV version in a backup (FR-14.1, FRD D24, §11.4, §11.8): the ZIP's cv.json,
-// what an import does with it, and the linked folder still carrying none.
+// and what an import does with it. The linked folder: cv-folder.test.ts.
 // Nothing here is a real person: the bank is the fixture's invented one.
 
 const ACME = '2026-12-01-acme-frontend-engineer';
@@ -85,7 +85,7 @@ const stored = (change: Partial<AppData> = {}): AppData => ({ ...emptyData(), ba
 /** The files of a backup ZIP, and what the ZIP's reader makes of them. */
 const zipFiles = (data: AppData, records: readonly ApplicationRecord[]) => backupFiles(data, records, { versions: true });
 const incomingOf = (files: ReturnType<typeof zipFiles>): Incoming => {
-  const read = readBackupFiles(files, { versions: true });
+  const read = readBackupFiles(files);
   if (!read.ok) throw new Error(read.problem);
   return read.incoming;
 };
@@ -250,7 +250,7 @@ describe('reading a backup', () => {
     const files = zipFiles(stored(), [record(ACME, { cv: version() })]).map((file) =>
       file.name === JSON_FILE ? { name: file.name, data: enc(dec(file.data).replace('"format_version": 7', '"format_version": 8')) } : file,
     );
-    expect(readBackupFiles(files, { versions: true })).toEqual({ ok: false, problem: 'newer' });
+    expect(readBackupFiles(files)).toEqual({ ok: false, problem: 'newer' });
   });
 
   it('cv.json is read whatever number the JSON says, and with no JSON at all', () => {
@@ -292,23 +292,25 @@ describe('reading a backup', () => {
     expect(incomingOf(withCvFiles([CV_FILE(ACME), noRoles]))).toMatchObject({ versions: [], versionsRefused: 1 });
   });
 
-  it('with the option off no cv.json is read, and a file that says 7 is refused', () => {
+  it('a cv.json is read whatever number the JSON says', () => {
     const files = zipFiles(stored(), [record(ACME, { cv: version() })]);
-    expect(readBackupFiles(files)).toEqual({ ok: false, problem: 'newer' });
     const saysSix = files.map((file) => (file.name === JSON_FILE ? { name: file.name, data: enc(dec(file.data).replace('"format_version": 7', '"format_version": 6')) } : file));
+    expect(dec(saysSix.find((file) => file.name === JSON_FILE)?.data)).toContain('"format_version": 6');
     const read = readBackupFiles(saysSix);
     if (!read.ok) throw new Error(read.problem);
-    expect(read.incoming).toMatchObject({ versions: [], versionsRefused: 0, versionsNewer: 0 });
+    expect(read.incoming).toMatchObject({ versions: [{ folder: ACME, cv: version() }], versionsRefused: 0, versionsNewer: 0 });
   });
-
-  it('only the ZIP’s reader and writer turn the option on', () => {
+  it('only the ZIP’s writer has backupFiles write cv.json: the folder’s writer decides each one itself', () => {
     const backup = readFileSync(new URL('./backup.ts', import.meta.url), 'utf8');
-    expect(backup.match(/versions: true/g)).toHaveLength(2);
-    expect(backup).toContain('return readBackupFiles(files, { versions: true });');
+    expect(backup.match(/versions: true/g)).toHaveLength(1);
     expect(backup).toContain('return writeZip(backupFiles(data, records, { versions: true }), now);');
     for (const name of ['./folder.ts', './folder-write.ts', './folder-save.ts', './folder-clear.ts', './state.tsx']) {
       expect(readFileSync(new URL(name, import.meta.url), 'utf8')).not.toMatch(/versions: true/);
     }
+    // Without the option nothing is written for a version, and no version makes the number 7.
+    const files = backupFiles(stored({ cvFolders: [ACME] }), [record(ACME, { cv: version() })]);
+    expect(names(files)).not.toContain(CV_FILE(ACME));
+    expect(jsonOf(files).format_version).toBe(2);
   });
 });
 
@@ -852,42 +854,6 @@ describe('the whole import, through the tab’s queue', () => {
     const screen = readFileSync(new URL('./screens/Data.tsx', import.meta.url), 'utf8');
     expect(screen).toContain("if (!summary.saved) return onDone({ tone: 'failure', text: b.notSaved });");
     expect(b.notSaved).toMatch(/Nothing was brought in.*Open the backup again\./);
-  });
-});
-
-describe('the linked folder carries no version yet', () => {
-  const folderWith = (format: number, cv = true) =>
-    new Map([
-      [JSON_FILE, enc(JSON.stringify({ format_version: format }))],
-      [`applications/${ACME}/posting.md`, zipFiles(stored(), [record(ACME)]).find((file) => file.name === `applications/${ACME}/posting.md`)!.data],
-      ...(cv ? ([[CV_FILE(ACME), enc(writeCv(version()))]] as [string, Uint8Array][]) : []),
-    ]);
-
-  it('a Read refuses a folder that says 7, and reads no cv.json from one that says 6', async () => {
-    expect(await readFolder(memFolder(folderWith(7)).folder)).toEqual({ ok: false, problem: 'newer' });
-    const read = await readFolder(memFolder(folderWith(6)).folder);
-    if (!read.ok) throw new Error(read.problem);
-    expect(read.incoming.postings.map((entry) => entry.folder)).toEqual([ACME]);
-    expect(read.incoming).toMatchObject({ versions: [], versionsRefused: 0, versionsNewer: 0 });
-  });
-
-  it('a Save refuses a folder that says 7 and writes nothing', async () => {
-    const { folder, files, log } = memFolder(folderWith(7));
-    expect(await writeFolder(folder, stored(), DAY, { records: [record(ACME, { cv: version() })] })).toMatchObject({ ok: false, problem: 'newer' });
-    expect([...files.keys()]).toEqual([...folderWith(7).keys()]);
-    expect(log).toEqual([]);
-  });
-
-  it('a Save into a folder that holds a cv.json brings no version in, writes none, says no 7, and leaves that file as it is', async () => {
-    const { folder, files } = memFolder(folderWith(6));
-    const saved = await writeFolder(folder, stored({ cvFolders: [ACME] }), DAY, { records: [record(ACME, { cv: OTHER }), record(BIRCH, { cv: version() })] });
-    if (!saved.ok) throw new Error(saved.problem);
-    expect(saved.summary?.applications).toMatchObject({ versions: 0, versionsReplaced: 0, versionsToCheck: 0, versionsNewer: 0 });
-    expect(saved.incoming).toMatchObject({ versions: [] });
-    expect(dec(files.get(CV_FILE(ACME)))).toBe(writeCv(version()));
-    expect([...files.keys()].filter((name) => /cv\.json$/.test(name) && !name.startsWith('.get-me-hired/'))).toEqual([CV_FILE(ACME)]);
-    expect(JSON.parse(dec(files.get(JSON_FILE))).format_version).toBeLessThanOrEqual(6);
-    expect(dec(files.get(JSON_FILE))).not.toMatch(/cvFolders/);
   });
 });
 

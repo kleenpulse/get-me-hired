@@ -19,20 +19,24 @@ export interface SaveOutcome {
   copied: number;
   /** CV copies left as they were (folder-write.ts). */
   cvLeft: number;
+  /** Stored CV versions the save didn't write: this browser holds them in a form the app can't read (folder-write.ts). */
+  cvNotWritten: number;
   /** Leads from the folder added here. */
   added: number;
 }
 
 /**
- * "Nothing was changed" only when nothing was written and nothing was left: a
- * copy left in place is the one case the user must hear about, since it may
- * still hold a person deleted here.
+ * "Nothing was changed" only when nothing was written, nothing was left and
+ * nothing was kept back: a copy left in place is a case the user must hear
+ * about, since it may still hold a person deleted here, and so is a CV this
+ * browser holds that the save didn't write.
  */
 export function folderSaveMessage(outcome: SaveOutcome, today: string): string {
   const left = outcome.cvLeft > 0 ? f.cvLeft(outcome.cvLeft) : '';
-  if (outcome.wrote === 0) return outcome.cvLeft === 0 ? f.nothingToSave : [f.nothingWritten, left].join(' ');
+  const notSaved = outcome.cvNotWritten > 0 ? f.cvsNotSaved(outcome.cvNotWritten) : '';
+  if (outcome.wrote === 0) return left || notSaved ? [f.nothingWritten, left, notSaved].filter(Boolean).join(' ') : f.nothingToSave;
   const backup = outcome.backedUp ? { day: today, kind: 'first' as const } : outcome.copied > 0 ? { day: today, kind: 'written-over' as const } : null;
-  return [f.saved(outcome.wrote, backup, outcome.keptAsWritten, outcome.blockedRows, outcome.added, outcome.heldPeople), left].filter(Boolean).join(' ');
+  return [f.saved(outcome.wrote, backup, outcome.keptAsWritten, outcome.blockedRows, outcome.added, outcome.heldPeople), left, notSaved].filter(Boolean).join(' ');
 }
 
 /** Whether bringing files in changed what the user had judged: the message is then a "check first" one. */
@@ -100,9 +104,21 @@ export function importMessage(summary: MergeSummary): string {
     .join(' ');
 }
 
-/** The words after a Save to the folder, with what bringing the folder in changed here, when it did. */
+/**
+ * The words after a Save to the folder, with what bringing the folder in changed here, when it did.
+ *
+ * Of the CV versions the folder brought in, a Save says only the ones to check first, in the folder's own words:
+ * it says nothing of applications that came in, so nothing of the versions that came with them, and a cv.json
+ * from a newer app is already among the copies left as they are. versionsMessage is a backup's, and a Read's.
+ */
 export function folderSaveWithMerge(outcome: SaveOutcome, today: string, merged: Pick<MergeSummary, 'applications' | 'reportsKeptAway'> | null): string {
-  return [folderSaveMessage(outcome, today), merged ? keptAwayMessage(merged) : '', merged ? notesTakenMessage(merged.applications) : '', merged ? judgedChangedMessage(merged.applications) : '']
+  return [
+    folderSaveMessage(outcome, today),
+    merged ? keptAwayMessage(merged) : '',
+    merged ? notesTakenMessage(merged.applications) : '',
+    merged ? judgedChangedMessage(merged.applications) : '',
+    merged && merged.applications.versionsToCheck > 0 ? f.cvsToCheck(merged.applications.versionsToCheck) : '',
+  ]
     .filter(Boolean)
     .join(' ');
 }

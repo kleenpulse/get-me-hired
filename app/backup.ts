@@ -7,8 +7,7 @@
 //   applications.csv    the applications list (§11.7), only when there are any
 //   applications/<folder>/posting.md   each application's job post (FR-12.3)
 //   applications/<folder>/brief.json   its brief, when it has one (FR-12.5)
-//   applications/<folder>/cv.json      its CV version, when it has one (FR-14.1, §11.8): in the ZIP only,
-//                                      not yet in the linked folder (data.ts, FOLDER_FORMAT_VERSION)
+//   applications/<folder>/cv.json      its CV version, when it has one (FR-14.1, §11.8)
 //   get-me-hired.json   everything the CSV can't hold (§11.3)
 //
 // Never in a backup: keys (they are stored apart, and this file never sees
@@ -38,7 +37,7 @@ import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief,
 import { settledLists } from './application-remove';
 import { storedCv } from './cv-store';
 import { bankRepair, repairedRecord } from './evidence-repair';
-import { FILE_FORMAT_VERSION, FOLDER_FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
+import { FILE_FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
 
@@ -56,18 +55,17 @@ const CV_FILE_PATH = /^applications\/([^/]+)\/cv\.json$/;
 const RUN_PATH = new RegExp(`^runs/(${REPORT_FILE_NAME.source.slice(1, -1)})$`);
 
 /**
- * Whether the files are a backup ZIP's, which carries CV versions, or the linked folder's, which doesn't yet
- * (data.ts, FOLDER_FORMAT_VERSION). Left out, it is the folder's side: no cv.json is written or read and no file
- * says or reads 7, so a caller that forgets it can never make a folder say 7 or read one that does.
+ * Whether backupFiles writes each record's cv.json itself, as a backup ZIP does. Left out, it is the linked
+ * folder's side: no cv.json is written and no version makes the file say 7. The folder's writer decides each
+ * cv.json on its own, by what this browser last settled there, and sets the number by what the folder will
+ * hold (folder-write.ts, planCvFiles and planFolderWrite), so a caller that forgets the option can never
+ * write a cv.json over a folder's.
  */
 export interface VersionsOption {
   versions?: boolean;
 }
 
-/** The only paths a backup ZIP is read from: the folder's, and each application's cv.json. */
-const isZipPath = (name: string) => isBackupPath(name) || CV_FILE_PATH.test(name);
-
-/** The only paths the skill's files are read from. Everything else is skipped unread. */
+/** The only paths the files are read from, in a backup ZIP and in the linked folder. Everything else is skipped unread. */
 function isBackupPath(name: string): boolean {
   return (
     name === PROFILE_PATH ||
@@ -77,7 +75,8 @@ function isBackupPath(name: string): boolean {
     name === APPLICATIONS_PATH ||
     RUN_PATH.test(name) ||
     POSTING_PATH.test(name) ||
-    BRIEF_PATH.test(name)
+    BRIEF_PATH.test(name) ||
+    CV_FILE_PATH.test(name)
   );
 }
 
@@ -297,6 +296,19 @@ export function cvFile(record: Pick<ApplicationRecord, 'cv'>): { kind: 'none' } 
   return { kind: 'file', text: stored.kind === 'ok' ? writeCv(stored.cv) : `${JSON.stringify(record.cv, null, 2)}\n` };
 }
 
+/**
+ * A record's CV version as the linked folder's cv.json (FRD D24, the owner's choice of 2026-12-04): only a
+ * version this app reads is written there. Something stored that the app can't read as a version, or that JSON
+ * can't carry whole, is `unwritable`: the folder is the working copy, and a cv.json the app can't read is never
+ * written over again, so writing one would block every later save of a sound version for that application.
+ * The Save says how many it left out.
+ */
+export function cvForFolder(record: Pick<ApplicationRecord, 'cv'>): { kind: 'none' } | { kind: 'file'; text: string } | { kind: 'unwritable' } {
+  const file = cvFile(record);
+  if (file.kind === 'none') return file;
+  return file.kind === 'file' && storedCv(record).kind === 'ok' ? file : { kind: 'unwritable' };
+}
+
 /** How many stored CV versions a backup of these records can't hold (cvFile's `lost`), for the download to say. */
 export function cvsNotInBackup(records: readonly ApplicationRecord[]): number {
   return records.filter((record) => isApplicationFolder(record.folder) && cvFile(record).kind === 'lost').length;
@@ -341,7 +353,7 @@ export interface Incoming {
   briefs: { folder: string; brief: Brief }[];
   /** brief.json files left out: newer, damaged, repeated, or under a folder name the app doesn't make. */
   briefsRefused: number;
-  /** The backup's cv.json files, by folder, each read through readCv (shape only: never checked against a bank here). A ZIP only. */
+  /** The cv.json files, by folder, each read through readCv (shape only: never checked against a bank here). */
   versions?: { folder: string; cv: CvVersion }[];
   /** cv.json files left out: damaged, repeated, or under a folder name the app doesn't make. */
   versionsRefused?: number;
@@ -496,7 +508,7 @@ function readSettings(value: unknown): Incoming['settings'] {
 export async function readBackup(bytes: Uint8Array, inflate: Inflate): Promise<ReadResult> {
   let files: ZipFile[];
   try {
-    files = await readZip(bytes, inflate, isZipPath);
+    files = await readZip(bytes, inflate, isBackupPath);
   } catch (error) {
     if (!(error instanceof ZipError)) return { ok: false, problem: 'damaged' };
     if (/not a ZIP/.test(error.message)) return { ok: false, problem: 'not-zip' };
@@ -504,18 +516,17 @@ export async function readBackup(bytes: Uint8Array, inflate: Inflate): Promise<R
     if (/compression/.test(error.message)) return { ok: false, problem: 'unsupported' };
     return { ok: false, problem: 'damaged' };
   }
-  return readBackupFiles(files, { versions: true });
+  return readBackupFiles(files);
 }
 
 /**
  * Reads the skill's files, from a backup ZIP or a linked folder (FR-9.3): every
  * value is checked the same way, whichever it came from. Only the exact paths
- * of `isBackupPath` count, and with `versions` (a backup ZIP) each application's
- * cv.json. Without it, the linked folder's side: no cv.json is read, and a file
- * that says 7 is refused as newer (data.ts, FOLDER_FORMAT_VERSION).
+ * of `isBackupPath` count, each application's cv.json among them, and a file
+ * that says more than FILE_FORMAT_VERSION is refused as newer.
  */
-export function readBackupFiles(given: readonly ZipFile[], { versions = false }: VersionsOption = {}): ReadResult {
-  const files = given.filter((file) => (versions ? isZipPath(file.name) : isBackupPath(file.name)));
+export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
+  const files = given.filter((file) => isBackupPath(file.name));
   const text = (name: string) => {
     const file = files.find((entry) => entry.name === name);
     return file ? decoder.decode(file.data) : null;
@@ -551,10 +562,8 @@ export function readBackupFiles(given: readonly ZipFile[], { versions = false }:
     if (typeof version !== 'number' || !Number.isInteger(version)) return { ok: false, problem: 'not-backup' };
     // A newer format is refused (FRD §11.4). Version 2 only adds bank.json, so version 1 needs no migrating.
     // No file is written as 3 or 4; one that says so is read as 2. Notes and the list of removed applications
-    // are read whatever the number is, and so is a cv.json in a ZIP. The ceiling is the source's own: a ZIP
-    // reads up to 7, and the linked folder up to 6, since a folder that says 7 holds CV files this app would
-    // leave out without a word (data.ts, FOLDER_FORMAT_VERSION).
-    if (version > (versions ? FILE_FORMAT_VERSION : FOLDER_FORMAT_VERSION)) return { ok: false, problem: 'newer' };
+    // are read whatever the number is, and so is a cv.json. A ZIP and the linked folder have the one ceiling.
+    if (version > FILE_FORMAT_VERSION) return { ok: false, problem: 'newer' };
   }
 
   let leads: Lead[] = [];

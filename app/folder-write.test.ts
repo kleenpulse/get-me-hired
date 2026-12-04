@@ -17,7 +17,7 @@ import { emptyProfile, writeProfileMd } from '@/core/profile';
 import { buildSampleFinds } from '@/core/sample-leads';
 import { parseCsv } from '@/core/csv';
 import { backupFiles } from './backup';
-import { emptyData, FOLDER_FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
+import { emptyData, FILE_FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
 import { BACKUP_FOLDER, planFolderWrite, pruneBackups, writeFolder } from './folder-write';
 import { memFolder } from '@/fixtures/mem-folder';
 
@@ -217,7 +217,7 @@ describe('saving to a linked folder (FR-9.3)', () => {
   it.each([
     ['a leads.csv with another header', 'leads.csv', 'name,email\nAda,ada@x.example\n', 'not-backup'],
     ['a damaged get-me-hired.json', 'get-me-hired.json', '{ not json', 'damaged'],
-    ['a newer format', 'get-me-hired.json', JSON.stringify({ format_version: FOLDER_FORMAT_VERSION + 1 }), 'newer'],
+    ['a newer format', 'get-me-hired.json', JSON.stringify({ format_version: FILE_FORMAT_VERSION + 1 }), 'newer'],
   ])('never writes over %s', async (_, name, text, problem) => {
     const { folder, log, files } = memFolder(new Map([[name, enc(text)]]));
     const result = await writeFolder(folder, appData(), DAY);
@@ -337,7 +337,7 @@ describe('the CV files in a linked folder (FR-9.8, FRD D24)', () => {
     const exported = new Map(backupFiles(cvData(), records).map((file) => [file.name, dec(file.data)]));
     for (const name of [POST_PATH, 'bank.json', 'applications.csv']) expect(dec(plan.writes.find((file) => file.name === name)?.data)).toBe(exported.get(name));
     expect(JSON.parse(dec(plan.writes.find((file) => file.name === 'get-me-hired.json')?.data) ?? '{}')).toMatchObject({ format_version: 2 });
-    expect(plan.nextBase).toEqual({ bank: hash(writeBank(sampleBank())), rows: { [FOLDER]: hash(rowText(app())) }, posts: { [FOLDER]: hash(writePostingMd(post('We are hiring a frontend engineer.'))) }, briefs: {} });
+    expect(plan.nextBase).toEqual({ bank: hash(writeBank(sampleBank())), rows: { [FOLDER]: hash(rowText(app())) }, posts: { [FOLDER]: hash(writePostingMd(post('We are hiring a frontend engineer.'))) }, briefs: {}, cvs: {} });
   });
 
   describe('bank.json, written only over the copy this browser last settled', () => {

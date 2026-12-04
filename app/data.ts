@@ -43,16 +43,10 @@ export const FORMAT_VERSION = 7;
  * Or 7 when the backup holds a CV version, as `applications/<folder>/cv.json` (FRD §11.8): an app that reads
  * only 6 would bring the rest in and leave the CVs out without a word, so it refuses the file instead.
  *
- * This is the ceiling for a backup ZIP. The linked folder has its own, FOLDER_FORMAT_VERSION, below.
+ * This is the one ceiling for the files: a backup ZIP and the linked folder both carry cv.json, and both say 7
+ * only when they hold one.
  */
 export const FILE_FORMAT_VERSION = 7;
-/**
- * The newest get-me-hired.json this app reads in the linked folder (FRD §11.4). It stays at 6 while the folder
- * neither reads nor writes cv.json: a folder that says 7 holds CV files this app would leave out without a word,
- * so it is refused as newer, and a Save here never says 7. The change that carries cv.json in the folder raises
- * this to FILE_FORMAT_VERSION, and the two become one.
- */
-export const FOLDER_FORMAT_VERSION = 6;
 /** A report's file name in `runs/`: `YYYY-MM-DD.md`, or `-2`, `-3` for later hunts that day (FRD §11.1). */
 export const REPORT_FILE_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 export const DEFAULT_DAILY_TARGET = 20;

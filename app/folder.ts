@@ -11,7 +11,7 @@
 // opened. Files are capped like ZIP entries are.
 //
 // The CV half's files (FRD D24): bank.json and applications.csv at the top, and
-// under applications/ only the posting.md and brief.json of a directory whose
+// under applications/ only the posting.md, brief.json and cv.json of a directory whose
 // listed name passes isApplicationFolder, one level down. A name that fails it, a plain
 // file there, and every other file inside a known directory are never opened.
 // isApplicationFolder names start with a date and hold only lower-case letters,
@@ -50,6 +50,7 @@ export const CV_TOP_FILES = ['bank.json', 'applications.csv'] as const;
 export const APPLICATIONS_DIR = 'applications';
 export const POSTING_FILE = 'posting.md';
 export const BRIEF_FILE = 'brief.json';
+export const CV_FILE = 'cv.json';
 export const RUN_FILE = REPORT_FILE_NAME;
 /**
  * How many entries of runs/ are looked at in all, reports or not, before the
@@ -135,13 +136,14 @@ export async function collectFolderFiles(folder: FolderHandle): Promise<Collecte
       for await (const entry of applications.values()) {
         seen += 1;
         if (seen > RUNS_SCAN_LIMIT) throw new FolderTooBig();
-        // Only a directory named the way the app names one, and only its posting.md.
+        // Only a directory named the way the app names one, and only these three files in it.
         if (entry.kind !== 'directory' || !isApplicationFolder(entry.name)) continue;
         count += 1;
         if (count > ZIP_LIMITS.entries) throw new FolderTooBig();
         const dir = await applications.getDirectoryHandle(entry.name);
         add(`${APPLICATIONS_DIR}/${entry.name}/${POSTING_FILE}`, await readOne(dir.getFileHandle(POSTING_FILE)));
         add(`${APPLICATIONS_DIR}/${entry.name}/${BRIEF_FILE}`, await readOne(dir.getFileHandle(BRIEF_FILE)));
+        add(`${APPLICATIONS_DIR}/${entry.name}/${CV_FILE}`, await readOne(dir.getFileHandle(CV_FILE)));
       }
     }
   } catch (error) {

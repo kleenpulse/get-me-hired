@@ -14,7 +14,7 @@ import { memFolder } from '@/fixtures/mem-folder';
 import { removeFrom } from './application-remove';
 import { backupFiles, mergeBackup, readBackupFiles } from './backup';
 import { cvChange, cvCheck, cvFormatProblems, cvSaved, saveCvThrough, storedCv, type CvSaveDeps } from './cv-store';
-import { emptyData, FILE_FORMAT_VERSION, FOLDER_FORMAT_VERSION, FORMAT_VERSION, formatVersionFor, withDefaults, type AppApplication, type AppData } from './data';
+import { emptyData, FILE_FORMAT_VERSION, FORMAT_VERSION, formatVersionFor, withDefaults, type AppApplication, type AppData } from './data';
 import { postingErasure } from './erase';
 import { writeFolder } from './folder-write';
 import { applyInMemory, editInMemory } from './memory-records';
@@ -467,10 +467,9 @@ describe('a version goes with its application', () => {
 });
 
 describe('the ceilings (FRD §11.4)', () => {
-  it('stored data may say 7, a backup 7, and the linked folder 6 at most', () => {
+  it('stored data may say 7, and so may a file, in a backup or in the linked folder', () => {
     expect(FORMAT_VERSION).toBe(7);
     expect(FILE_FORMAT_VERSION).toBe(7);
-    expect(FOLDER_FORMAT_VERSION).toBe(6);
     expect(formatVersionFor({ ...emptyData(), cvFolders: [ACME] })).toBe(7);
     expect(formatVersionFor({ ...emptyData(), cvFolders: [ACME], removedApplications: [BIRCH] })).toBe(7);
     expect(formatVersionFor({ ...emptyData(), cvFolders: [] })).toBe(1);
@@ -497,26 +496,23 @@ describe('the ceilings (FRD §11.4)', () => {
     expect(dataIn(idb).formatVersion).toBeGreaterThan(6);
   });
 
-  it('a file that says 7 is refused as newer in the linked folder, and read in a backup; a backup that says 8 is refused', async () => {
+  it('a file that says 7 is read, in a backup and in the linked folder; one that says 8 is refused, and a Save writes nothing over it', async () => {
     const file = (format: number) => [{ name: JSON_FILE, data: enc(JSON.stringify({ format_version: format })) }];
-    // With no option, the reader is on the folder's side.
-    expect(readBackupFiles(file(7))).toEqual({ ok: false, problem: 'newer' });
-    expect(readBackupFiles(file(FOLDER_FORMAT_VERSION + 1))).toEqual({ ok: false, problem: 'newer' });
     expect(readBackupFiles(file(6)).ok).toBe(true);
-    expect(readBackupFiles(file(7), { versions: true }).ok).toBe(true);
-    expect(readBackupFiles(file(FILE_FORMAT_VERSION + 1), { versions: true })).toEqual({ ok: false, problem: 'newer' });
-    const { folder, files } = memFolder(new Map([[JSON_FILE, enc(JSON.stringify({ format_version: 7 }))]]));
+    expect(readBackupFiles(file(7)).ok).toBe(true);
+    expect(readBackupFiles(file(FILE_FORMAT_VERSION + 1))).toEqual({ ok: false, problem: 'newer' });
+    const { folder, files } = memFolder(new Map([[JSON_FILE, enc(JSON.stringify({ format_version: FILE_FORMAT_VERSION + 1 }))]]));
     const written = await writeFolder(folder, stored(), DAY, { records: [record(ACME)] });
     expect(written).toMatchObject({ ok: false, problem: 'newer' });
     expect([...files.keys()]).toEqual([JSON_FILE]);
   });
 });
 
-describe('the linked folder carries no version yet (a backup does: cv-backup.test.ts)', () => {
+describe('the linked folder and a version (its own tests: cv-folder.test.ts)', () => {
   const withCv = [record(ACME, { cv: version() }), record(BIRCH)];
   const without = [record(ACME), record(BIRCH)];
 
-  it('the files written with no option are byte for byte what they are without the version and the list, and never say 7', () => {
+  it('backupFiles with no option, as the folder’s writer calls it, gives byte for byte the files it gives without the version and the list, and never says 7', () => {
     const plain = backupFiles(stored(), without);
     const held = backupFiles({ ...stored(), cvFolders: [ACME] }, withCv);
     expect(held.map((file) => [file.name, dec(file.data)])).toEqual(plain.map((file) => [file.name, dec(file.data)]));
@@ -525,13 +521,14 @@ describe('the linked folder carries no version yet (a backup does: cv-backup.tes
     expect(held.map((file) => dec(file.data)).join('\n')).not.toMatch(/cvFolders|bankVersionAt/);
   });
 
-  it('a Save to the linked folder writes no cv.json and no list', async () => {
+  it('a Save to the linked folder writes the version as cv.json and says 7, and never writes the list', async () => {
     const { folder, files } = memFolder(new Map());
     const saved = await writeFolder(folder, { ...stored(), cvFolders: [ACME] }, DAY, { records: withCv });
     if (!saved.ok) throw new Error(saved.problem);
-    expect([...files.keys()].some((name) => /cv\.json$/.test(name))).toBe(false);
-    expect(JSON.parse(dec(files.get(JSON_FILE)))).toMatchObject({ format_version: 2 });
-    expect([...files.values()].map(dec).join('\n')).not.toMatch(/cvFolders|bankVersionAt/);
+    expect([...files.keys()].filter((name) => /cv\.json$/.test(name))).toEqual([`applications/${ACME}/cv.json`]);
+    expect(dec(files.get(`applications/${ACME}/cv.json`))).toBe(writeCv(version()));
+    expect(JSON.parse(dec(files.get(JSON_FILE)))).toMatchObject({ format_version: 7 });
+    expect([...files.values()].map(dec).join('\n')).not.toMatch(/cvFolders/);
   });
 
   it('and no cv.json is on the list of copies the app may delete', () => {

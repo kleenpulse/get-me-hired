@@ -4,7 +4,7 @@
 //
 // - Only inside .get-me-hired/backups/, only in a folder isOurDayFolder accepts,
 //   and only the copied files isDeletableCopy names, when they hold the person.
-//   Never .complete, the profile.md and bank.json copies, a directory, a file
+//   Never .complete, the profile.md, bank.json and cv.json copies, a directory, a file
 //   the app didn't write, or anything outside backups/. Each file is removed on
 //   its own, never with recursive: true.
 // - The folder's own files are scanned too, never changed here: an old report is
@@ -34,7 +34,7 @@ export interface PersonScan {
   live: string[];
   /** Copies that may be deleted, in day order then path order. */
   copies: CopyFound[];
-  /** profile.md and bank.json copies that hold the person: kept, the owner's choice. */
+  /** profile.md, bank.json and cv.json copies that hold the person: kept, the owner's choice. */
   kept: string[];
   /** Files that couldn't be checked: not UTF-8, not parseable as their kind, or too big. Never deleted. */
   unreadable: string[];
@@ -72,11 +72,13 @@ async function filesIn(day: FolderHandle): Promise<{ files: { path: string; dir:
 }
 
 /** An application copy only counts under a folder name the app makes. */
-const deletable = (path: string) => {
-  if (!isDeletableCopy(path)) return false;
+const underOurName = (path: string) => {
   const parts = path.split('/');
   return parts[0] !== 'applications' || parts.length !== 3 || isApplicationFolder(parts[1] ?? '');
 };
+const deletable = (path: string) => isDeletableCopy(path) && underOurName(path);
+/** A copy that is read and named, never deleted: profile.md, bank.json, and an application's cv.json. */
+const kept = (path: string) => isKeptCopy(path) && underOurName(path);
 
 /** Looks for the person in the folder's own files and in every day folder of its backups. Changes nothing. */
 export async function scanForPerson(folder: FolderHandle, person: PersonToFind): Promise<PersonScan | { problem: 'unreadable' }> {
@@ -104,7 +106,7 @@ export async function scanForPerson(folder: FolderHandle, person: PersonToFind):
     if (cut) scan.unreadable.push(`${day}/`);
     for (const { path, dir, name } of files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
       const copy = deletable(path);
-      if (!copy && !isKeptCopy(path)) continue;
+      if (!copy && !kept(path)) continue;
       const bytes = await bytesOf(dir, name).catch(() => null);
       const check = bytes === null || bytes === 'too-big' ? 'unreadable' : checkFile(path, bytes, person);
       if (check === 'unreadable') scan.unreadable.push(`${day}/${path}`);

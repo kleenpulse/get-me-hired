@@ -455,22 +455,30 @@ export interface FolderBase {
   posts: Record<string, string>;
   /** Each brief.json, by its folder name, in the form it was read (before checkBrief). */
   briefs: Record<string, string>;
+  /** Each cv.json, by its folder name, in the form writeCv gives what was read. */
+  cvs: Record<string, string>;
 }
 
-export const emptyBase = (): FolderBase => ({ bank: null, rows: {}, posts: {}, briefs: {} });
+export const emptyBase = (): FolderBase => ({ bank: null, rows: {}, posts: {}, briefs: {}, cvs: {} });
 
 export function isFolderBase(value: unknown): value is FolderBase {
   if (typeof value !== 'object' || value === null) return false;
   const base = value as Partial<FolderBase>;
   const isMap = (map: unknown) => typeof map === 'object' && map !== null && Object.values(map).every((hash) => typeof hash === 'string');
-  // A base stored before briefs were carried has none: read as {} (loadFolderBase).
-  return (base.bank === null || typeof base.bank === 'string') && isMap(base.rows) && isMap(base.posts) && (base.briefs === undefined || isMap(base.briefs));
+  // A base stored before briefs, or before CV versions, were carried has none: read as {} (loadFolderBase).
+  return (
+    (base.bank === null || typeof base.bank === 'string') &&
+    isMap(base.rows) &&
+    isMap(base.posts) &&
+    (base.briefs === undefined || isMap(base.briefs)) &&
+    (base.cvs === undefined || isMap(base.cvs))
+  );
 }
 
 /** What this browser last settled with the linked folder (folder-sync.ts). Never in a backup. */
 export async function loadFolderBase(): Promise<FolderBase> {
   const saved = await transact<unknown>('readonly', (store) => store.get(FOLDER_SYNC_RECORD));
-  return isFolderBase(saved) ? { ...saved, briefs: saved.briefs ?? {} } : emptyBase();
+  return isFolderBase(saved) ? { ...saved, briefs: saved.briefs ?? {}, cvs: saved.cvs ?? {} } : emptyBase();
 }
 
 /** Drops what was settled with a folder, for a newly linked one. */
