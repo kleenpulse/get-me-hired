@@ -254,7 +254,7 @@ interface Actions {
    * Sets an application's CV version, or clears it with null (FR-14.1, FRD D24), over the copy of its record
    * read (`readAt`, its writtenAt then). A version is checked first, against the bank in the newest data
    * (cv-store.ts): one that fails is refused with why, and the record is not written. The version goes into the record
-   * in the data's transaction, where storage keeps its list of such records. No screen calls this yet.
+   * in the data's transaction, where storage keeps its list of such records. The Saved CV card calls it (SavedCvCard.tsx).
    */
   saveCv: (folder: string, readAt: number, cv: CvVersion | null) => Promise<CvSaved>;
   /** An application's record (its post), read with the data it belongs to. Null when it has none. */

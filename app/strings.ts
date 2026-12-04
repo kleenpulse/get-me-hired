@@ -621,6 +621,8 @@ export const strings = {
       ],
       // Shown after the first line above, only when some application holds notes (FR-19.7).
       applicationNotes: 'Your notes on applications are kept as you wrote them too.',
+      // Shown after those, when this browser holds an application: no CV version is changed (FRD D24).
+      savedCvs: 'CVs you saved for applications are kept as they are too. A line you wrote yourself in one may still mention this person.',
       cancel: 'Cancel',
       deleteOnly: 'Delete',
       deleteAndBlock: 'Delete and don’t contact again',
@@ -1440,7 +1442,7 @@ export const strings = {
     proposal: {
       title: 'Proposed CV',
       intro:
-        'What the app would put on a CV for this job: your own facts, picked first by what you linked in Evidence. No word is changed. Nothing here is saved, and no page is made yet.',
+        'What the app would put on a CV for this job: your own facts, picked first by what you linked in Evidence. No word is changed, and no page is made yet. To keep it, save it under Saved CV below.',
       noFacts: 'Your fact bank has no facts a CV can use yet. Add them in the Bank first.',
       readout: (c: { lines: number; rolesFull: number; roles: number; projects: number; skills: number }) =>
         [plural(c.lines, 'line', 'lines'), `${c.rolesFull} of ${plural(c.roles, 'role', 'roles')} in full`, plural(c.projects, 'project', 'projects'), plural(c.skills, 'skill', 'skills')].join(' · '),
@@ -1475,6 +1477,57 @@ export const strings = {
       },
       toCheck: (count: number) =>
         `${plural(count, 'requirement is', 'requirements are')} no longer in the post as written, so ${count === 1 ? 'it picks' : 'they pick'} nothing here. Check ${count === 1 ? 'it' : 'them'} in the brief.`,
+    },
+    // The Saved CV card of an open application (FR-14.1, FRD D24). Nothing here says a saved CV is sound.
+    savedCv: {
+      title: 'Saved CV',
+      intro: 'The CV you keep for this application. It holds your choices, and reads your facts from your fact bank as it is now.',
+      none: 'Nothing is saved for this application yet.',
+      save: 'Save this proposed CV',
+      saved: 'Saved.',
+      savedForNow: 'Kept for this visit. Saving is off, so it is lost when you close this tab.',
+      replaced: 'Replaced with the proposal.',
+      replacedForNow: 'Replaced for this visit. Saving is off, so it is lost when you close this tab.',
+      // The date is when the fact bank was read to make the version, which is all the file says.
+      made: (date: string) => `Made from your fact bank on ${date}.`,
+      same: 'The proposal above makes the same CV as this one.',
+      different: 'The proposal above is different from this saved CV.',
+      replace: 'Replace with the proposal…',
+      replaceTitle: 'Replace your saved CV?',
+      replaceBody: (date: string) => `The saved CV made on ${date} will be replaced by the proposal as it is now. This can’t be undone.`,
+      replaceConfirm: 'Replace',
+      replaceKeep: 'Keep it',
+      problems: (count: number) =>
+        `${plural(count, 'thing', 'things')} in this saved CV ${count === 1 ? 'doesn’t' : 'don’t'} fit your fact bank as it is now. Check it before you use it.`,
+      cantShow: (count: number) =>
+        `${plural(count, 'line', 'lines')} can’t be shown: your fact bank no longer holds ${count === 1 ? 'its fact' : 'their facts'}, or keeps ${count === 1 ? 'it' : 'them'} off CVs.`,
+      gone: (count: number) =>
+        `${plural(count, 'role or project', 'roles or projects')} can’t be shown: your fact bank no longer holds ${count === 1 ? 'it' : 'them'}.`,
+      reworded: 'Reworded. Not checked.',
+      own: 'Marked as your own words.',
+      beyond: (kinds: readonly string[]) => `This saved CV holds things this app can’t make yet (${listWords(kinds)}), so it can’t be replaced here.`,
+      beyondKinds: {
+        'line-text': 'a line with its own wording',
+        summary: 'a summary with its own text',
+        waiver: 'a waiver',
+        touch: 'rewording switched on',
+        template: 'a template',
+        'page-budget': 'a two-page budget',
+        'how-i-work': 'a “How I work” section',
+        unknown: 'fields this app doesn’t know',
+      },
+      unreadable: 'This application holds a saved CV this version of the app can’t read. It is kept as it is.',
+      stale: 'This application changed in another tab, so nothing was saved. It was read again: try once more.',
+      changed: 'This application changed while you were deciding, so nothing was saved. Look at it again, then try once more.',
+      newer: 'Nothing was saved: your data was saved by a newer version of Get Me Hired. Update the app first.',
+      failed: 'That didn’t work, and nothing was saved. Try again.',
+      refusedBank: 'Nothing was saved: your fact bank changed just now. Look at the proposal again, then save.',
+      refusedFormat: 'Nothing was saved: the app couldn’t make a CV file from this proposal.',
+      noHeadline: 'No headline.',
+      noSummary: 'No summary.',
+      oneLine: 'One line: employer, title and dates',
+      projectsFirst: 'Projects come first.',
+      noSkills: 'No skills.',
     },
     created: (company: string) => `Started an application for ${company}.`,
     fromLead: {
@@ -1533,13 +1586,13 @@ export const strings = {
       confirmTitle: (company: string, role: string) => `Remove ${company}, ${role}?`,
       confirm: 'Remove',
       listed: (folder: string) =>
-        `This deletes the application, its saved job post, its brief and any notes you wrote on it from this browser. It can’t be undone. The app keeps its name, ${folder}, on a list of removed applications, so a backup that still holds it won’t bring it back unless you allow it again.`,
+        `This deletes the application, its saved job post, its brief, any CV you saved for it and any notes you wrote on it from this browser. It can’t be undone. The app keeps its name, ${folder}, on a list of removed applications, so a backup that still holds it won’t bring it back unless you allow it again.`,
       listedLinked: (folder: string, notes: boolean) =>
-        `This deletes the application, its saved job post, its brief and any notes you wrote on it from this browser. It can’t be undone. The files in your linked folder are not changed: its row in applications.csv and the files in applications/${folder} stay there. The app keeps the name on a list of removed applications, so it won’t read them back in unless you allow it again. If you delete a person later, the app can’t take them out of those files: it can only name the files that still hold them.${notes ? ' Your notes on it leave get-me-hired.json at the next Save.' : ''}`,
+        `This deletes the application, its saved job post, its brief, any CV you saved for it and any notes you wrote on it from this browser. It can’t be undone. The files in your linked folder are not changed: its row in applications.csv and the files in applications/${folder} stay there. The app keeps the name on a list of removed applications, so it won’t read them back in unless you allow it again. If you delete a person later, the app can’t take them out of those files: it can only name the files that still hold them.${notes ? ' Your notes on it leave get-me-hired.json at the next Save.' : ''}`,
       unlisted:
         'This deletes the row from this browser. It can’t be undone here. Its folder name is not one the app made, so the app can’t put it on the list of removed applications: a backup or a linked folder that still holds the row will bring it back.',
       shared: (notes: boolean) =>
-        `This deletes only this row from this browser${notes ? ', with your notes on it' : ''}. It can’t be undone here. Another application here has the same folder name, so the saved job post and brief stay with that one, and the app can’t put the name on the list of removed applications: a backup or a linked folder that still holds this row may bring it back.`,
+        `This deletes only this row from this browser${notes ? ', with your notes on it' : ''}. It can’t be undone here. Another application here has the same folder name, so the saved job post, the brief and any saved CV stay with that one, and the app can’t put the name on the list of removed applications: a backup or a linked folder that still holds this row may bring it back.`,
       done: (company: string, role: string) => `Removed ${company}, ${role}.`,
       doneListed: (company: string, role: string) => `Removed ${company}, ${role}. Its name is under Removed below, where you can allow it again.`,
       changed: 'This application changed while you were deciding, so nothing was removed. Look at it again, then try once more.',

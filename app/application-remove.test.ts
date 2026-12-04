@@ -219,6 +219,29 @@ describe('the confirm sentence', () => {
     expect(r.shared(false)).toContain('may bring it back');
   });
 
+  it('the sentences that delete the record say every word of what goes, a saved CV included', () => {
+    expect(r.listed(ACME)).toBe(
+      `This deletes the application, its saved job post, its brief, any CV you saved for it and any notes you wrote on it from this browser. It can’t be undone. The app keeps its name, ${ACME}, on a list of removed applications, so a backup that still holds it won’t bring it back unless you allow it again.`,
+    );
+    const linked = `This deletes the application, its saved job post, its brief, any CV you saved for it and any notes you wrote on it from this browser. It can’t be undone. The files in your linked folder are not changed: its row in applications.csv and the files in applications/${ACME} stay there. The app keeps the name on a list of removed applications, so it won’t read them back in unless you allow it again. If you delete a person later, the app can’t take them out of those files: it can only name the files that still hold them.`;
+    expect(r.listedLinked(ACME, false)).toBe(linked);
+    expect(r.listedLinked(ACME, true)).toBe(`${linked} Your notes on it leave get-me-hired.json at the next Save.`);
+  });
+
+  it('the sentence for a shared folder name says the saved CV stays with the other application', () => {
+    const tail =
+      'It can’t be undone here. Another application here has the same folder name, so the saved job post, the brief and any saved CV stay with that one, and the app can’t put the name on the list of removed applications: a backup or a linked folder that still holds this row may bring it back.';
+    expect(r.shared(false)).toBe(`This deletes only this row from this browser. ${tail}`);
+    expect(r.shared(true)).toBe(`This deletes only this row from this browser, with your notes on it. ${tail}`);
+  });
+
+  it('the sentence for a name the app did not make names no CV: such a name has no record to hold one', () => {
+    expect(r.unlisted).toBe(
+      'This deletes the row from this browser. It can’t be undone here. Its folder name is not one the app made, so the app can’t put it on the list of removed applications: a backup or a linked folder that still holds the row will bring it back.',
+    );
+    expect(r.unlisted).not.toMatch(/CV/);
+  });
+
   it('every sentence is a different one, so a changed case is always a changed sentence', () => {
     const all = [r.listed(ACME), r.listedLinked(ACME, false), r.listedLinked(ACME, true), r.unlisted, r.shared(false), r.shared(true)];
     expect(new Set(all).size).toBe(all.length);
@@ -641,6 +664,23 @@ describe('the record goes in the data’s transaction (storage.ts)', () => {
     expect(idb.records.get(recordKey(BIRCH))).toEqual(record(BIRCH));
     expect(idb.records.get('data')).toMatchObject({ formatVersion: 6, revision: 2, removedApplications: [ACME] });
     expect((await loadApplicationRecords()).map((held) => held.folder)).toEqual([BIRCH]);
+  });
+
+  it('a row removed from a shared folder name leaves the record as it is, its saved CV included, and the stamp stays', async () => {
+    // The confirm says the post, the brief and any saved CV stay with the other application. What the record
+    // holds as its CV is storage's to keep, whatever it is. (A removal that deletes a record holding a version,
+    // and the stamp that follows it: cv-store.test.ts, "a version goes with its application".)
+    const cv = { revision: 1, bankVersionAt: '2026-12-04T10:00:00.000Z' };
+    const shared = withApps(app(BIRCH), app(BIRCH, { role: 'Designer' }));
+    const held = { ...record(BIRCH, true), cv };
+    const idb = setUp({ data: { ...shared, formatVersion: 7, revision: 1, cvFolders: [BIRCH] }, [recordKey(BIRCH)]: held });
+    const removal = removeFrom(shared, target(shared, 0))!;
+    expect(removal).toMatchObject({ kind: 'shared', records: [] });
+    expect(await saveData(removal.data, 1, { remove: removal.records })).toBe(2);
+    expect(idb.records.get(recordKey(BIRCH))).toEqual(held);
+    expect(idb.records.get('data')).toMatchObject({ formatVersion: 7, revision: 2, cvFolders: [BIRCH] });
+    expect((idb.records.get('data') as AppData).removedApplications).toBeUndefined();
+    expect((idb.records.get('data') as AppData).applications).toHaveLength(1);
   });
 
   it('deletes nothing when the save is refused because another tab saved first', async () => {
