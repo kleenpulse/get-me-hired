@@ -61,6 +61,23 @@ export const listedNoProof = (skill: SkillFacts) => skill.facts === 0 && skill.n
 export const noProofCount = (gap: Pick<SkillsGap, 'marked' | 'also'>) => [...gap.marked, ...gap.also].filter(listedNoProof).length;
 
 /**
+ * What the bank holds for one skill: the facts tagged with it, by its name or another name (ownsTag), counted
+ * apart when marked "not for CVs". The fact's own tags decide; the skill's `factIds` list in bank.json is not read
+ * here. The one count of "a fact a CV may use" for a skill: the Skills card and the CV proposal
+ * (core/cv-propose.ts) both use it, so "Listed, no proof" and a skill left off a proposed CV never disagree.
+ */
+export function skillFacts(skill: Pick<Bank['skills'][number], 'name' | 'aliases'>, bank: Pick<Bank, 'facts'>): SkillFacts {
+  let usable = 0;
+  let notForCv = 0;
+  for (const fact of bank.facts) {
+    if (!fact.skills.some((tag) => ownsTag(skill, tag))) continue;
+    if (fact.flags.notForCv) notForCv += 1;
+    else usable += 1;
+  }
+  return { name: skill.name, facts: usable, notForCv };
+}
+
+/**
  * The skills a post names, split as far as code can check today (FR-13.7).
  * Reads only: the brief, the post and the bank are never changed.
  */
@@ -81,16 +98,7 @@ export function skillsGap(brief: Pick<Brief, 'requirements'> | undefined, post: 
     }
   }
   const inPost = new Set(skillsIn(post, bank));
-  const facts = (skill: Bank['skills'][number]): SkillFacts => {
-    let usable = 0;
-    let notForCv = 0;
-    for (const fact of bank.facts) {
-      if (!fact.skills.some((tag) => ownsTag(skill, tag))) continue;
-      if (fact.flags.notForCv) notForCv += 1;
-      else usable += 1;
-    }
-    return { name: skill.name, facts: usable, notForCv };
-  };
+  const facts = (skill: Bank['skills'][number]) => skillFacts(skill, bank);
   const marked: MarkedSkill[] = [];
   const also: SkillFacts[] = [];
   // Bank order for both lists, as skillsIn gives it.
