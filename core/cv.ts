@@ -44,6 +44,12 @@ export type RoleMode = (typeof ROLE_MODES)[number];
 /** `summary.from` for the user's own text. Any other value is a summary's id in the bank. */
 export const SUMMARY_WRITTEN = 'written';
 
+/**
+ * `template` for a version made before any template is built: a reserved word meaning no template was chosen
+ * (§11.8, the owner's choice of 2026-12-04). Such a version's `pageBudget` was not measured either.
+ */
+export const NO_TEMPLATE = 'none';
+
 export interface CvLine {
   /** The facts behind the line. Empty only when `writtenByUser` is true. */
   factIds: string[];

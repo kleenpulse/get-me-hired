@@ -17,6 +17,7 @@ import { isScrubbed } from '@/app/retention';
 import type { PersonToFind } from '@/core/person-in-files';
 import { createNotesSaver, type NotesSaver } from '@/app/notes-saver';
 import { askConfirm } from '@/app/confirm';
+import { deleteStays } from '@/app/delete-dialog';
 import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
 import { ContactLabelPill, LeadTile, TierChip } from './lead-parts';
@@ -295,10 +296,7 @@ function PersonBlock({
           </h2>
           <p className="max-w-[68ch] type-body">{d.body(lead.company)}</p>
           <ul className="flex list-disc flex-col gap-1.5 pl-5">
-            {[
-              ...d.stays.flatMap((line, at) => (at === 0 && (data.applications ?? []).some((application) => application.notes) ? [line, d.applicationNotes] : [line])),
-              ...(folder ? [d.folderCopies] : []),
-            ].map((line) => (
+            {deleteStays(data, Boolean(folder)).map((line) => (
               <li key={line} className="max-w-[68ch] text-ink-2 type-body">
                 {line}
               </li>

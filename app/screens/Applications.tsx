@@ -67,6 +67,7 @@ import { strings } from '../strings';
 import { askConfirm, askLeave, askThenAct } from '../confirm';
 import { ApplicationsBoard } from './ApplicationsBoard';
 import { ProposalCard } from './ProposalCard';
+import { SavedCvCard } from './SavedCvCard';
 
 const t = strings.applications;
 
@@ -779,6 +780,8 @@ function OpenApplication({
           <EvidenceCard record={record} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
           <SkillsCard record={record} />
           <ProposalCard record={record} role={row.role} />
+          {/* Its own state per application: a message from one never shows on another. */}
+          <SavedCvCard key={record.folder} record={record} role={row.role} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
         </>
       )}
       <RemoveCard application={application} index={number - 1} onRemoved={onRemoved} onSaid={onMoved} />

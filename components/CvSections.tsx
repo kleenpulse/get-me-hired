@@ -1,0 +1,137 @@
+// The sections of a CV as the Proposed CV card and the Saved CV card of an open
+// application both draw them, so a saved CV reads like the proposal it came
+// from. Plain values in, no handler, nothing to focus.
+//
+// Tints stand only on the strength tiles, and each is the user's own mark on a
+// requirement, said in words beside it. A link the user has not judged is the
+// "Not decided" tile, never lime or peach. A reword is said to be not checked,
+// with the hollow circle and no tint.
+
+import { Circle } from 'lucide-react';
+import { useId } from 'react';
+import type { DrawnCv, DrawnLine } from '@/app/cv-view';
+import { strings } from '@/app/strings';
+import { StrengthMark } from './StrengthMark';
+
+const t = strings.applications;
+const p = t.proposal;
+const s = t.savedCv;
+
+/** The sentences that differ between a proposal and a saved CV: a proposal gives its reasons, a saved CV can't. */
+export interface CvSectionWords {
+  noHeadline: string;
+  noSummary: string;
+  oneLine: string;
+  projectsFirst: string;
+  noSkills: string;
+}
+
+function Lines({ lines, noLinks }: { lines: readonly DrawnLine[]; noLinks: boolean }) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {lines.map((line) => (
+        <li key={line.key} className="flex flex-col gap-2 rounded-tile bg-card p-3">
+          <span className="break-words type-body">{line.text}</span>
+          {line.words === 'reword' && (
+            <span className="flex items-center gap-2 text-ink-2 type-small">
+              <Circle size={12} strokeWidth={1.75} aria-hidden className="shrink-0" />
+              {s.reworded}
+            </span>
+          )}
+          {line.words === 'user' && <span className="text-ink-2 type-small">{s.own}</span>}
+          {line.why === 'always' && <span className="text-ink-2 type-small">{p.alwaysShow}</span>}
+          {line.links.length > 0 ? (
+            <ul className="flex flex-col gap-1.5">
+              {line.links.map((link) => (
+                <li key={link.requirementId} className="flex items-start gap-2 text-ink-2 type-small">
+                  {/* The words beside it say the mark, so the tile's own word is kept from being read twice. */}
+                  <span aria-hidden="true" className="flex">
+                    <StrengthMark strength={link.mark} compact />
+                  </span>
+                  <span className="min-w-0 break-words">{p.link(t.brief.requirementKinds[link.kind], link.label, p.marks[link.mark ?? 'undecided'])}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            // When no line has a link, the card says so once.
+            !noLinks && line.why !== 'always' && <span className="text-ink-2 type-small">{p.noLink}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function CvSections({ cv, words }: { cv: DrawnCv; words: CvSectionWords }) {
+  const id = useId();
+  const heading = 'type-body-strong';
+
+  const experience = cv.roles.length > 0 && (
+    <div key="experience" className="flex flex-col gap-2">
+      <h3 id={`${id}-experience`} className={heading}>
+        {p.sections.experience}
+      </h3>
+      <ul aria-labelledby={`${id}-experience`} className="flex flex-col gap-3">
+        {cv.roles.map((held) => (
+          <li key={held.key} className="flex flex-col gap-2">
+            <div className="flex flex-col gap-0.5">
+              <span className="break-words type-body">{p.role(held.title, held.employer)}</span>
+              <span className="text-ink-2 type-small tabular">{strings.bank.entries.dates(held.start, held.end)}</span>
+            </div>
+            {held.mode === 'line' ? <span className="text-ink-2 type-small">{words.oneLine}</span> : <Lines lines={held.lines} noLinks={cv.noLinks} />}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  const projects = cv.projects.length > 0 && (
+    <div key="projects" className="flex flex-col gap-2">
+      <h3 id={`${id}-projects`} className={heading}>
+        {p.sections.projects}
+      </h3>
+      {cv.projectsFirst && <p className="max-w-[68ch] text-ink-2 type-small">{words.projectsFirst}</p>}
+      <ul aria-labelledby={`${id}-projects`} className="flex flex-col gap-3">
+        {cv.projects.map((held) => (
+          <li key={held.key} className="flex flex-col gap-2">
+            <span className="break-words type-body">{held.name}</span>
+            <Lines lines={held.lines} noLinks={cv.noLinks} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-5 rounded-tile bg-background p-4">
+      <div className="flex flex-col gap-1">
+        <h3 className={heading}>{p.headline}</h3>
+        {cv.headline ? <p className="break-words type-body">{cv.headline}</p> : <p className="text-ink-2 type-small">{words.noHeadline}</p>}
+      </div>
+      <div className="flex flex-col gap-1">
+        <h3 className={heading}>{p.summary}</h3>
+        {cv.summary ? <p className="max-w-[68ch] break-words type-body">{cv.summary}</p> : <p className="text-ink-2 type-small">{words.noSummary}</p>}
+        {cv.summary && cv.summaryOwn && <p className="text-ink-2 type-small">{s.own}</p>}
+      </div>
+      {cv.projectsFirst ? [projects, experience] : [experience, projects]}
+      <div className="flex flex-col gap-2">
+        <h3 id={`${id}-skills`} className={heading}>
+          {p.sections.skills}
+        </h3>
+        {cv.skills.length === 0 ? (
+          <p className="text-ink-2 type-small">{words.noSkills}</p>
+        ) : (
+          <ul aria-labelledby={`${id}-skills`} className="flex flex-wrap gap-2">
+            {cv.skills.map((skill, at) => (
+              // By place too: a saved CV from a file can name a skill twice.
+              <li key={`${at}/${skill.name}`} className="inline-flex min-h-7 flex-wrap items-center gap-x-1.5 rounded-pill bg-card px-3 py-1 type-small">
+                <span className="break-words">{skill.shownAs}</span>
+                {skill.shownAs !== skill.name && <span className="break-words text-ink-2">{p.inBank(skill.name)}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {cv.education + cv.awards > 0 && <p className="max-w-[68ch] text-ink-2 type-small">{p.fixed(cv.education, cv.awards)}</p>}
+    </div>
+  );
+}

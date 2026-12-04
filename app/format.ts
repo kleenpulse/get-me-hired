@@ -31,6 +31,15 @@ export function datedDay(day: string, today: string): string {
   return yearDateFormat.format(new Date(year ?? 0, (month ?? 1) - 1, date ?? 1));
 }
 
+/**
+ * A time (ISO text) as its day here, with the year: "4 Dec 2026". Text that is no time comes back as written,
+ * never guessed at.
+ */
+export function dayOfTime(isoDateTime: string): string {
+  const at = new Date(isoDateTime);
+  return Number.isNaN(at.getTime()) ? isoDateTime : yearDateFormat.format(at);
+}
+
 export function clockTime(isoDateTime: string): string {
   return clockFormat.format(new Date(isoDateTime));
 }

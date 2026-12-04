@@ -2,10 +2,10 @@
 // storage, so every case can be tested.
 //
 // Remove deletes the application from this browser: its row, and with the last
-// row on a folder name its record (the post and the brief) and its notes. The
-// folder name then goes on a list, `removedApplications`, so a backup or the
-// linked folder never brings the application back. Nothing here touches a file:
-// the linked folder's own files stay as they are.
+// row on a folder name its record (the post, the brief and a saved CV) and its
+// notes. The folder name then goes on a list, `removedApplications`, so a
+// backup or the linked folder never brings the application back. Nothing here
+// touches a file: the linked folder's own files stay as they are.
 //
 // The three cases, by what else this browser holds:
 // - "listed": the only row on a folder name the app made. The row and the
@@ -14,7 +14,8 @@
 //   has no record and can't be listed, so only the row goes, and a file that
 //   still holds the row may bring it back.
 // - "shared": other rows here name the same folder. Only this row goes; the
-//   record stays with the rows left, and the name is not listed.
+//   record, a saved CV in it included, stays with the rows left, and the name
+//   is not listed.
 //
 // The rule both lists keep: they share no name, and neither names a folder a
 // row here has. A record's folder is covered by the callers: a record is
