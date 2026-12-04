@@ -8,7 +8,7 @@ import { fakeIndexedDb } from '@/fixtures/idb';
 import { memFolder } from '@/fixtures/mem-folder';
 import { allowAgainIn, putBack, removeCase, removeFrom, removeIfSaid, removeSentence, reservedFolders, settledLists, type RemoveTarget } from './application-remove';
 import { backupFiles, backupZip, mergeApplications, mergeBackup, readBackupFiles, type Incoming, type MergeSummary } from './backup';
-import { emptyData, FILE_FORMAT_VERSION, FORMAT_VERSION, formatVersionFor, withDefaults, type AppApplication, type AppData } from './data';
+import { emptyData, FOLDER_FORMAT_VERSION, FORMAT_VERSION, formatVersionFor, withDefaults, type AppApplication, type AppData } from './data';
 import { checkFirst, folderSaveWithMerge, importMessage } from './folder-message';
 import { writeFolder } from './folder-write';
 import { applyInMemory } from './memory-records';
@@ -320,7 +320,7 @@ describe('the format version (FRD §11.4)', () => {
     expect(version).toBe(6);
     // app/backup.ts: `if (version > FORMAT_VERSION) return { ok: false, problem: 'newer' }`, with FORMAT_VERSION 5 there.
     expect(version > 5).toBe(true);
-    const newer = readBackupFiles([{ name: JSON_FILE, data: enc(JSON.stringify({ format_version: FILE_FORMAT_VERSION + 1, removed_applications: [ACME] })) }]);
+    const newer = readBackupFiles([{ name: JSON_FILE, data: enc(JSON.stringify({ format_version: FOLDER_FORMAT_VERSION + 1, removed_applications: [ACME] })) }]);
     expect(newer).toEqual({ ok: false, problem: 'newer' });
   });
 });
@@ -527,7 +527,7 @@ describe('bringing files in (mergeBackup): a removed application stays removed',
 });
 
 describe('the words after files are brought in', () => {
-  const apps = (removedLeftOut: string[]) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset: 0, marked: 0, notesTaken: 0, removedLeftOut });
+  const apps = (removedLeftOut: string[]) => ({ added: 0, same: 0, kept: 0, replaced: 0, orphans: 0, refused: 0, reset: 0, marked: 0, notesTaken: 0, removedLeftOut, versions: 0, versionsReplaced: 0, versionsToCheck: 0, versionsNewer: 0 });
   const summary = (removedLeftOut: string[]): MergeSummary => ({ added: 0, alreadyHere: 0, profile: 'none', runsAdded: 0, reportsKeptAway: [], needsReview: 0, blocked: 0, bank: 'same', applications: apps(removedLeftOut) });
   const outcome = { wrote: 0, backedUp: false, keptAsWritten: 0, blockedRows: 0, heldPeople: 0, copied: 0, cvLeft: 0, added: 0 };
 

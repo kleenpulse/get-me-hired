@@ -105,8 +105,10 @@ export interface ApplicationRecord {
    * The CV version for this job (FR-14.1, FRD D24), when there is one: a `CvVersion` as core/cv.ts holds it,
    * with no `version` of its own, so its shape is told by the data's format stamp. Typed as what storage
    * gives, not as what was put there: read it through `storedCv` (cv-store.ts), which checks it by cv.json's
-   * own shape rules. Set and cleared only by `RecordChange.versions`, and the data's `cvFolders` follows in
-   * the same save. Every other write of a record keeps it as it is, one this app can't read included.
+   * own shape rules. Set by `RecordChange.versions`, or by a `create` or `replace` entry that carries a
+   * backup's own version (only the import's merge builds one); cleared only by `versions` or with the record.
+   * The data's `cvFolders` follows in the same save. Every other write of a record keeps it as it is, one
+   * this app can't read included.
    */
   cv?: unknown;
   /** Counts the writes of this record, so a copy read before a later write can be told apart. */
@@ -198,15 +200,23 @@ function storedCvFolders(saved: unknown): string[] {
 
 /** Records written together with the data, in its transaction (FRD D24). */
 export interface RecordChange {
-  /** New records. The whole save is refused when a key is already used. */
-  create?: { folder: string; posting: Posting; brief?: Brief }[];
+  /**
+   * New records. The whole save is refused when a key is already used. `cv` is a backup's own CV version
+   * coming in with its application (see `replace`); a record made any other way starts with none.
+   */
+  create?: { folder: string; posting: Posting; brief?: Brief; cv?: CvVersion }[];
   /**
    * Records written over, as the user chose (a backup's copy). `writtenAt` is the
    * count of the copy the change was built from: the whole save is refused when
    * the stored record has moved since (a brief saved on its own in another tab).
-   * The post and the brief are written over; the stored record's CV version stays.
+   * The post and the brief are written over. The stored record's CV version stays
+   * unless the entry carries `cv`, the backup's own version, which then takes its
+   * place. Only the import's merge builds an entry with `cv` (backup.ts). Such a
+   * version was read by readCv, so its format is sound, and it is never checked
+   * against the bank here: it is the user's own file coming back, and cvProblems
+   * may find things in it that `saveCv` would refuse (cv-store.ts).
    */
-  replace?: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number }[];
+  replace?: { folder: string; posting: Posting; brief?: Brief; cv?: CvVersion; writtenAt?: number }[];
   /**
    * A CV version set on one record, or cleared from it with `null`, over the copy this tab read (`readAt`, its
    * writtenAt then). When the record is gone or has moved since, the whole save is refused with
@@ -240,8 +250,8 @@ export interface RecordChange {
  *
  * A CV version is saved only here, never by saveRecordEdits: the save that sets the first one must also stamp
  * the data 7, so both are one transaction. The list the stamp is worked out from, `cvFolders`, is kept here
- * and nowhere else: the stored list, plus each folder a version is set on in this save, less each one it is
- * cleared from or whose record is removed. The list in `data` is never read, so a tab's copy, however it was
+ * and nowhere else: the stored list, plus each folder a version is set on in this save (by `versions`, or by
+ * a `create` or `replace` that carries one), less each one it is cleared from or whose record is removed. The list in `data` is never read, so a tab's copy, however it was
  * built, can't take a record's mark away or add one (FRD D24). (Once a folder is listed, a later save of its
  * version changes no data. A save of the record alone, which only checks that the data still lists the
  * folder, would then do, and would not wait on another tab's hunt. Not built: nothing saves a version often.)
@@ -260,17 +270,17 @@ export async function saveData(data: AppData, base: number, change: RecordChange
       };
       // Each step runs when the one before it is done, so the last one sees every record written.
       const steps: ((done: () => void) => void)[] = [];
-      for (const { folder, posting, brief } of change.create ?? []) {
+      for (const { folder, posting, brief, cv } of change.create ?? []) {
         steps.push((done) => {
           const found = store.count(recordKey(folder));
           found.onsuccess = () => {
             if (found.result > 0) return refuse();
-            store.put({ folder, posting, ...(brief ? { brief } : {}), writtenAt: 1 } satisfies ApplicationRecord, recordKey(folder));
+            store.put({ folder, posting, ...(brief ? { brief } : {}), ...(cv ? { cv } : {}), writtenAt: 1 } satisfies ApplicationRecord, recordKey(folder));
             done();
           };
         });
       }
-      for (const { folder, posting, brief, writtenAt: builtOn } of change.replace ?? []) {
+      for (const { folder, posting, brief, cv: theirs, writtenAt: builtOn } of change.replace ?? []) {
         steps.push((done) => {
           const old = store.get(recordKey(folder));
           old.onsuccess = () => {
@@ -278,10 +288,11 @@ export async function saveData(data: AppData, base: number, change: RecordChange
             const held = stored?.writtenAt;
             if (builtOn !== undefined && held !== builtOn) return refuse();
             const writtenAt = held !== undefined ? held + 1 : 1;
-            // This browser's CV version stays (the data's cvFolders still lists it). It was chosen against the
-            // post and brief written over here, so its `backs` may name requirements the new brief doesn't
-            // hold: nothing reads `backs` as evidence (FRD §11.8). What a backup's own version does is not built.
-            const cv = stored && stored.cv !== undefined ? { cv: stored.cv } : {};
+            // The backup's own CV version takes the place of this browser's. With none in the entry, this
+            // browser's stays (the data's cvFolders still lists it): a backup's silence deletes nothing. It was
+            // chosen against the post and brief written over here, so its `backs` may name requirements the
+            // new brief doesn't hold: nothing reads `backs` as evidence (FRD §11.8).
+            const cv = theirs ? { cv: theirs } : stored && stored.cv !== undefined ? { cv: stored.cv } : {};
             store.put({ folder, posting, ...(brief ? { brief } : {}), ...cv, writtenAt } satisfies ApplicationRecord, recordKey(folder));
             done();
           };
@@ -327,6 +338,9 @@ export async function saveData(data: AppData, base: number, change: RecordChange
         const records = store.count(recordRange());
         records.onsuccess = () => {
           const holds = new Set(listed);
+          // A record made or written over with a backup's version holds one now. One written over with none
+          // keeps what it held, so its place in the list stays as it was.
+          for (const { folder, cv } of [...(change.create ?? []), ...(change.replace ?? [])]) if (cv) holds.add(folder);
           for (const { folder, cv } of change.versions ?? []) {
             if (cv) holds.add(folder);
             else holds.delete(folder);

@@ -21,11 +21,11 @@ export function applyInMemory(records: Map<string, ApplicationRecord>, change: R
   if ((change.replace ?? []).some(({ folder, writtenAt }) => writtenAt !== undefined && records.get(folder)?.writtenAt !== writtenAt)) return false;
   const moved = new Set([...(change.replace ?? []).map(({ folder }) => folder), ...(change.remove ?? [])]);
   if ((change.versions ?? []).some(({ folder, readAt }) => moved.has(folder) || records.get(folder)?.writtenAt !== readAt)) return false;
-  for (const { folder, posting, brief } of change.create ?? []) records.set(folder, { folder, posting, ...(brief ? { brief } : {}), writtenAt: 1 });
-  for (const { folder, posting, brief } of change.replace ?? []) {
+  for (const { folder, posting, brief, cv } of change.create ?? []) records.set(folder, { folder, posting, ...(brief ? { brief } : {}), ...(cv ? { cv } : {}), writtenAt: 1 });
+  for (const { folder, posting, brief, cv: theirs } of change.replace ?? []) {
     const held = records.get(folder);
-    // The CV version held stays, as in storage.ts.
-    const cv = held && held.cv !== undefined ? { cv: held.cv } : {};
+    // A backup's own CV version takes the place of the one held; with none, the one held stays, as in storage.ts.
+    const cv = theirs ? { cv: theirs } : held && held.cv !== undefined ? { cv: held.cv } : {};
     records.set(folder, { folder, posting, ...(brief ? { brief } : {}), ...cv, writtenAt: (held?.writtenAt ?? 0) + 1 });
   }
   for (const folder of change.remove ?? []) records.delete(folder);

@@ -2,9 +2,10 @@
 // no React and no storage, so every case can be tested.
 //
 // The version lives in the record beside the post and the brief, as the
-// `CvVersion` core/cv.ts holds, and is set or cleared only through
-// `RecordChange.versions` (storage.ts), which keeps the data's list of such
-// records in the same save.
+// `CvVersion` core/cv.ts holds. It is set or cleared through
+// `RecordChange.versions` (storage.ts), or it comes in with a record that an
+// import makes or writes over (backup.ts); storage keeps the data's list of
+// such records in the same save.
 //
 // Two checks stand before a save, and they are kept apart because they answer
 // different questions:
@@ -12,7 +13,9 @@
 //   about the version alone, and holds for every version ever stored here.
 // - the bank: cvProblems finds nothing against the bank as it is now. That is
 //   about this bank at this moment. A bank edit, or a bank from a backup, can
-//   break a stored version in place, and nothing rewrites it then.
+//   break a stored version in place, and nothing rewrites it then. A version
+//   from a backup is stored without this check: it is the user's own file
+//   coming back, and the import says which ones to check first.
 // So a stored version is never known to be sound: whoever shows or prints one
 // asks cvProblems again, against the bank in force. And cvProblems itself
 // never means "safe to print" (see core/cv.ts).

@@ -17,7 +17,7 @@ import { emptyProfile, writeProfileMd } from '@/core/profile';
 import { buildSampleFinds } from '@/core/sample-leads';
 import { parseCsv } from '@/core/csv';
 import { backupFiles } from './backup';
-import { emptyData, FILE_FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
+import { emptyData, FOLDER_FORMAT_VERSION, type AppApplication, type AppData, type RunRecord } from './data';
 import { BACKUP_FOLDER, planFolderWrite, pruneBackups, writeFolder } from './folder-write';
 import { memFolder } from '@/fixtures/mem-folder';
 
@@ -217,7 +217,7 @@ describe('saving to a linked folder (FR-9.3)', () => {
   it.each([
     ['a leads.csv with another header', 'leads.csv', 'name,email\nAda,ada@x.example\n', 'not-backup'],
     ['a damaged get-me-hired.json', 'get-me-hired.json', '{ not json', 'damaged'],
-    ['a newer format', 'get-me-hired.json', JSON.stringify({ format_version: FILE_FORMAT_VERSION + 1 }), 'newer'],
+    ['a newer format', 'get-me-hired.json', JSON.stringify({ format_version: FOLDER_FORMAT_VERSION + 1 }), 'newer'],
   ])('never writes over %s', async (_, name, text, problem) => {
     const { folder, log, files } = memFolder(new Map([[name, enc(text)]]));
     const result = await writeFolder(folder, appData(), DAY);

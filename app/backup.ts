@@ -6,6 +6,9 @@
 //   bank.json           the fact bank (FR-9.8, §11.6), only when there is one
 //   applications.csv    the applications list (§11.7), only when there are any
 //   applications/<folder>/posting.md   each application's job post (FR-12.3)
+//   applications/<folder>/brief.json   its brief, when it has one (FR-12.5)
+//   applications/<folder>/cv.json      its CV version, when it has one (FR-14.1, §11.8): in the ZIP only,
+//                                      not yet in the linked folder (data.ts, FOLDER_FORMAT_VERSION)
 //   get-me-hired.json   everything the CSV can't hold (§11.3)
 //
 // Never in a backup: keys (they are stored apart, and this file never sees
@@ -27,13 +30,15 @@ import { isValidCadence, isValidDailyTarget, isValidMonthlyCap, isValidRetention
 import { looksLikeProfileMd, readProfileMd, writeProfileMd, type Profile } from '@/core/profile';
 import { isProviderId } from '@/core/providers';
 import { readZip, writeZip, ZipError, type Inflate, type ZipFile } from '@/core/zip';
-import { mergedRetired, readBank, writeBank, type Bank } from '@/core/bank';
+import { emptyBank, mergedRetired, readBank, writeBank, type Bank } from '@/core/bank';
+import { backedIds, cvProblems, namesTheSame, readCv, writeCv, type CvVersion } from '@/core/cv';
 import { folderNames, isApplicationFolder, notesFolders, parseApplicationsCsv, writeApplicationsCsv } from '@/core/applications';
 import { readPostingMd, writePostingMd, type Posting } from '@/core/posting';
 import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief, type Brief } from '@/core/brief';
 import { settledLists } from './application-remove';
+import { storedCv } from './cv-store';
 import { bankRepair, repairedRecord } from './evidence-repair';
-import { FILE_FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
+import { FILE_FORMAT_VERSION, FOLDER_FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import { readSources, type SourceSwitches } from './sources';
 
@@ -46,10 +51,23 @@ const BANK_PATH = 'bank.json';
 const APPLICATIONS_PATH = 'applications.csv';
 const POSTING_PATH = /^applications\/([^/]+)\/posting\.md$/;
 const BRIEF_PATH = /^applications\/([^/]+)\/brief\.json$/;
+const CV_FILE_PATH = /^applications\/([^/]+)\/cv\.json$/;
 // Built from the one file-name pattern (data.ts), so the two can't drift apart.
 const RUN_PATH = new RegExp(`^runs/(${REPORT_FILE_NAME.source.slice(1, -1)})$`);
 
-/** The only paths a backup is read from. Everything else in the ZIP is skipped unread. */
+/**
+ * Whether the files are a backup ZIP's, which carries CV versions, or the linked folder's, which doesn't yet
+ * (data.ts, FOLDER_FORMAT_VERSION). Left out, it is the folder's side: no cv.json is written or read and no file
+ * says or reads 7, so a caller that forgets it can never make a folder say 7 or read one that does.
+ */
+export interface VersionsOption {
+  versions?: boolean;
+}
+
+/** The only paths a backup ZIP is read from: the folder's, and each application's cv.json. */
+const isZipPath = (name: string) => isBackupPath(name) || CV_FILE_PATH.test(name);
+
+/** The only paths the skill's files are read from. Everything else is skipped unread. */
 function isBackupPath(name: string): boolean {
   return (
     name === PROFILE_PATH ||
@@ -151,13 +169,24 @@ const decoder = new TextDecoder();
  * what it was before notes (FRD §11.4). With removed applications the file says
  * 6 and carries their folder names under `removed_applications`; with none it
  * is byte for byte what it was before (FR-19.8). `allowedAgain` is never
- * written: it belongs to this browser alone. Nor is `cvFolders`, and a
- * record's CV version is in no file yet (FRD D24): a backup does not carry it.
+ * written: it belongs to this browser alone. Nor is `cvFolders`.
+ *
+ * With `versions` (a backup ZIP), each record's CV version is written as its
+ * `cv.json` (cvFile), and with one the file says 7; with none, or with
+ * `versions` off (the linked folder), every file is byte for byte what it was
+ * before CV versions (FRD §11.4).
  */
-export function backupFiles(data: AppData, records: readonly ApplicationRecord[] = []): ZipFile[] {
+export function backupFiles(data: AppData, records: readonly ApplicationRecord[] = [], { versions = false }: VersionsOption = {}): ZipFile[] {
   const applications = data.applications ?? [];
   const postings = records.filter((record) => isApplicationFolder(record.folder)).sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
   const holdsCvData = data.bank != null || applications.length > 0 || postings.length > 0;
+  const cvTexts = new Map<string, string>();
+  if (versions) {
+    for (const record of postings) {
+      const file = cvFile(record);
+      if (file.kind === 'file') cvTexts.set(record.folder, file.text);
+    }
+  }
   const leads = data.leads.filter((lead) => !lead.sample);
   const runs = data.runs.filter((run) => !run.sample);
   const notes = notesByFolder(applications);
@@ -166,7 +195,8 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
     // Never 3 or 4: bank.json carries its own version, so an app that reads 2 refuses only the bank (FRD §11.4).
     // 5 with notes, so an app that reads only 4 refuses the file and never writes over it without them.
     // 6 with removed applications, so an app that reads only 5 never brings one back or writes the file without the list.
-    format_version: removed.length > 0 ? 6 : notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
+    // 7 with a cv.json, so an app that reads only 6 never brings the rest in with the CVs left out.
+    format_version: cvTexts.size > 0 ? 7 : removed.length > 0 ? 6 : notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
     app_version: APP_VERSION,
     settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: data.settings.sources, retention_days: data.settings.retentionDays },
     leads: Object.fromEntries(
@@ -217,13 +247,63 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
   for (const record of postings) {
     files.push({ name: `applications/${record.folder}/posting.md`, data: encoder.encode(writePostingMd(record.posting)) });
     if (record.brief) files.push({ name: `applications/${record.folder}/brief.json`, data: encoder.encode(writeBrief(record.brief)) });
+    const cv = cvTexts.get(record.folder);
+    if (cv !== undefined) files.push({ name: `applications/${record.folder}/cv.json`, data: encoder.encode(cv) });
   }
   files.push({ name: EXTRAS_PATH, data: encoder.encode(`${JSON.stringify(extras, null, 2)}\n`) });
   return files;
 }
 
+/**
+ * Whether JSON can carry a value whole: null, text, true or false, a finite number, and lists and plain objects
+ * of those. A key of an object that holds `undefined` holds nothing, and JSON leaves it out, so it is carried;
+ * in a list, `undefined` or a gap would be written as null, so it is not.
+ */
+function isPlainJson(value: unknown, path: Set<object> = new Set()): boolean {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value !== 'object' || path.has(value)) return false;
+  const plain = Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
+  if (!plain) return false;
+  path.add(value);
+  const whole = Array.isArray(value)
+    ? Array.from(value).every((item) => isPlainJson(item, path))
+    : Object.values(value).every((item) => item === undefined || isPlainJson(item, path));
+  path.delete(value);
+  return whole;
+}
+
+/**
+ * A record's CV version as a backup's cv.json:
+ * - `none`: the record holds no version.
+ * - `file`: the file's text. A version this app reads is written by writeCv, so the same version gives the
+ *   same bytes. Something stored there that this app can't read as a version is written as it is held, so a
+ *   backup never leaves stored data out and a person can still open it; an import refuses that one file.
+ * - `lost`: something is stored there that JSON can't carry whole (IndexedDB can hold a date, a map, a
+ *   number too big for JSON). It is not written, and the download says so (cvsNotInBackup). That holds for
+ *   a version this app reads too: storedCv reads it through JSON, which turns a date into text and empties a
+ *   map, so a field this app doesn't know could pass the read and still not be what is held.
+ */
+export function cvFile(record: Pick<ApplicationRecord, 'cv'>): { kind: 'none' } | { kind: 'file'; text: string } | { kind: 'lost' } {
+  const stored = storedCv(record);
+  if (stored.kind === 'none') return { kind: 'none' };
+  let whole = false;
+  try {
+    whole = isPlainJson(record.cv);
+  } catch {
+    // Nested too deep to walk: not written, and counted.
+  }
+  if (!whole) return { kind: 'lost' };
+  return { kind: 'file', text: stored.kind === 'ok' ? writeCv(stored.cv) : `${JSON.stringify(record.cv, null, 2)}\n` };
+}
+
+/** How many stored CV versions a backup of these records can't hold (cvFile's `lost`), for the download to say. */
+export function cvsNotInBackup(records: readonly ApplicationRecord[]): number {
+  return records.filter((record) => isApplicationFolder(record.folder) && cvFile(record).kind === 'lost').length;
+}
+
 export function backupZip(data: AppData, now: Date, records: readonly ApplicationRecord[] = []): Uint8Array {
-  return writeZip(backupFiles(data, records), now);
+  return writeZip(backupFiles(data, records, { versions: true }), now);
 }
 
 export function backupFileName(today: string): string {
@@ -261,6 +341,12 @@ export interface Incoming {
   briefs: { folder: string; brief: Brief }[];
   /** brief.json files left out: newer, damaged, repeated, or under a folder name the app doesn't make. */
   briefsRefused: number;
+  /** The backup's cv.json files, by folder, each read through readCv (shape only: never checked against a bank here). A ZIP only. */
+  versions?: { folder: string; cv: CvVersion }[];
+  /** cv.json files left out: damaged, repeated, or under a folder name the app doesn't make. */
+  versionsRefused?: number;
+  /** cv.json files left out because a newer version of the app wrote them. Only those files: the rest comes in. */
+  versionsNewer?: number;
   /** The names of report files no entry named, which came in as runs of their own ("loose", written by the skill). */
   looseReports?: string[];
   /** The file's list of removed applications (FR-19.8): only folder names the app makes, each once, sorted. */
@@ -410,7 +496,7 @@ function readSettings(value: unknown): Incoming['settings'] {
 export async function readBackup(bytes: Uint8Array, inflate: Inflate): Promise<ReadResult> {
   let files: ZipFile[];
   try {
-    files = await readZip(bytes, inflate, isBackupPath);
+    files = await readZip(bytes, inflate, isZipPath);
   } catch (error) {
     if (!(error instanceof ZipError)) return { ok: false, problem: 'damaged' };
     if (/not a ZIP/.test(error.message)) return { ok: false, problem: 'not-zip' };
@@ -418,16 +504,18 @@ export async function readBackup(bytes: Uint8Array, inflate: Inflate): Promise<R
     if (/compression/.test(error.message)) return { ok: false, problem: 'unsupported' };
     return { ok: false, problem: 'damaged' };
   }
-  return readBackupFiles(files);
+  return readBackupFiles(files, { versions: true });
 }
 
 /**
  * Reads the skill's files, from a backup ZIP or a linked folder (FR-9.3): every
  * value is checked the same way, whichever it came from. Only the exact paths
- * of `isBackupPath` count.
+ * of `isBackupPath` count, and with `versions` (a backup ZIP) each application's
+ * cv.json. Without it, the linked folder's side: no cv.json is read, and a file
+ * that says 7 is refused as newer (data.ts, FOLDER_FORMAT_VERSION).
  */
-export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
-  const files = given.filter((file) => isBackupPath(file.name));
+export function readBackupFiles(given: readonly ZipFile[], { versions = false }: VersionsOption = {}): ReadResult {
+  const files = given.filter((file) => (versions ? isZipPath(file.name) : isBackupPath(file.name)));
   const text = (name: string) => {
     const file = files.find((entry) => entry.name === name);
     return file ? decoder.decode(file.data) : null;
@@ -445,6 +533,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
   const applicationsText = text(APPLICATIONS_PATH);
   const postingFiles = files.filter((file) => POSTING_PATH.test(file.name));
   const briefFiles = files.filter((file) => BRIEF_PATH.test(file.name));
+  const cvFiles = files.filter((file) => CV_FILE_PATH.test(file.name));
   if (leadsText === null && profileText === null && extrasText === null && bankText === null && applicationsText === null && postingFiles.length === 0) {
     return { ok: false, problem: 'not-backup' };
   }
@@ -462,9 +551,10 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
     if (typeof version !== 'number' || !Number.isInteger(version)) return { ok: false, problem: 'not-backup' };
     // A newer format is refused (FRD §11.4). Version 2 only adds bank.json, so version 1 needs no migrating.
     // No file is written as 3 or 4; one that says so is read as 2. Notes and the list of removed applications
-    // are read whatever the number is. The ceiling is the files' own, below the stored data's: a file that
-    // says 7 holds files this app would leave out without a word (data.ts, FILE_FORMAT_VERSION).
-    if (version > FILE_FORMAT_VERSION) return { ok: false, problem: 'newer' };
+    // are read whatever the number is, and so is a cv.json in a ZIP. The ceiling is the source's own: a ZIP
+    // reads up to 7, and the linked folder up to 6, since a folder that says 7 holds CV files this app would
+    // leave out without a word (data.ts, FOLDER_FORMAT_VERSION).
+    if (version > (versions ? FILE_FORMAT_VERSION : FOLDER_FORMAT_VERSION)) return { ok: false, problem: 'newer' };
   }
 
   let leads: Lead[] = [];
@@ -502,7 +592,7 @@ export function readBackupFiles(given: readonly ZipFile[]): ReadResult {
     else bankProblem = read.kind === 'newer' ? 'newer' : 'damaged';
   }
 
-  const cv = readApplications(applicationsText, postingFiles, briefFiles);
+  const cv = readApplications(applicationsText, postingFiles, briefFiles, cvFiles);
   return {
     ok: true,
     incoming: {
@@ -527,7 +617,8 @@ function readApplications(
   csv: string | null,
   postingFiles: readonly ZipFile[],
   briefFiles: readonly ZipFile[] = [],
-): Pick<Incoming, 'applications' | 'postings' | 'applicationsDamaged' | 'postingsRefused' | 'briefs' | 'briefsRefused'> {
+  cvFiles: readonly ZipFile[] = [],
+): Pick<Incoming, 'applications' | 'postings' | 'applicationsDamaged' | 'postingsRefused' | 'briefs' | 'briefsRefused' | 'versions' | 'versionsRefused' | 'versionsNewer'> {
   const applications: AppApplication[] = [];
   let applicationsDamaged = false;
   if (csv !== null) {
@@ -569,7 +660,22 @@ function readApplications(
       briefed.add(folder);
     } else briefsRefused += 1;
   }
-  return { applications, postings, applicationsDamaged, postingsRefused, briefs, briefsRefused };
+  // CV versions are read here by readCv, which checks the shape only. A newer one is left out on its own and
+  // counted apart, so the user is told to update; nothing else in the backup is refused for it.
+  const versions: NonNullable<Incoming['versions']> = [];
+  let versionsRefused = 0;
+  let versionsNewer = 0;
+  const versioned = new Set<string>();
+  for (const file of cvFiles) {
+    const folder = file.name.match(CV_FILE_PATH)?.[1] ?? '';
+    const read = isApplicationFolder(folder) && !versioned.has(folder) ? readCv(decoder.decode(file.data)) : null;
+    if (read?.kind === 'ok') {
+      versions.push({ folder, cv: read.cv });
+      versioned.add(folder);
+    } else if (read?.kind === 'newer') versionsNewer += 1;
+    else versionsRefused += 1;
+  }
+  return { applications, postings, applicationsDamaged, postingsRefused, briefs, briefsRefused, versions, versionsRefused, versionsNewer };
 }
 
 export interface ApplicationsMerge {
@@ -600,15 +706,33 @@ export interface ApplicationsMerge {
    * user is told.
    */
   removedLeftOut: string[];
+  /** CV versions brought in: with an application that came in, or for one held here that had no version. */
+  versions: number;
+  /** This browser's CV versions written over by the backup's, as the user chose. One this app couldn't read counts too. */
+  versionsReplaced: number;
+  /**
+   * Of the versions brought in or written over, those to check before use (versionToCheck): cvProblems finds
+   * something against the bank in force, or the version was made against a bank or a brief that reads
+   * differently from the one it now stands beside. Said to the user; nothing stored says so afterwards.
+   */
+  versionsToCheck: number;
+  /** cv.json files left out because a newer version of the app wrote them. */
+  versionsNewer: number;
 }
 
 const rowBytes = (application: Pick<AppApplication, 'row' | 'extraFields'>) => writeApplicationsCsv([application]);
 const postingBytes = (posting: Posting | undefined) => (posting ? writePostingMd(posting) : null);
 const reviewCount = (brief: Brief | undefined) => (brief ? [...brief.requirements, ...brief.knockouts].filter((item) => item.needsReview).length : 0);
 
+type TakenRecord = { folder: string; posting: Posting; brief?: Brief; cv?: CvVersion; writtenAt?: number };
+/** The backup's version for a record held here with none: it comes in whatever else is decided, over the copy read. */
+type VersionToAdd = { folder: string; readAt: number; cv: CvVersion; beside: Brief | undefined };
 type RecordState =
-  | { state: 'none' | 'same' | 'refused' }
-  | { state: 'new' | 'differ'; record: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number } };
+  | { state: 'none' | 'refused' }
+  | { state: 'same'; add?: VersionToAdd }
+  | { state: 'new'; record: TakenRecord }
+  /** `over`: the record holds a version of its own that the backup's would be written over. */
+  | { state: 'differ'; record: TakenRecord; add?: VersionToAdd; over: boolean };
 
 /**
  * The backup's applications brought in by folder (FRD D24). A folder this
@@ -632,16 +756,33 @@ type RecordState =
  * its name listed in the summary (FR-19.8): the user removed that application,
  * and a file never brings it back. The caller gives only names this browser
  * holds no row and no record for, so nothing held here is hidden by the list.
+ *
+ * A CV version (a ZIP's cv.json) follows its record, by the owner's choices of
+ * 2026-12-04 (FRD D24):
+ * - it comes in with an application that comes in;
+ * - for a record held here with no version it comes in too, tick or no tick,
+ *   and that alone is no difference (as with notes): nothing of the user's is
+ *   written over. It is set through `versions`, over the copy of the record
+ *   read, so a record that moved since refuses the whole save;
+ * - where both hold one and the bytes differ, or this browser holds one it
+ *   can't read, that is a difference: this browser's is kept unless the user
+ *   chose the backup's, and then the backup's is written over it, with no undo;
+ * - a backup with no cv.json for a folder never takes this browser's away.
+ * A version is stored as readCv gave it, never repaired and never refused for
+ * what cvProblems finds: it is the user's own file coming back. Those to check
+ * are counted for the message. A folder is never named in both `versions` and
+ * `create` or `replace`.
  */
 export function mergeApplications(
   current: readonly AppApplication[],
   held: readonly ApplicationRecord[],
-  incoming: Pick<Incoming, 'applications' | 'postings' | 'briefs' | 'applicationsDamaged' | 'postingsRefused' | 'briefsRefused'>,
+  incoming: Pick<Incoming, 'applications' | 'postings' | 'briefs' | 'applicationsDamaged' | 'postingsRefused' | 'briefsRefused' | 'versions' | 'versionsRefused' | 'versionsNewer'>,
   {
     replace,
     bank = { skills: [], facts: [] },
     madeAgainst = null,
     removed = new Set(),
+    versionBanks = { inForce: null, theirs: null },
   }: {
     /** Whether the user chose the backup's copy where an application differs. */
     replace: boolean;
@@ -655,6 +796,12 @@ export function mergeApplications(
     madeAgainst?: { theirs: Pick<Bank, 'facts'> | null; held: Pick<Bank, 'facts'> | null } | null;
     /** The folder names of removed applications in force for this merge (FR-19.8). */
     removed?: ReadonlySet<string>;
+    /**
+     * The whole banks a version is read against (versionToCheck): the one in force once the merge lands, and
+     * the backup's own (null when it carried none this app could use). Left out, every version taken is
+     * counted to check.
+     */
+    versionBanks?: { inForce: Bank | null; theirs: Bank | null };
   },
 ): { applications: AppApplication[]; change: RecordChange; summary: ApplicationsMerge } {
   const applications = [...current];
@@ -664,11 +811,15 @@ export function mergeApplications(
     kept: 0,
     replaced: 0,
     orphans: 0,
-    refused: incoming.postingsRefused + incoming.briefsRefused + (incoming.applicationsDamaged ? 1 : 0),
+    refused: incoming.postingsRefused + incoming.briefsRefused + (incoming.versionsRefused ?? 0) + (incoming.applicationsDamaged ? 1 : 0),
     marked: 0,
     reset: 0,
     notesTaken: 0,
     removedLeftOut: [],
+    versions: 0,
+    versionsReplaced: 0,
+    versionsToCheck: 0,
+    versionsNewer: incoming.versionsNewer ?? 0,
   };
   const leftOut = new Set<string>();
   // The folders one row names here, before anything comes in: the file's notes go only to such an entry, since
@@ -687,6 +838,8 @@ export function mergeApplications(
   const heldRecord = new Map(held.map((record) => [record.folder, record]));
   const theirPosting = new Map(incoming.postings.map(({ folder, posting }) => [folder, posting]));
   const theirBrief = new Map(incoming.briefs.map(({ folder, brief }) => [folder, brief]));
+  const theirCv = new Map((incoming.versions ?? []).map(({ folder, cv }) => [folder, cv]));
+  const versions: NonNullable<RecordChange['versions']> = [];
   // Counted only for records actually taken (see take): a check here may be for one that is kept as it is.
   const resets = new Map<Brief, number>();
   const NO_FACTS = { facts: [] };
@@ -703,27 +856,70 @@ export function mergeApplications(
   const recordFor = (folder: string): RecordState => {
     const posting = theirPosting.get(folder);
     const brief = theirBrief.get(folder);
+    const cv = theirCv.get(folder);
     const mine = heldRecord.get(folder);
-    if (!posting && !brief) return { state: 'none' };
+    if (!posting && !brief && !cv) return { state: 'none' };
     if (!mine) {
-      // A brief is checked against its post, so one with no post anywhere can't be kept.
+      // A brief is checked against its post, and a record is its post first: with no post anywhere, neither a
+      // brief nor a CV version can be kept.
       if (!posting) return { state: 'refused' };
-      return { state: 'new', record: { folder, posting, ...(brief ? { brief: check(brief, posting.text, fromBackup) } : {}) } };
+      return { state: 'new', record: { folder, posting, ...(brief ? { brief: check(brief, posting.text, fromBackup) } : {}), ...(cv ? { cv } : {}) } };
     }
     const post = posting ?? mine.posting;
     const theirs = brief ? check(brief, post.text, fromBackup) : undefined;
     const samePost = !posting || postingBytes(posting) === postingBytes(mine.posting);
     // No brief.json in the backup is no difference: the brief held here is never taken away.
     const sameBrief = !theirs || (mine.brief !== undefined && writeBrief(theirs) === writeBrief(mine.brief));
-    if (samePost && sameBrief) return { state: 'same' };
+    // The version: none in the backup changes nothing; one for a record with none is added; the same bytes are
+    // the same; anything else held here, one this app can't read included, is a difference.
+    const held = storedCv(mine);
+    const add: VersionToAdd | undefined = cv && held.kind === 'none' ? { folder, readAt: mine.writtenAt, cv, beside: mine.brief } : undefined;
+    const over = cv !== undefined && held.kind !== 'none' && !(held.kind === 'ok' && writeCv(held.cv) === writeCv(cv));
+    if (samePost && sameBrief && !over) return { state: 'same', ...(add ? { add } : {}) };
     const kept = theirs ?? (mine.brief ? check(mine.brief, post.text, fromHere) : undefined);
     // Built from this copy: the save refuses it if the record moved since (a brief saved in another tab).
-    return { state: 'differ', record: { folder, posting: post, ...(kept ? { brief: kept } : {}), writtenAt: mine.writtenAt } };
+    // The backup's version rides on the record when it is to be added or written over; the same one, or none,
+    // leaves the stored one where it is.
+    const record: TakenRecord = { folder, posting: post, ...(kept ? { brief: kept } : {}), ...(cv && (add || over) ? { cv } : {}), writtenAt: mine.writtenAt };
+    return { state: 'differ', record, ...(add ? { add } : {}), over };
   };
-  const take = (into: typeof create, record: { folder: string; posting: Posting; brief?: Brief; writtenAt?: number }) => {
+  /**
+   * Whether a version taken is to be checked before use, beside the brief its record will hold:
+   * - cvProblems finds something against the bank in force (no bank is the empty bank);
+   * - the backup carried no bank this app could use, or something the version names reads differently in
+   *   the backup's bank and the bank in force, or one lacks it (namesTheSame). When the bank in force is the
+   *   backup's own, added, replaced or the same, they read the same and this never counts;
+   * - a line says it backs a requirement that the backup's brief and the brief in force don't both hold with
+   *   the same words. Requirement ids are q1, q2, ... in every brief, so an id alone says nothing.
+   */
+  const versionToCheck = (cv: CvVersion, folder: string, beside: Brief | undefined): boolean => {
+    const inForce = versionBanks.inForce ?? emptyBank();
+    if (cvProblems(cv, inForce).length > 0) return true;
+    if (!versionBanks.theirs || !namesTheSame(cv, versionBanks.theirs, inForce)) return true;
+    const theirs = theirBrief.get(folder);
+    return backedIds(cv).some((id) => {
+      const made = theirs?.requirements.find((requirement) => requirement.id === id);
+      const now = beside?.requirements.find((requirement) => requirement.id === id);
+      return !made || !now || made.quote !== now.quote || made.kind !== now.kind;
+    });
+  };
+  const countVersion = (cv: CvVersion, folder: string, beside: Brief | undefined, over: boolean) => {
+    if (over) summary.versionsReplaced += 1;
+    else summary.versions += 1;
+    if (versionToCheck(cv, folder, beside)) summary.versionsToCheck += 1;
+  };
+  const take = (into: typeof create, record: TakenRecord, over = false) => {
     into.push(record);
     summary.marked += reviewCount(record.brief);
     summary.reset += record.brief ? (resets.get(record.brief) ?? 0) : 0;
+    if (record.cv) countVersion(record.cv, record.folder, record.brief, over);
+  };
+  /** For a record held here that this merge does not write over: the backup's version, when it holds none. */
+  const addToHeld = (record: RecordState) => {
+    const add = record.state === 'same' || record.state === 'differ' ? record.add : undefined;
+    if (!add) return;
+    versions.push({ folder: add.folder, readAt: add.readAt, cv: add.cv });
+    countVersion(add.cv, add.folder, add.beside, false);
   };
 
   const rowFolders = new Set<string>();
@@ -760,18 +956,24 @@ export function mergeApplications(
     const replaced = !(sameRow && sameRecord) && replace;
     // Same, kept or replaced: the entry held here ends with this browser's notes, or the file's when it has none.
     if (mine !== undefined) applications[mineIndex] = withNotesOf(replaced ? theirs : mine, mine, theirs);
-    if (sameRow && sameRecord) summary.same += 1;
-    else if (!replace) summary.kept += 1;
-    else {
+    if (sameRow && sameRecord) {
+      summary.same += 1;
+      addToHeld(record);
+    } else if (!replace) {
+      summary.kept += 1;
+      addToHeld(record);
+    } else {
       if (mine === undefined) applications.push(theirs);
-      if (record.state === 'differ') take(replaceRecords, record.record);
+      if (record.state === 'differ') take(replaceRecords, record.record, record.over);
       else if (record.state === 'new') take(create, record.record);
+      // Only the row differed: the record stays as it is, and a version it lacks still comes in.
+      else addToHeld(record);
       summary.replaced += 1;
     }
   }
 
   // Posts and briefs with no row in the backup: kept too, since stored data is never left out (FRD D24).
-  for (const folder of new Set([...theirPosting.keys(), ...theirBrief.keys()])) {
+  for (const folder of new Set([...theirPosting.keys(), ...theirBrief.keys(), ...theirCv.keys()])) {
     if (rowFolders.has(folder)) continue;
     if (removed.has(folder)) {
       leftOut.add(folder);
@@ -782,17 +984,21 @@ export function mergeApplications(
     else if (record.state === 'new') {
       take(create, record.record);
       summary.orphans += 1;
-    } else if (record.state === 'same') summary.same += 1;
-    else if (record.state === 'differ') {
-      if (!replace) summary.kept += 1;
-      else {
-        take(replaceRecords, record.record);
+    } else if (record.state === 'same') {
+      summary.same += 1;
+      addToHeld(record);
+    } else if (record.state === 'differ') {
+      if (!replace) {
+        summary.kept += 1;
+        addToHeld(record);
+      } else {
+        take(replaceRecords, record.record, record.over);
         summary.replaced += 1;
       }
     }
   }
   summary.removedLeftOut = [...leftOut].sort();
-  return { applications, change: { create, replace: replaceRecords }, summary };
+  return { applications, change: { create, replace: replaceRecords, ...(versions.length > 0 ? { versions } : {}) }, summary };
 }
 
 export interface MergeSummary {
@@ -915,6 +1121,8 @@ export function mergeBackup(
     // A refused bank.json vouches for nothing (incoming.bank is null then).
     madeAgainst: { theirs: incoming.bank, held: mine },
     removed,
+    // Worked out here, against the bank as merged, in the step that builds the change.
+    versionBanks: { inForce: mergedBank ?? null, theirs: incoming.bank },
   });
   // What this browser holds once the save lands: a name allowed again leaves that list when its application is back.
   const heldAfter = new Set([...heldBefore, ...apps.applications.map((application) => application.row.folder), ...(apps.change.create ?? []).map((record) => record.folder)]);

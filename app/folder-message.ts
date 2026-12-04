@@ -40,9 +40,21 @@ export function judgedChanged(summary: Pick<MergeSummary, 'applications'>): bool
   return summary.applications.reset + summary.applications.marked > 0;
 }
 
-/** Whether the message after bringing files in is a "check first" one: the user's judgement changed, or report files were left out. */
+/** Whether the message after bringing files in is a "check first" one: the user's judgement changed, report files were left out, or a CV that came in is to be checked. */
 export function checkFirst(summary: Pick<MergeSummary, 'applications' | 'reportsKeptAway'>): boolean {
-  return judgedChanged(summary) || summary.reportsKeptAway.length > 0;
+  return judgedChanged(summary) || summary.reportsKeptAway.length > 0 || summary.applications.versionsToCheck > 0;
+}
+
+/** The sentences on CV versions a backup brought (FRD D24): those brought in, the user's own written over, those to check, those left out as newer. */
+export function versionsMessage(applications: Pick<ApplicationsMerge, 'versions' | 'versionsReplaced' | 'versionsToCheck' | 'versionsNewer'>): string {
+  return [
+    applications.versions > 0 ? b.cvsDone(applications.versions) : '',
+    applications.versionsReplaced > 0 ? b.cvsReplaced(applications.versionsReplaced) : '',
+    applications.versionsToCheck > 0 ? b.cvsToCheck(applications.versionsToCheck) : '',
+    applications.versionsNewer > 0 ? b.cvsNewer(applications.versionsNewer) : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /**
@@ -78,6 +90,7 @@ export function importMessage(summary: MergeSummary): string {
     b.profileDone[summary.profile],
     b.bankDone[summary.bank],
     b.applicationsDone(summary.applications),
+    versionsMessage(summary.applications),
     removedLeftOutMessage(summary.applications),
     notesTakenMessage(summary.applications),
     judgedChangedMessage(summary.applications),
