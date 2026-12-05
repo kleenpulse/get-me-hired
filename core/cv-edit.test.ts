@@ -633,3 +633,39 @@ describe('a summary that gives no words (E2a)', () => {
     expect(code(showSection(cv, unusable, 'summary'))).toBe('empty');
   });
 });
+
+describe('a role shown as one line that still holds lines (E2b1)', () => {
+  it('counts every line it holds as other, reworded and typed ones too, so their facts are left out', () => {
+    const bank = proposalBank();
+    const base = master(bank);
+    const reword: CvLine = { factIds: ['f_acme-forms'], text: 'Built the forms.', backs: [] };
+    const typed: CvLine = { factIds: [], text: 'A line I typed.', writtenByUser: true, backs: [] };
+    const cv: CvVersion = { ...base, roles: base.roles.map((role) => (role.id === 'r_acme' ? { ...role, mode: 'line' as const, facts: [{ factIds: ['f_acme-checkout'], backs: [] }, reword, typed] } : role)) };
+    const count = changeCount(cv, bank);
+    expect(count).toMatchObject({ masterLines: 8, shown: 6, inText: 0, hidden: 2, reworded: 0, ownWords: 0, other: 3, cvLines: 9 });
+    expect(count.shown + count.inText + count.hidden).toBe(count.masterLines);
+    expect(count.shown + count.reworded + count.ownWords + count.other).toBe(count.cvLines);
+  });
+
+  it('One line only takes the lines off, ending its problem, unless one holds its own wording', () => {
+    const bank = proposalBank();
+    const base = master(bank);
+    const holding: CvVersion = { ...base, roles: base.roles.map((role) => (role.id === 'r_acme' ? { ...role, mode: 'line' as const } : role)) };
+    const at = entryAt(holding, 'role', 'r_acme');
+    expect(ok(oneLineOnly(holding, bank, at)).roles[1]).toEqual({ id: 'r_acme', mode: 'line', facts: [] });
+    const typed: CvLine = { factIds: [], text: 'A line I typed.', writtenByUser: true, backs: [] };
+    const kept: CvVersion = { ...holding, roles: holding.roles.map((role) => (role.id === 'r_acme' ? { ...role, facts: [...role.facts, typed] } : role)) };
+    expect(code(oneLineOnly(kept, bank, at))).toBe('own-words');
+  });
+
+  it('keeps the problem keys of a version as worked out once, for one version and one bank', () => {
+    const bank = proposalBank();
+    const cv = master(bank);
+    // The same objects give the same answer, and a new bank object is asked afresh.
+    expect(addsNoProblem(cv, cv, bank)).toBe(true);
+    const lost = { ...bank, facts: bank.facts.filter((held) => held.id !== 'f_old-a') };
+    expect(addsNoProblem(cv, cv, lost)).toBe(true);
+    const off = ok(hideLine(cv, bank, lineAt(cv, 'role', 'r_old', 0)));
+    expect(addsNoProblem(off, cv, lost)).toBe(false);
+  });
+});

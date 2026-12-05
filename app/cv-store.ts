@@ -26,6 +26,7 @@
 
 import { emptyBank, type Bank } from '@/core/bank';
 import { CV_VERSION, cvProblems, readCv, writeCv, type CvVersion } from '@/core/cv';
+import { addsNoProblem } from '@/core/cv-edit';
 import type { AppData } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
 import type { WriteOutcome } from './tab-sync';
@@ -80,16 +81,56 @@ export function cvFormatProblems(cv: CvVersion): string[] {
 export type CvCheck = { kind: 'ok' } | { kind: 'refused'; why: 'format' | 'bank'; problems: string[] };
 
 /**
- * Checks a version before it is saved, against the bank as it is now (none: an empty one). Clearing (`null`)
- * needs no check. The bank is looked at only for a version the format check passed.
+ * What the bank check asks of a version (E2b1, FRD D24):
+ * - `full`: no problem at all against the bank (the button's save, Replace).
+ * - `keep`: no problem `allow` didn't already have (an edit: `allow` is the version it was made from). So a
+ *   version a bank change broke can be edited, and an edit may end a problem, never add one.
+ * - `none`: no bank check (an Undo: it puts back what was stored one write earlier, which may hold problems the
+ *   bank has made since). The format check still runs.
  */
-export function cvCheck(bank: Bank | null | undefined, cv: CvVersion | null): CvCheck {
+export type BankRule = { kind: 'full' } | { kind: 'keep'; allow: CvVersion } | { kind: 'none' };
+
+/**
+ * Checks a version before it is saved, against the bank as it is now (none: an empty one), by `rule` (`full`
+ * when none is given). Clearing (`null`) needs no check. The bank is looked at only for a version the format check
+ * passed, and format problems are never allowed.
+ */
+export function cvCheck(bank: Bank | null | undefined, cv: CvVersion | null, rule: BankRule = { kind: 'full' }): CvCheck {
   if (cv === null) return { kind: 'ok' };
   const format = cvFormatProblems(cv);
   if (format.length > 0) return { kind: 'refused', why: 'format', problems: format };
-  const against = cvProblems(cv, bank ?? emptyBank());
+  if (rule.kind === 'none') return { kind: 'ok' };
+  const held = bank ?? emptyBank();
+  if (rule.kind === 'keep' && addsNoProblem(rule.allow, cv, held)) return { kind: 'ok' };
+  const against = cvProblems(cv, held);
   return against.length > 0 ? { kind: 'refused', why: 'bank', problems: against } : { kind: 'ok' };
 }
+
+/**
+ * One read of one record's version: its `writtenAt` and the version it held then (`cv` null when it held none,
+ * or one this app can't read). Made only by `readOf` in cv-edit-screen.ts, never put together from two values.
+ */
+export interface RecordRead {
+  writtenAt: number;
+  cv: CvVersion | null;
+}
+
+/**
+ * Who saves, and so which bank check runs:
+ * - `button`: the Save button and Replace. The full check.
+ * - `edit`: an edit by hand, made from `read.cv`. Only the problems `read.cv` already had.
+ * - `undo`: an Undo. No bank check.
+ * Storage checks only `read.writtenAt`, never `read.cv`: that an edit was made from `read.cv`, and that an Undo
+ * puts back the version stored one write earlier, is the caller's word. Only editToSave and undoToSave
+ * (cv-edit-screen.ts) make what an edit or an Undo saves.
+ */
+export type SaveKind = 'button' | 'edit' | 'undo';
+
+const ruleOf = (kind: SaveKind, read: RecordRead): BankRule => {
+  if (kind === 'undo') return { kind: 'none' };
+  if (kind === 'edit' && read.cv) return { kind: 'keep', allow: read.cv };
+  return { kind: 'full' };
+};
 
 /** The record change that sets a version on one record, or clears it, over the copy read (its writtenAt then). */
 export function cvChange(folder: string, readAt: number, cv: CvVersion | null): RecordChange {
@@ -134,18 +175,20 @@ export interface CvSaveDeps {
 }
 
 /**
- * Sets a version on an application's record, or clears it with null, over the copy read (`readAt`, its writtenAt
- * then). The version is checked before anything is saved, and again in the step that saves, against the bank
- * as it is then: one that fails either time is refused, and the record is not written. The data itself is not
- * changed here; storage keeps its own list of the records that hold a version.
+ * Sets a version on an application's record, or clears it with null, over the copy read (`read.writtenAt`). The
+ * version is checked before anything is saved, and again in the step that saves, against the bank as it is then,
+ * by the rule `kind` gives (SaveKind): one that fails either time is refused, and the record is not written. The
+ * data itself is not changed here; storage keeps its own list of the records that hold a version.
  */
-export async function saveCvThrough(deps: CvSaveDeps, folder: string, readAt: number, cv: CvVersion | null): Promise<CvSaved> {
-  const early = cvCheck(deps.bank(), cv);
+export async function saveCvThrough(deps: CvSaveDeps, folder: string, read: RecordRead, cv: CvVersion | null, kind: SaveKind): Promise<CvSaved> {
+  const readAt = read.writtenAt;
+  const rule = ruleOf(kind, read);
+  const early = cvCheck(deps.bank(), cv, rule);
   if (early.kind === 'refused') return { outcome: 'refused', why: early.why, problems: early.problems };
   const holder: { check: CvCheck } = { check: early };
   const outcome = await deps.commit(
     (current) => {
-      holder.check = cvCheck(current.bank, cv);
+      holder.check = cvCheck(current.bank, cv, rule);
       return current;
     },
     () => (holder.check.kind === 'ok' ? cvChange(folder, readAt, cv) : undefined),

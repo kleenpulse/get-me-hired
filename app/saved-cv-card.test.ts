@@ -36,18 +36,27 @@ describe('the Proposed CV card stays read only', () => {
 describe('the Saved CV card', () => {
   const card = code('./screens/SavedCvCard.tsx');
 
-  it('reads the record’s version only through cv-save.ts', () => {
+  it('reads the record’s version only through cv-save.ts and cv-edit-screen.ts', () => {
     expect(card).not.toMatch(/storedCv|cv-store|core\/cv|proposeVersion|readCv|cvProblems|record\.cv\b/);
     expect(card).toContain("import { refusalOf, savedCvState, versionForClick } from '../cv-save';");
-    // The one place a version is put into the record on screen: the one just saved.
-    expect(card.match(/\bcv:/g)).toEqual(['cv:']);
+    // The only places a version is put into the record on screen: the one each kind of save just wrote.
+    expect(card.match(/\bcv:/g)).toEqual(['cv:', 'cv:', 'cv:']);
     expect(card).toContain('onRecord({ ...now.record, cv: version, writtenAt: result.writtenAt });');
+    expect(card).toContain('onRecord({ ...now.record, cv: made.cv, writtenAt: result.writtenAt });');
+    expect(card).toContain('onRecord({ ...now.record, cv: toSave.cv, writtenAt: result.writtenAt });');
   });
 
-  it('saves only what versionForClick gives, over the copy of the record read', () => {
-    expect(card.match(/actions\.\w+/g)).toEqual(['actions.saveCv']);
+  it('saves only what versionForClick, editToSave and undoToSave give, each over one read of the record', () => {
+    expect(card.match(/actions\.\w+/g)).toEqual(['actions.saveCv', 'actions.saveCv', 'actions.saveCv']);
     expect(card).toContain('const version = versionForClick(offer, now.record, now.bank, now.role, new Date().toISOString());');
-    expect(card).toContain('await actions.saveCv(now.record.folder, now.record.writtenAt, version)');
+    expect(card).toContain("await actions.saveCv(now.record.folder, readOf(now.record), version, 'button')");
+    // 'edit' and 'undo' reach saveCv only with what their one maker returned (FIX 2 on E2b1's plan).
+    expect(card).toContain('const made = editToSave(read, now.bank, now.record.brief, edit, new Date().toISOString());');
+    expect(card).toContain("await actions.saveCv(now.record.folder, read, made.cv, 'edit')");
+    expect(card).toContain('const toSave = undoToSave(held.ticket, now.record);');
+    expect(card).toContain("await actions.saveCv(now.record.folder, toSave.read, toSave.cv, 'undo')");
+    expect(card.match(/saveCv\([^)]*'edit'\)/g)).toHaveLength(1);
+    expect(card.match(/saveCv\([^)]*'undo'\)/g)).toHaveLength(1);
     // Never a clear: a cleared version would come back from the linked folder (FRD D24).
     expect(card).not.toMatch(/saveCv\([^)]*null\)/);
   });
@@ -155,5 +164,61 @@ describe('the sections and the change count (E2a)', () => {
     expect(s.offCv('Projects', s.offCvCounts.projects(3))).toBe('Not on this CV: Projects, 3 lines.');
     expect(s.offCv('Summary', null)).toBe('Not on this CV: Summary.');
     expect(JSON.stringify(Object.keys(s))).not.toMatch(/hidden/i);
+  });
+});
+
+describe('edit mode (E2b1)', () => {
+  const card = code('./screens/SavedCvCard.tsx');
+  const editor = code('../components/CvEditor.tsx');
+
+  it('never disables a button, and offers Replace only outside edit mode', () => {
+    expect(card).not.toMatch(/disabled/);
+    expect(editor).not.toMatch(/disabled/);
+    expect(card).toContain("{state.kind === 'ok' && state.offer === 'replace' && !editing && (");
+    // A Replace saved from the read view ends any Undo.
+    expect(card).toContain('setTicket(null);\n      setProblem(null);');
+  });
+
+  it('makes every change in the step that saves, from the newest record and bank, one at a time', () => {
+    expect(card).toContain('const press = (edit: CvEdit, focus: FocusAfter | \'undo\') =>\n    void run(async () => {\n      const now = latest.current;\n      const read = readOf(now.record);');
+    expect(card).toContain('const undo = () =>\n    void run(async () => {');
+  });
+
+  it('shows Undo in the card, its Undo button taking the focus after a change', () => {
+    expect(card).toContain('placement="inline"');
+    expect(card).toContain('focusUndo={ticket.focusUndo}');
+    expect(card).toContain("focusUndo: focus === 'undo',");
+  });
+
+  it('says every refusal through editSentence, and what was done through doneSentence', () => {
+    expect(card).toContain('refuse(editSentence(made.code))');
+    expect(card.match(/refuse\(editSentence\(outcomeOfSave\(result\)\)\)/g)).toHaveLength(2);
+    expect(card).toContain('text: doneSentence(edit.edit),');
+    expect(card).toContain('return refuse(e.undoChanged);');
+    // Whatever comes of an Undo, its row is gone: the focus goes to the card's title, never to the page.
+    // (code() takes the comment out, so the pin holds the code around it.)
+    expect(card).toContain('      setFocusAfter({ id: `${id}-title` });\n      if (!toSave) return refuse(e.undoChanged);');
+  });
+
+  it('the editor only names an edit: it saves nothing and reads no record', () => {
+    expect(editor).not.toMatch(/actions|saveCv|editToSave|undoToSave|readOf|useApp/);
+    expect(editor).toMatch(/press\(\{ edit: 'hideLine'/);
+  });
+});
+
+describe('the Undo row (components/UndoToast.tsx, E2b1)', () => {
+  const toast = code('../components/UndoToast.tsx');
+
+  it('takes the focus only when asked, and only when it first shows: the boards’ toast never steals it', () => {
+    // The card's own focus effect runs after the toast's, so on the card this is masked; the boards rely on it.
+    expect(toast).toContain('const focusOnShow = useRef(focusUndo);');
+    expect(toast).toContain('if (focusOnShow.current) undo.current?.focus();');
+    expect(toast).toContain('focusUndo = false,');
+  });
+
+  it('Escape and the X are the user’s own close; the time running out is not', () => {
+    expect(toast).toContain("if (event.key === 'Escape') onDismiss();");
+    expect(toast).toContain('onClick={onDismiss}');
+    expect(toast).toContain('const timer = setTimeout(onClose, left.current);');
   });
 });

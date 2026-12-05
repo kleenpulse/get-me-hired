@@ -2,14 +2,19 @@
 // application both draw them, so a saved CV reads like the proposal it came
 // from. Plain values in, no handler, nothing to focus.
 //
+// Edit mode (the Saved CV card, E2b1) passes `edit`: slots the card fills with
+// its controls, under each line and each role or project, and the ids it moves
+// the focus to. The drawing itself still holds no handler; an entry's name can
+// take the focus only then.
+//
 // Tints stand only on the strength tiles, and each is the user's own mark on a
 // requirement, said in words beside it. A link the user has not judged is the
 // "Not decided" tile, never lime or peach. A reword is said to be not checked,
 // with the hollow circle and no tint.
 
 import { Circle } from 'lucide-react';
-import { useId } from 'react';
-import type { DrawnCv, DrawnLine } from '@/app/cv-view';
+import { useId, type ReactNode } from 'react';
+import type { DrawnCv, DrawnLine, DrawnProject, DrawnRole } from '@/app/cv-view';
 import { strings } from '@/app/strings';
 import { StrengthMark } from './StrengthMark';
 
@@ -26,7 +31,19 @@ export interface CvSectionWords {
   noSkills: string;
 }
 
-function Lines({ lines, noLinks }: { lines: readonly DrawnLine[]; noLinks: boolean }) {
+/** What edit mode puts into the drawing. */
+export interface CvEditSlots {
+  /** The id of a section's heading, so the focus can go there. */
+  sectionId: (section: 'experience' | 'projects') => string;
+  /** The id of a role's or project's name, which can then take the focus. */
+  entryId: (entry: DrawnRole | DrawnProject) => string;
+  /** Controls under a line. */
+  line: (line: DrawnLine) => ReactNode;
+  /** Controls and lists under a role's or project's lines. */
+  entry: (entry: DrawnRole | DrawnProject) => ReactNode;
+}
+
+function Lines({ lines, noLinks, slot }: { lines: readonly DrawnLine[]; noLinks: boolean; slot?: (line: DrawnLine) => ReactNode }) {
   return (
     <ul className="flex flex-col gap-2">
       {lines.map((line) => (
@@ -56,29 +73,35 @@ function Lines({ lines, noLinks }: { lines: readonly DrawnLine[]; noLinks: boole
             // When no line has a link, the card says so once.
             !noLinks && line.why !== 'always' && <span className="text-ink-2 type-small">{p.noLink}</span>
           )}
+          {slot?.(line)}
         </li>
       ))}
     </ul>
   );
 }
 
-export function CvSections({ cv, words }: { cv: DrawnCv; words: CvSectionWords }) {
-  const id = useId();
+export function CvSections({ cv, words, edit }: { cv: DrawnCv; words: CvSectionWords; edit?: CvEditSlots }) {
+  const own = useId();
+  const sectionId = (section: 'experience' | 'projects') => edit?.sectionId(section) ?? `${own}-${section}`;
+  const id = own;
   const heading = 'type-body-strong';
 
   const experience = cv.roles.length > 0 && (
     <div key="experience" className="flex flex-col gap-2">
-      <h3 id={`${id}-experience`} className={heading}>
+      <h3 id={sectionId('experience')} tabIndex={edit ? -1 : undefined} className={heading}>
         {p.sections.experience}
       </h3>
-      <ul aria-labelledby={`${id}-experience`} className="flex flex-col gap-3">
+      <ul aria-labelledby={sectionId('experience')} className="flex flex-col gap-3">
         {cv.roles.map((held) => (
           <li key={held.key} className="flex flex-col gap-2">
             <div className="flex flex-col gap-0.5">
-              <span className="break-words type-body">{p.role(held.title, held.employer)}</span>
+              <span id={edit?.entryId(held)} tabIndex={edit ? -1 : undefined} className="break-words type-body">
+                {p.role(held.title, held.employer)}
+              </span>
               <span className="text-ink-2 type-small tabular">{strings.bank.entries.dates(held.start, held.end)}</span>
             </div>
-            {held.mode === 'line' ? <span className="text-ink-2 type-small">{words.oneLine}</span> : <Lines lines={held.lines} noLinks={cv.noLinks} />}
+            {held.mode === 'line' ? <span className="text-ink-2 type-small">{words.oneLine}</span> : <Lines lines={held.lines} noLinks={cv.noLinks} slot={edit?.line} />}
+            {edit?.entry(held)}
           </li>
         ))}
       </ul>
@@ -86,15 +109,18 @@ export function CvSections({ cv, words }: { cv: DrawnCv; words: CvSectionWords }
   );
   const projects = cv.projects.length > 0 && (
     <div key="projects" className="flex flex-col gap-2">
-      <h3 id={`${id}-projects`} className={heading}>
+      <h3 id={sectionId('projects')} tabIndex={edit ? -1 : undefined} className={heading}>
         {p.sections.projects}
       </h3>
       {cv.projectsFirst && <p className="max-w-[68ch] text-ink-2 type-small">{words.projectsFirst}</p>}
-      <ul aria-labelledby={`${id}-projects`} className="flex flex-col gap-3">
+      <ul aria-labelledby={sectionId('projects')} className="flex flex-col gap-3">
         {cv.projects.map((held) => (
           <li key={held.key} className="flex flex-col gap-2">
-            <span className="break-words type-body">{held.name}</span>
-            <Lines lines={held.lines} noLinks={cv.noLinks} />
+            <span id={edit?.entryId(held)} tabIndex={edit ? -1 : undefined} className="break-words type-body">
+              {held.name}
+            </span>
+            <Lines lines={held.lines} noLinks={cv.noLinks} slot={edit?.line} />
+            {edit?.entry(held)}
           </li>
         ))}
       </ul>

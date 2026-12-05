@@ -103,10 +103,20 @@ export const DEFAULT_SECTIONS: readonly CvSection[] = ['summary', 'experience', 
 
 const refused = (code: CvEditProblem): EditCv => ({ kind: 'invalid', code });
 
-/** Counts of each key. */
+/**
+ * Counts of each key, kept per version and bank object: a screen asks many dry runs of one version (offers in
+ * app/cv-edit-screen.ts), and its keys are worked out once. Versions and banks are never changed in place (every
+ * edit builds new objects), so a kept count is never stale; the cache holds nothing alive.
+ */
+const counted = new WeakMap<CvVersion, WeakMap<Bank, Map<string, number>>>();
 function keyCounts(cv: CvVersion, bank: Bank): Map<string, number> {
+  const byBank = counted.get(cv) ?? new WeakMap<Bank, Map<string, number>>();
+  counted.set(cv, byBank);
+  const held = byBank.get(bank);
+  if (held) return held;
   const counts = new Map<string, number>();
   for (const { key } of cvProblemList(cv, bank)) counts.set(key, (counts.get(key) ?? 0) + 1);
+  byBank.set(bank, counts);
   return counts;
 }
 
@@ -427,7 +437,8 @@ export function masterVersion(bank: Bank, at: string): CvVersion | null {
  *
  * Each line on the CV is counted once: a line giving a master fact its `shown`, `reworded` (a `text` and no
  * `writtenByUser`), `ownWords` (`writtenByUser`), or `other` (a plain line that gives no master fact: its fact is
- * gone, not for CVs, under another entry, on the CV already, or it holds no fact or several).
+ * gone, not for CVs, under another entry, on the CV already, or it holds no fact or several). Every line under a
+ * role shown as one line is `other`, reworded and typed ones too: the page prints none of them.
  * So `cvLines = shown + reworded + ownWords + other`.
  *
  * `moved`: inside each role and project, the shown lines in their order, each read as its place in the master's
@@ -487,8 +498,15 @@ export function changeCount(cv: CvVersion, bank: Bank): ChangeCount {
   let cvLines = 0;
   for (const { entry, section } of entries) {
     const runs: number[] = [];
+    // A role shown as one line prints none of the lines it holds (only a file gives such a role, and cvProblems
+    // counts it): each is `other`, so its facts are left out.
+    const printsLines = !('mode' in entry) || entry.mode !== 'line';
     for (const line of entry.facts) {
       cvLines += 1;
+      if (!printsLines) {
+        other += 1;
+        continue;
+      }
       if (line.writtenByUser === true) {
         ownWords += 1;
         for (const id of line.factIds) inTextFacts.add(id);

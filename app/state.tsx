@@ -65,7 +65,7 @@ import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntSources } from './sources';
 import { needsRekey, TabSync, type RecordOutcome, type WriteOutcome } from './tab-sync';
 import { applyInMemory, editInMemory } from './memory-records';
-import type { CvSaved } from './cv-store';
+import type { CvSaved, RecordRead, SaveKind } from './cv-store';
 import type { CvVersion } from '@/core/cv';
 import { postingErasure } from './erase';
 import { allowAgainIn, putBack, removeIfSaid, removeSentence, reservedFolders, type Removal, type RemoveTarget } from './application-remove';
@@ -252,11 +252,11 @@ interface Actions {
   saveBrief: (folder: string, readAt: number, brief: Brief) => Promise<{ outcome: RecordOutcome; writtenAt: number }>;
   /**
    * Sets an application's CV version, or clears it with null (FR-14.1, FRD D24), over the copy of its record
-   * read (`readAt`, its writtenAt then). A version is checked first, against the bank in the newest data
-   * (cv-store.ts): one that fails is refused with why, and the record is not written. The version goes into the record
+   * read (`read`, from readOf in cv-edit-screen.ts). A version is checked first, against the bank in the newest
+   * data, by the rule `kind` gives (cv-store.ts): one that fails is refused with why, and the record is not written. The version goes into the record
    * in the data's transaction, where storage keeps its list of such records. The Saved CV card calls it (SavedCvCard.tsx).
    */
-  saveCv: (folder: string, readAt: number, cv: CvVersion | null) => Promise<CvSaved>;
+  saveCv: (folder: string, read: RecordRead, cv: CvVersion | null, kind: SaveKind) => Promise<CvSaved>;
   /** An application's record (its post), read with the data it belongs to. Null when it has none. */
   readApplication: (folder: string) => Promise<ApplicationRecord | null>;
   /**
@@ -1360,10 +1360,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { outcome, writtenAt: outcome === 'saved' ? readAt + 1 : readAt };
       },
 
-      saveCv: async (folder, readAt, cv) => {
+      saveCv: async (folder, read, cv, kind) => {
         // Loaded when first used: the checks bring the CV core with them, and the first page load doesn't pay for it.
         const { saveCvThrough } = await import('./cv-store');
-        return saveCvThrough({ bank: () => latest.current.bank, commit, tell: () => channel.current?.postMessage('records') }, folder, readAt, cv);
+        return saveCvThrough({ bank: () => latest.current.bank, commit, tell: () => channel.current?.postMessage('records') }, folder, read, cv, kind);
       },
 
       readApplication: async (folder) => {
