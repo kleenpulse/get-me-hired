@@ -1,5 +1,13 @@
 import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { CvEditLists, cvEditSlots, CvSectionsBlock } from '@/components/CvEditor';
+import { CvSections } from '@/components/CvSections';
+import { masterVersion } from '@/core/cv-edit';
+import { proposalBank } from '@/fixtures/proposal';
+import { offers } from './cv-edit-screen';
+import { versionView } from './cv-view';
 import { strings } from './strings';
 
 // The seams of the Saved CV card, read from the source (FR-14.1, FRD D24): who
@@ -191,9 +199,11 @@ describe('edit mode (E2b1)', () => {
   });
 
   it('says every refusal through editSentence, and what was done through doneSentence', () => {
-    expect(card).toContain('refuse(editSentence(made.code))');
-    expect(card.match(/refuse\(editSentence\(outcomeOfSave\(result\)\)\)/g)).toHaveLength(2);
-    expect(card).toContain('text: doneSentence(edit.edit),');
+    // The edit's kind goes with every refusal of an edit, so a summary is never called a line (E2b2).
+    expect(card).toContain('refuse(editSentence(made.code, edit.edit))');
+    expect(card).toContain('refuse(editSentence(outcomeOfSave(result), edit.edit))');
+    expect(card.match(/refuse\(editSentence\(outcomeOfSave\(result\)\)\)/g)).toHaveLength(1);
+    expect(card).toContain('text: doneSentence(edit, made.before, made.cv),');
     expect(card).toContain('return refuse(e.undoChanged);');
     // Whatever comes of an Undo, its row is gone: the focus goes to the card's title, never to the page.
     // (code() takes the comment out, so the pin holds the code around it.)
@@ -220,5 +230,58 @@ describe('the Undo row (components/UndoToast.tsx, E2b1)', () => {
     expect(toast).toContain("if (event.key === 'Escape') onDismiss();");
     expect(toast).toContain('onClick={onDismiss}');
     expect(toast).toContain('const timer = setTimeout(onClose, left.current);');
+  });
+});
+
+describe('every control in edit mode is named by what it acts on (E2b2, A5)', () => {
+  const long = `Led the checkout rebuild across web and mobile, ${'with many more words '.repeat(8)}to the end.`;
+  const bank = { ...proposalBank(), facts: proposalBank().facts.map((held) => (held.id === 'f_acme-checkout' ? { ...held, text: long } : held)) };
+  const cv = (() => {
+    const version = masterVersion(bank, '2026-12-05T10:00:00.000Z');
+    if (!version) throw new Error('the fixture bank has facts a CV may use');
+    // A line the bank can't show, twice under one role, so their names must differ.
+    return { ...version, roles: version.roles.map((role) => (role.id === 'r_old' ? { ...role, facts: [...role.facts, { factIds: ['f_gone'], backs: [] }, { factIds: ['f_gone2'], backs: [] }] } : role)) };
+  })();
+  const view = versionView(cv, bank, undefined);
+  const allowed = offers(cv, bank);
+  const press = () => undefined;
+  const html = [
+    renderToStaticMarkup(createElement(CvSectionsBlock, { allowed, base: 'b', press })),
+    renderToStaticMarkup(createElement(CvSections, { cv: view.cv, words: strings.applications.savedCv, edit: cvEditSlots(view, allowed, 'b', press) })),
+    renderToStaticMarkup(createElement(CvEditLists, { view, allowed, base: 'b', press })),
+  ].join('');
+  const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map(([, attributes = '', inner = '']) => ({
+    name: /aria-label="([^"]*)"/.exec(attributes)?.[1]?.replace(/&#x27;/g, '’').replace(/&amp;/g, '&') ?? '',
+    visible: inner.replace(/<[^>]*>/g, '').trim(),
+  }));
+
+  it('draws the controls it is meant to', () => {
+    expect(buttons.length).toBeGreaterThan(30);
+  });
+
+  it('gives each button a name with its visible word first, then what it acts on', () => {
+    const e = strings.applications.savedCv.edit;
+    for (const { name, visible } of buttons) {
+      expect(name, visible).not.toBe('');
+      // The two Selects for the CV's one headline and one summary name the part itself.
+      if (name === e.headlineLabel || name === e.summaryLabel) continue;
+      expect(name, name).toMatch(/^[^:]+: \S/);
+      // A Select's trigger shows its current choice, so only buttons with their own word are held to it.
+      if (visible && !/^(Swap for…|React|Next\.js|TypeScript)$/.test(visible) && !name.startsWith(e.swapLabel) && !name.startsWith(e.showAs)) expect(name.startsWith(`${visible}:`), `${visible} / ${name}`).toBe(true);
+    }
+  });
+
+  it('cuts a long line in the name only, and tells rows that can’t be shown apart by place', () => {
+    const e = strings.applications.savedCv.edit;
+    const names = buttons.map((button) => button.name);
+    expect(names).toContain(e.named(e.hide, long));
+    expect(e.named(e.hide, long).endsWith('…')).toBe(true);
+    expect(html).toContain(long.replace(/’/g, '&#x27;'));
+    expect(names).toContain(e.named(e.hide, e.heldBackAt(1, 2)));
+    expect(names).toContain(e.named(e.hide, e.heldBackAt(2, 2)));
+  });
+
+  it('keeps an arrow’s tooltip its own word', () => {
+    expect(html).toMatch(/aria-label="Move down: [^"]+" title="Move down"/);
   });
 });

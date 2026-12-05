@@ -11,15 +11,17 @@
 // and bank. A Replace asks first, and an answer given for one copy of the
 // record never writes over another: a record that moved is asked about again.
 //
-// Edit mode (E2b1, FR-14.11, FR-16.3, FR-16.5): each change is made by
-// editToSave in the step that saves, from the newest record and bank, and saved
-// at once as an 'edit'; Undo (an 'undo', only while the record is still at the
-// edit's own write: undoToSave) shows in the card for 10 seconds. One change at
-// a time; no button is ever disabled; Replace is offered only outside edit mode.
+// Edit mode (E2b1 and E2b2, FR-14.4, FR-14.5, FR-14.11, FR-16.3, FR-16.5):
+// lines, roles, projects, the headline, the summary, sections and skills. Each
+// change is made by editToSave in the step that saves, from the newest record
+// and bank, and saved at once as an 'edit'; Undo (an 'undo', only while the
+// record is still at the edit's own write: undoToSave) shows in the card for 10
+// seconds. One change at a time; no button is ever disabled; Replace is offered
+// only outside edit mode.
 
 import { Check, Pencil, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CvEditLists, cvEditSlots, editIds, type FocusAfter } from '@/components/CvEditor';
+import { CvEditLists, cvEditSlots, CvSectionsBlock, editIds, type FocusAfter } from '@/components/CvEditor';
 import { CvSections } from '@/components/CvSections';
 import { UndoToast } from '@/components/UndoToast';
 import { StrengthMark } from '@/components/StrengthMark';
@@ -140,7 +142,7 @@ export function SavedCvCard({
 
   // --- Edit mode ---
   const [editing, setEditing] = useState(false);
-  const [ticket, setTicket] = useState<{ ticket: UndoTicket; text: string; count: number; focusUndo: boolean; returnTo: string } | null>(null);
+  const [ticket, setTicket] = useState<{ ticket: UndoTicket; text: string; count: number; focusUndo: boolean; returnTo: FocusAfter } | null>(null);
   const [focusAfter, setFocusAfter] = useState<FocusAfter | null>(null);
   const ids = editIds(id);
   const allowed = useMemo(() => {
@@ -156,22 +158,45 @@ export function SavedCvCard({
     setFocusAfter(null);
   }, [focusAfter, record]);
 
-  /** Where the focus goes when the Undo row is closed by hand: the part the edit changed, or its section. */
-  const returnOf = (edit: CvEdit, now: { bank: typeof bank }): string => {
+  /**
+   * Where the focus goes when the Undo row is closed by hand: the part the edit changed, or its section; the
+   * Sections block for a section hidden or moved (its own heading may be gone), and the card's title last.
+   */
+  const returnOf = (edit: CvEdit, now: { bank: typeof bank }): FocusAfter => {
+    const title = `${id}-title`;
     switch (edit.edit) {
       case 'hideLine':
       case 'swapLine':
       case 'oneLineOnly':
-        return ids.entry(entryKey(edit.at));
       case 'moveLine':
-        return ids.entry(entryKey(edit.at));
+        return { id: ids.entry(entryKey(edit.at)), fallback: title };
       case 'takeOff':
       case 'moveProject':
-        return ids.section(edit.at.entry === 'role' ? 'experience' : 'projects');
+        return { id: ids.section(edit.at.entry === 'role' ? 'experience' : 'projects'), fallback: title };
       case 'putOn':
-        return ids.section('experience');
+        return { id: ids.section('experience'), fallback: title };
       case 'showFact':
-        return ids.section(now.bank?.projects.some((project) => project.id === now.bank?.facts.find((fact) => fact.id === edit.factId)?.parent) ? 'projects' : 'experience');
+        return {
+          id: ids.section(now.bank?.projects.some((project) => project.id === now.bank?.facts.find((fact) => fact.id === edit.factId)?.parent) ? 'projects' : 'experience'),
+          fallback: title,
+        };
+      case 'setHeadline':
+        return { id: ids.section('headline'), fallback: title };
+      case 'setSummary':
+        return { id: ids.section('summary'), fallback: title };
+      case 'showSection':
+        // Education and awards draw a sentence, not a heading: the Sections block then.
+        return edit.section === 'summary' || edit.section === 'experience' || edit.section === 'projects' || edit.section === 'skills'
+          ? { id: ids.section(edit.section), fallback: ids.sections }
+          : { id: ids.sections, fallback: title };
+      case 'hideSection':
+      case 'moveSection':
+        return { id: ids.sections, fallback: title };
+      case 'showSkill':
+      case 'hideSkill':
+      case 'moveSkill':
+      case 'spellSkill':
+        return { id: ids.section('skills'), fallback: title };
     }
   };
 
@@ -180,11 +205,11 @@ export function SavedCvCard({
       const now = latest.current;
       const read = readOf(now.record);
       const made = editToSave(read, now.bank, now.record.brief, edit, new Date().toISOString());
-      if (made.kind === 'refused') return refuse(editSentence(made.code));
+      if (made.kind === 'refused') return refuse(editSentence(made.code, edit.edit));
       const result = await actions.saveCv(now.record.folder, read, made.cv, 'edit');
       if (result.outcome !== 'saved') {
         if (result.outcome === 'stale') onReload();
-        return refuse(editSentence(outcomeOfSave(result)));
+        return refuse(editSentence(outcomeOfSave(result), edit.edit));
       }
       onRecord({ ...now.record, cv: made.cv, writtenAt: result.writtenAt });
       setProblem(null);
@@ -192,7 +217,7 @@ export function SavedCvCard({
       // A newer edit takes the Undo row: the one before can no longer be undone.
       setTicket((current) => ({
         ticket: { folder: now.record.folder, before: made.before, madeAt: result.writtenAt },
-        text: doneSentence(edit.edit),
+        text: doneSentence(edit, made.before, made.cv),
         count: (current?.count ?? 0) + 1,
         focusUndo: focus === 'undo',
         returnTo: returnOf(edit, now),
@@ -298,10 +323,11 @@ export function SavedCvCard({
               onDismiss={() => {
                 const back = ticket.returnTo;
                 setTicket(null);
-                setFocusAfter({ id: back, fallback: `${id}-title` });
+                setFocusAfter(back);
               }}
             />
           )}
+          {editing && allowed && <CvSectionsBlock allowed={allowed} base={id} press={press} />}
           <CvSections cv={view.cv} words={s} edit={editing && allowed ? cvEditSlots(view, allowed, id, press) : undefined} />
           {editing && allowed && <CvEditLists view={view} allowed={allowed} base={id} press={press} />}
           {state.beyond.length > 0 && <p className="max-w-[68ch] type-small">{s.beyond(state.beyond.map((kind) => s.beyondKinds[kind]))}</p>}

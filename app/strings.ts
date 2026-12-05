@@ -16,6 +16,11 @@ import type { SkippedFile, TargetProblem } from './bank-screen';
 type FoundVia = Exclude<ApplicationRow['found_via'], ''>;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+/** Words cut to `max` characters with "…" (in names for screen readers, never in what is drawn). */
+const cutAt = (text: string, max: number) => {
+  const chars = [...text.trim()];
+  return chars.length <= max ? chars.join('') : `${chars.slice(0, max - 1).join('').trimEnd()}…`;
+};
 
 /** "a", "a and b", "a, b and c". */
 export const listWords = (items: readonly string[]) =>
@@ -1562,13 +1567,39 @@ export const strings = {
         swap: 'Swap for…',
         swapLabel: 'Swap this line for another fact',
         show: 'Show',
+        /**
+         * A control's name for screen readers: its visible word first, then what it acts on, cut at 80 characters
+         * (the visible words stay whole).
+         */
+        named: (action: string, what: string) => `${action}: ${cutAt(what, 80)}`,
         /** The Show button's name, with the fact it shows. */
-        showNamed: (fact: string) => `Show: ${fact}`,
+        showNamed: (fact: string) => `Show: ${cutAt(fact, 80)}`,
         oneLine: 'One line only',
         takeOff: 'Take off this CV',
         putOn: 'Put on as one line',
         /** The Put on button's name, with the role it puts on. */
-        putOnNamed: (role: string) => `Put on as one line: ${role}`,
+        putOnNamed: (role: string) => `Put on as one line: ${cutAt(role, 80)}`,
+        /** Rows of lines that can't be shown under one role or project, told apart by place in their names. */
+        heldBackAt: (at: number, of: number) => `a line that can’t be shown, ${at} of ${of}`,
+        /** The Sections block (E2b2). */
+        sections: 'Sections',
+        howIWork: 'How I work',
+        howIWorkKept: 'Kept as it is. This app doesn’t show it yet.',
+        /** A listed section that prints nothing, by its cause: education or awards the bank holds none of, or experience or projects with nothing on this CV to show. */
+        printsNothingBank: 'Prints nothing now: your fact bank has none.',
+        printsNothingCv: 'Prints nothing now: nothing on this CV to show.',
+        /** While a section isn't on the CV and holds something, it comes back only by its own Show. */
+        showFirst: (section: string) => `Show ${section} first to add to it.`,
+        headlineLabel: 'Headline',
+        noHeadline: 'No headline',
+        headlineGone: (headline: string) => `${cutAt(headline, 80)} (no longer in your fact bank)`,
+        summaryLabel: 'Summary',
+        noSummary: 'No summary',
+        /** The summary the CV holds, when the bank can't put it on a CV now: its words when the bank still holds it. */
+        summaryNotUsable: (text: string | null) => (text === null ? 'A summary your fact bank no longer holds' : `${cutAt(text, 80)} (can’t be used on a CV now)`),
+        showAs: 'Show as',
+        skillsOff: 'Skills not on this CV',
+        add: 'Add',
         notOnCv: 'Not on this CV',
         rolesOff: 'Roles not on this CV',
         projectsOff: 'Projects not on this CV',
@@ -1580,6 +1611,8 @@ export const strings = {
           typed: 'Your own words: kept as they are.',
           reworded: 'Reworded: kept as it is.',
           unknown: 'Holds data this app doesn’t know: kept as it is.',
+          /** A summary with text beside a bank id: never said to be the user's. */
+          text: 'This summary holds its own text: kept as it is.',
         },
         done: {
           hideLine: 'Line hidden.',
@@ -1590,13 +1623,24 @@ export const strings = {
           takeOff: 'Taken off this CV.',
           putOn: 'Put on as one line.',
           moveProject: 'Project moved.',
+          setHeadline: 'Headline changed.',
+          setSummary: 'Summary changed.',
+          moveSection: 'Section moved.',
+          showSkill: 'Skill added.',
+          hideSkill: 'Skill hidden.',
+          moveSkill: 'Skill moved.',
         },
+        sectionHidden: (section: string) => `${section} hidden. What it holds is kept, under “Not on this CV”.`,
+        sectionBack: (section: string) => `${section} is on this CV again.`,
+        skillSpelled: (name: string) => `Skill shown as ${name}.`,
         undo: 'Undo',
         dismiss: 'Dismiss',
         undone: 'Undone.',
         undoChanged: 'This CV changed since, so it wasn’t undone.',
         refused: {
           ownWords: 'Nothing was saved: that line now holds its own wording, which is kept as it is.',
+          ownWordsSummary: 'Nothing was saved: that summary now holds its own text, which is kept as it is.',
+          notAName: 'Nothing was saved: your fact bank no longer holds that name for this skill.',
           unknownFields: 'Nothing was saved: that part now holds data this app doesn’t know, which is kept as it is.',
           addsProblem: 'Nothing was saved: that would leave something on this CV that doesn’t fit your fact bank.',
           notInBank: 'Nothing was saved: your fact bank no longer holds that.',

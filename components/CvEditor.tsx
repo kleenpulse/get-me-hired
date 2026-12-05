@@ -1,19 +1,24 @@
-// Edit mode's controls on the Saved CV card (FR-14.11, FR-16.5, E2b1): what goes into CvSections' slots, and the
-// lists under the CV block (roles and projects not on the CV, and those the fact bank no longer holds).
+// Edit mode's controls on the Saved CV card (FR-14.4, FR-14.5, FR-14.11, FR-16.5, E2b1 and E2b2): what goes into
+// CvSections' slots, the Sections block above the CV, and the lists under it (roles, projects and skills not on
+// the CV, and the roles and projects the fact bank no longer holds).
 //
 // Every control here is one the dry run allowed (offers in app/cv-edit-screen.ts), so no button offers what the
 // save would refuse; where a part's own wording or unknown data stops a change, one line says so instead. A
 // press only names the edit: the card makes and saves it (editToSave), one at a time. No button is disabled.
+//
+// Every control's name says what it acts on, its visible word first (named in app/strings.ts). An icon button's
+// tooltip stays its visible word.
 
 import { ArrowDown, ArrowUp, EyeOff, Plus } from 'lucide-react';
-import type { DrawnLine, DrawnProject, DrawnRole, VersionView } from '@/app/cv-view';
-import { entryKey, lineKey, type CvEdit, type Kept, type Offers } from '@/app/cv-edit-screen';
+import type { DrawnLine, DrawnProject, DrawnRole, DrawnSkill, VersionView } from '@/app/cv-view';
+import { entryKey, lineKey, sectionName, sectionNote, skillKey, type CvEdit, type Kept, type Offers } from '@/app/cv-edit-screen';
 import { strings } from '@/app/strings';
-import type { CvEditSlots } from './CvSections';
+import type { CvEditSlots, CvHeading } from './CvSections';
 import { Select } from './Select';
 import { Button, cx, IconButton } from './ui';
 
-const e = strings.applications.savedCv.edit;
+const t = strings.applications;
+const e = t.savedCv.edit;
 
 /** Where the focus goes after an edit: an element id, then one to try when the first is gone. */
 export interface FocusAfter {
@@ -23,9 +28,12 @@ export interface FocusAfter {
 
 /** The ids the card moves the focus to. */
 export const editIds = (base: string) => ({
-  section: (section: 'experience' | 'projects') => `${base}-${section}`,
+  section: (section: CvHeading) => `${base}-${section}`,
   entry: (key: string) => `${base}-entry-${key}`,
   control: (key: string, control: 'up' | 'down' | 'hide') => `${base}-line-${key}-${control}`,
+  sectionControl: (index: number, way: 'up' | 'down') => `${base}-section-${index}-${way}`,
+  skillControl: (key: string, way: 'up' | 'down') => `${base}-skill-${key}-${way}`,
+  sections: `${base}-sections`,
   lists: `${base}-lists`,
 });
 
@@ -34,6 +42,17 @@ type Press = (edit: CvEdit, focus: FocusAfter | 'undo') => void;
 function KeptLine({ kept }: { kept: Kept }) {
   return <p className="text-ink-2 type-small">{e.kept[kept]}</p>;
 }
+
+/** An arrow whose name says what it moves, and whose tooltip stays its own word. */
+function Arrow({ id, way, what, onClick }: { id?: string; way: 'up' | 'down'; what: string; onClick: () => void }) {
+  const word = way === 'up' ? e.up : e.down;
+  return <IconButton id={id} icon={way === 'up' ? ArrowUp : ArrowDown} label={e.named(word, what)} title={word} onClick={onClick} />;
+}
+
+/** After a move the item stands one place up or down: its arrow there, or the other one at the edge. */
+const afterMove = (id: (way: 'up' | 'down') => string, way: 'up' | 'down'): FocusAfter => ({ id: id(way), fallback: id(way === 'up' ? 'down' : 'up') });
+
+const roleName = (role: DrawnRole) => t.proposal.role(role.title, role.employer);
 
 /** The slots for CvSections, from the view and what it allows. */
 export function cvEditSlots(view: VersionView, allowed: Offers, base: string, press: Press): CvEditSlots {
@@ -50,30 +69,22 @@ export function cvEditSlots(view: VersionView, allowed: Offers, base: string, pr
     const key = lineKey(at);
     const can = allowed.lines.get(key);
     if (!can) return null;
-    // After a move the line stands one place up or down: its arrow there, or the other one at the edge.
     const movedTo = (way: 'up' | 'down') => lineKey({ ...at, line: at.line + (way === 'up' ? -1 : 1) });
     return (
       <div className="flex flex-wrap items-center gap-2">
-        {can.up && (
-          <IconButton id={ids.control(key, 'up')} icon={ArrowUp} label={e.up} onClick={() => press({ edit: 'moveLine', at, way: 'up' }, { id: ids.control(movedTo('up'), 'up'), fallback: ids.control(movedTo('up'), 'down') })} />
-        )}
+        {can.up && <Arrow id={ids.control(key, 'up')} way="up" what={drawn.text} onClick={() => press({ edit: 'moveLine', at, way: 'up' }, afterMove((way) => ids.control(movedTo('up'), way), 'up'))} />}
         {can.down && (
-          <IconButton
-            id={ids.control(key, 'down')}
-            icon={ArrowDown}
-            label={e.down}
-            onClick={() => press({ edit: 'moveLine', at, way: 'down' }, { id: ids.control(movedTo('down'), 'down'), fallback: ids.control(movedTo('down'), 'up') })}
-          />
+          <Arrow id={ids.control(key, 'down')} way="down" what={drawn.text} onClick={() => press({ edit: 'moveLine', at, way: 'down' }, afterMove((way) => ids.control(movedTo('down'), way), 'down'))} />
         )}
         {can.hide === true && (
-          <Button id={ids.control(key, 'hide')} icon={EyeOff} onClick={() => press({ edit: 'hideLine', at }, 'undo')}>
+          <Button id={ids.control(key, 'hide')} icon={EyeOff} aria-label={e.named(e.hide, drawn.text)} onClick={() => press({ edit: 'hideLine', at }, 'undo')}>
             {e.hide}
           </Button>
         )}
         {can.swap.length > 0 && (
           <Select
             value=""
-            label={e.swapLabel}
+            label={e.named(e.swapLabel, drawn.text)}
             options={[{ value: '', label: e.swap }, ...can.swap.map((choice) => ({ value: choice.factId, label: choice.text }))]}
             onChange={(factId) => {
               if (factId) press({ edit: 'swapLine', at, factId }, 'undo');
@@ -92,18 +103,20 @@ export function cvEditSlots(view: VersionView, allowed: Offers, base: string, pr
     const can = allowed.entries.get(key);
     if (!can) return null;
     const held = 'held' in drawn ? (drawn.held ?? 0) : 0;
+    const name = 'employer' in drawn ? roleName(drawn) : drawn.name;
+    const backs = heldBack.get(key) ?? [];
     // What stops One line only or Take off, when it is the part's own wording or unknown data: said once.
     const kept: Kept | null = typeof can.oneLine === 'string' ? can.oneLine : typeof can.takeOff === 'string' ? can.takeOff : null;
     return (
       <div className="flex flex-col gap-2">
         {held > 0 && <p className="text-ink-2 type-small">{e.held(held)}</p>}
-        {(heldBack.get(key) ?? []).map((back) => {
+        {backs.map((back, place) => {
           const lineCan = allowed.lines.get(lineKey(back.at));
           return (
             <div key={lineKey(back.at)} className="flex flex-wrap items-center gap-2 rounded-tile bg-card p-3">
               <span className="type-body">{e.heldBack}</span>
               {lineCan?.hide === true && (
-                <Button icon={EyeOff} onClick={() => press({ edit: 'hideLine', at: back.at }, 'undo')}>
+                <Button icon={EyeOff} aria-label={e.named(e.hide, e.heldBackAt(place + 1, backs.length))} onClick={() => press({ edit: 'hideLine', at: back.at }, 'undo')}>
                   {e.hide}
                 </Button>
               )}
@@ -112,10 +125,18 @@ export function cvEditSlots(view: VersionView, allowed: Offers, base: string, pr
           );
         })}
         <div className="flex flex-wrap items-center gap-2">
-          {can.up && <IconButton icon={ArrowUp} label={e.up} onClick={() => press({ edit: 'moveProject', at, way: 'up' }, 'undo')} />}
-          {can.down && <IconButton icon={ArrowDown} label={e.down} onClick={() => press({ edit: 'moveProject', at, way: 'down' }, 'undo')} />}
-          {can.oneLine === true && drawn.lines.length + held > 0 && <Button onClick={() => press({ edit: 'oneLineOnly', at }, 'undo')}>{e.oneLine}</Button>}
-          {can.takeOff === true && <Button onClick={() => press({ edit: 'takeOff', at }, 'undo')}>{e.takeOff}</Button>}
+          {can.up && <Arrow way="up" what={name} onClick={() => press({ edit: 'moveProject', at, way: 'up' }, 'undo')} />}
+          {can.down && <Arrow way="down" what={name} onClick={() => press({ edit: 'moveProject', at, way: 'down' }, 'undo')} />}
+          {can.oneLine === true && (
+            <Button aria-label={e.named(e.oneLine, name)} onClick={() => press({ edit: 'oneLineOnly', at }, 'undo')}>
+              {e.oneLine}
+            </Button>
+          )}
+          {can.takeOff === true && (
+            <Button aria-label={e.named(e.takeOff, name)} onClick={() => press({ edit: 'takeOff', at }, 'undo')}>
+              {e.takeOff}
+            </Button>
+          )}
           {kept && <KeptLine kept={kept} />}
         </div>
         {can.show.length > 0 && <FactList title={e.notOnCv} facts={can.show} press={press} />}
@@ -123,7 +144,87 @@ export function cvEditSlots(view: VersionView, allowed: Offers, base: string, pr
     );
   };
 
-  return { sectionId: ids.section, entryId: (drawn) => (drawn.at ? ids.entry(entryKey(drawn.at)) : ''), line, entry };
+  const headline = () => {
+    const { current, inBank, choices } = allowed.headline;
+    if (choices.length === 0) return null;
+    const label = (headline: string) => (headline === '' ? e.noHeadline : headline);
+    return (
+      <Select
+        value="current"
+        label={e.headlineLabel}
+        options={[{ value: 'current', label: current === '' ? e.noHeadline : inBank ? current : e.headlineGone(current) }, ...choices.map((choice, at) => ({ value: `c${at}`, label: label(choice) }))]}
+        onChange={(value) => {
+          const choice = value === 'current' ? undefined : choices[Number(value.slice(1))];
+          if (choice !== undefined) press({ edit: 'setHeadline', headline: choice }, 'undo');
+        }}
+      />
+    );
+  };
+
+  const summary = () => {
+    const held = allowed.summary;
+    if (held.kind === 'off') return null;
+    if (held.kind === 'kept') return <KeptLine kept={held.why} />;
+    if (held.choices.length === 0) return null;
+    const { current, choices } = held;
+    return (
+      <Select
+        value="current"
+        label={e.summaryLabel}
+        options={[
+          { value: 'current', label: current === null ? e.noSummary : current.usable && current.text !== null ? current.text : e.summaryNotUsable(current.text) },
+          ...choices.map((choice, at) => ({ value: `c${at}`, label: choice.id === null ? e.noSummary : choice.text })),
+        ]}
+        onChange={(value) => {
+          const choice = value === 'current' ? undefined : choices[Number(value.slice(1))];
+          if (choice !== undefined) press({ edit: 'setSummary', id: choice.id }, 'undo');
+        }}
+      />
+    );
+  };
+
+  const skill = (drawn: DrawnSkill) => {
+    const at = drawn.at;
+    if (!at) return null;
+    const key = skillKey(at);
+    const can = allowed.skills.get(key);
+    if (!can) return null;
+    const movedTo = (way: 'up' | 'down') => skillKey({ ...at, index: at.index + (way === 'up' ? -1 : 1) });
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {can.up && <Arrow id={ids.skillControl(key, 'up')} way="up" what={drawn.shownAs} onClick={() => press({ edit: 'moveSkill', at, way: 'up' }, afterMove((way) => ids.skillControl(movedTo('up'), way), 'up'))} />}
+        {can.down && (
+          <Arrow id={ids.skillControl(key, 'down')} way="down" what={drawn.shownAs} onClick={() => press({ edit: 'moveSkill', at, way: 'down' }, afterMove((way) => ids.skillControl(movedTo('down'), way), 'down'))} />
+        )}
+        {can.hide === true && (
+          <Button icon={EyeOff} aria-label={e.named(e.hide, drawn.shownAs)} onClick={() => press({ edit: 'hideSkill', at }, 'undo')}>
+            {e.hide}
+          </Button>
+        )}
+        {can.names.length > 0 && (
+          // The trigger shows only the current spelling, so its word stands beside it (nit 1 on E2b2's diff); the two
+          // wrap as one, so a narrow row never leaves the word behind.
+          <span className="inline-flex items-center gap-2">
+            <span className="text-ink-2 type-small" aria-hidden="true">
+              {e.showAs}
+            </span>
+            <Select
+              value="current"
+              label={e.named(e.showAs, drawn.shownAs)}
+              options={[{ value: 'current', label: drawn.shownAs }, ...can.names.map((name, place) => ({ value: `n${place}`, label: name }))]}
+              onChange={(value) => {
+                const shownAs = value === 'current' ? undefined : can.names[Number(value.slice(1))];
+                if (shownAs !== undefined) press({ edit: 'spellSkill', at, shownAs }, 'undo');
+              }}
+            />
+          </span>
+        )}
+        {can.hide === 'unknown' && <KeptLine kept="unknown" />}
+      </div>
+    );
+  };
+
+  return { sectionId: ids.section, entryId: (drawn) => (drawn.at ? ids.entry(entryKey(drawn.at)) : ''), line, entry, headline, summary, skill };
 }
 
 function FactList({ title, facts, press, onCard = false }: { title: string; facts: Offers['projectsOff'][number]['show']; press: Press; onCard?: boolean }) {
@@ -146,10 +247,61 @@ function FactList({ title, facts, press, onCard = false }: { title: string; fact
   );
 }
 
-/** Under the CV block: the roles and projects the bank no longer holds, and those the CV doesn't hold. */
+/** Above the CV block: the sections, in the version's order, then those not on the CV that can be shown. */
+export function CvSectionsBlock({ allowed, base, press }: { allowed: Offers; base: string; press: Press }) {
+  const ids = editIds(base);
+  if (allowed.sections.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 id={ids.sections} tabIndex={-1} className="type-body-strong">
+        {e.sections}
+      </h3>
+      <ul aria-labelledby={ids.sections} className="flex flex-col gap-2">
+        {allowed.sections.map((row) => {
+          const name = sectionName(row.section);
+          const note = sectionNote(row);
+          const index = row.index;
+          return (
+            <li key={`${index ?? 'off'}/${row.section}`} className="flex flex-wrap items-center gap-2 rounded-tile bg-background p-3">
+              <span className="min-w-0 flex-1 break-words type-body">
+                {name}
+                {note && <span className="block text-ink-2 type-small">{note}</span>}
+              </span>
+              {index !== null && row.up && (
+                <Arrow id={ids.sectionControl(index, 'up')} way="up" what={name} onClick={() => press({ edit: 'moveSection', section: row.section, way: 'up' }, afterMove((way) => ids.sectionControl(index - 1, way), 'up'))} />
+              )}
+              {index !== null && row.down && (
+                <Arrow
+                  id={ids.sectionControl(index, 'down')}
+                  way="down"
+                  what={name}
+                  onClick={() => press({ edit: 'moveSection', section: row.section, way: 'down' }, afterMove((way) => ids.sectionControl(index + 1, way), 'down'))}
+                />
+              )}
+              {row.hide && (
+                <Button icon={EyeOff} aria-label={e.named(e.hide, name)} onClick={() => press({ edit: 'hideSection', section: row.section }, 'undo')}>
+                  {e.hide}
+                </Button>
+              )}
+              {row.show && (
+                <Button icon={Plus} aria-label={e.named(e.show, name)} onClick={() => press({ edit: 'showSection', section: row.section }, 'undo')}>
+                  {e.show}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** Under the CV block: the roles and projects the bank no longer holds, and the roles, projects and skills the CV doesn't hold. */
 export function CvEditLists({ view, allowed, base, press }: { view: VersionView; allowed: Offers; base: string; press: Press }) {
   const ids = editIds(base);
   const gone = view.goneEntries.filter((held) => allowed.entries.get(entryKey(held.at))?.takeOff === true);
+  const showFirst = (section: 'experience' | 'projects' | 'skills') =>
+    allowed.showFirst.includes(section) && <p className="max-w-[68ch] text-ink-2 type-small">{e.showFirst(sectionName(section))}</p>;
   return (
     <div id={ids.lists} className="flex flex-col gap-4">
       {gone.length > 0 && (
@@ -159,20 +311,23 @@ export function CvEditLists({ view, allowed, base, press }: { view: VersionView;
             {gone.map((held) => (
               <li key={entryKey(held.at)} className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-background p-3">
                 <span className="min-w-0 flex-1 break-words type-data">{held.at.id}</span>
-                <Button onClick={() => press({ edit: 'takeOff', at: held.at }, 'undo')}>{e.takeOff}</Button>
+                <Button aria-label={e.named(e.takeOff, held.at.id)} onClick={() => press({ edit: 'takeOff', at: held.at }, 'undo')}>
+                  {e.takeOff}
+                </Button>
               </li>
             ))}
           </ul>
         </div>
       )}
+      {showFirst('experience')}
       {allowed.rolesOff.length > 0 && (
         <div className="flex flex-col gap-2">
           <h3 className="type-body-strong">{e.rolesOff}</h3>
           <ul className="flex flex-col gap-2">
             {allowed.rolesOff.map((role) => (
               <li key={role.roleId} className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-background p-3">
-                <span className="min-w-0 flex-1 break-words type-body">{strings.applications.proposal.role(role.title, role.employer)}</span>
-                <Button icon={Plus} aria-label={e.putOnNamed(strings.applications.proposal.role(role.title, role.employer))} onClick={() => press({ edit: 'putOn', roleId: role.roleId }, 'undo')}>
+                <span className="min-w-0 flex-1 break-words type-body">{t.proposal.role(role.title, role.employer)}</span>
+                <Button icon={Plus} aria-label={e.putOnNamed(t.proposal.role(role.title, role.employer))} onClick={() => press({ edit: 'putOn', roleId: role.roleId }, 'undo')}>
                   {e.putOn}
                 </Button>
               </li>
@@ -180,6 +335,7 @@ export function CvEditLists({ view, allowed, base, press }: { view: VersionView;
           </ul>
         </div>
       )}
+      {showFirst('projects')}
       {allowed.projectsOff.length > 0 && (
         <div className="flex flex-col gap-2">
           <h3 className="type-body-strong">{e.projectsOff}</h3>
@@ -188,6 +344,26 @@ export function CvEditLists({ view, allowed, base, press }: { view: VersionView;
               <li key={project.projectId} className="flex flex-col gap-2">
                 <span className="break-words type-body">{project.name}</span>
                 <FactList title={e.notOnCv} facts={project.show} press={press} onCard />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {showFirst('skills')}
+      {allowed.skillsOff.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h3 className="type-body-strong">{e.skillsOff}</h3>
+          <ul className="flex flex-col gap-2">
+            {allowed.skillsOff.map((skill) => (
+              <li key={skill.name} className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-background p-3">
+                <span className="min-w-0 flex-1 break-words type-body">
+                  {skill.name}
+                  {/* The Skills card's own words: having no fact a CV may use is said, never drawn as a strength. */}
+                  {skill.proof.facts === 0 && <span className="block text-ink-2 type-small">{skill.proof.notForCv > 0 ? t.skills.notForCv(skill.proof.notForCv) : t.skills.noProof}</span>}
+                </span>
+                <Button icon={Plus} aria-label={e.named(e.add, skill.name)} onClick={() => press({ edit: 'showSkill', name: skill.name }, 'undo')}>
+                  {e.add}
+                </Button>
               </li>
             ))}
           </ul>

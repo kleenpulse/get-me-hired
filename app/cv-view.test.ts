@@ -495,3 +495,16 @@ describe('held back and lost, by kind (E2b1)', () => {
     expect(versionView(cv, proposalBank(), undefined).goneEntries).toEqual([{ at: { entry: 'role', index: 3, id: 'r_gone' } }]);
   });
 });
+
+describe('where each skill stands, for edit mode (E2b2)', () => {
+  it('gives each drawn skill its place in the version, a skill named twice included, and one the bank lost', () => {
+    const bank = proposalBank();
+    const cv = made(undefined, bank);
+    const first = cv.skills[0];
+    if (!first) throw new Error('the fixture proposes skills');
+    const twice: CvVersion = { ...cv, skills: [...cv.skills, { ...first }, { name: 'Cobol', shownAs: 'Cobol' }] };
+    const view = versionView(twice, bank, undefined);
+    expect(view.cv.skills.map((skill) => skill.at)).toEqual(twice.skills.map((skill, index) => ({ index, name: skill.name })));
+    expect(view.cv.skills.at(-1)).toEqual({ name: 'Cobol', shownAs: 'Cobol', at: { index: twice.skills.length - 1, name: 'Cobol' } });
+  });
+});

@@ -27,7 +27,7 @@
 import { emptyBank, type Bank } from '@/core/bank';
 import { resolveEvidence, type Brief } from '@/core/brief';
 import { cvProblems, lineWords, summaryWords, type CvLine, type CvSection, type CvVersion, type LineWords } from '@/core/cv';
-import { changeCount, DEFAULT_SECTIONS, holdsContent, withSection, type EntryAt, type LineAt } from '@/core/cv-edit';
+import { changeCount, DEFAULT_SECTIONS, holdsContent, withSection, type EntryAt, type LineAt, type SkillAt } from '@/core/cv-edit';
 import type { PickWhy } from '@/core/cv-propose';
 import { skillFacts } from '@/core/skills-gap';
 import type { LinkView, ProposalView } from './proposal-view';
@@ -84,6 +84,8 @@ export interface DrawnSkill {
    * holds the skill (a problem the card counts).
    */
   proof?: { facts: number; notForCv: number };
+  /** A saved CV only: where the skill stands in the version, for an edit (by its place there, never on screen). */
+  at?: SkillAt;
 }
 
 /**
@@ -321,11 +323,12 @@ export function versionView(cv: CvVersion, bank: Bank | null | undefined, brief:
   });
 
   const bankSkills = new Map(held.skills.map((skill) => [skill.name, skill]));
-  const skills = cv.skills.map((skill): DrawnSkill => {
+  const skills = cv.skills.map((skill, index): DrawnSkill => {
+    const at: SkillAt = { index, name: skill.name };
     const inBank = bankSkills.get(skill.name);
-    if (!inBank) return { name: skill.name, shownAs: skill.shownAs };
+    if (!inBank) return { name: skill.name, shownAs: skill.shownAs, at };
     const { facts, notForCv } = skillFacts(inBank, held);
-    return { name: skill.name, shownAs: skill.shownAs, proof: { facts, notForCv } };
+    return { name: skill.name, shownAs: skill.shownAs, proof: { facts, notForCv }, at };
   });
 
   const summary = summaryWords(cv, held);
