@@ -145,7 +145,19 @@ export function SavedCvCard({
         <>
           <div className="flex flex-col gap-2">
             <p className="type-readout tabular">{p.readout(view.counts)}</p>
+            {/* FR-14.10: always shown on a saved CV, while the bank holds a fact a CV may use. */}
+            {view.changes.masterLines > 0 && (
+              <>
+                <p className="type-readout tabular">{s.changes(view.changes)}</p>
+                <p className="max-w-[68ch] text-ink-2 type-small">{s.master}</p>
+              </>
+            )}
             <p className="max-w-[68ch] text-ink-2 type-small">{s.made(dayOfTime(view.madeAt))}</p>
+            {view.offCv.map(({ section, count }) => (
+              <p key={section} className="max-w-[68ch] text-ink-2 type-small">
+                {s.offCv(section === 'summary' ? p.summary : p.sections[section], section === 'summary' ? null : s.offCvCounts[section](count))}
+              </p>
+            ))}
             {view.counts.undecided > 0 && (
               <p className="flex max-w-[68ch] items-start gap-2 type-small">
                 <span aria-hidden="true" className="flex">

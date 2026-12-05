@@ -17,7 +17,7 @@
 
 import type { Bank } from '@/core/bank';
 import { resolveEvidence, type Brief, type RequirementKind } from '@/core/brief';
-import { lineWords, summaryWords, type CvLine } from '@/core/cv';
+import { lineWords, summaryWords, type CvLine, type CvSection } from '@/core/cv';
 import { proposeVersion, type Mark, type PickWhy } from '@/core/cv-propose';
 
 export interface LinkView {
@@ -66,6 +66,8 @@ export interface ProposalView {
   projects: ProjectView[];
   /** Projects stand above experience: their lines are linked to more musts. */
   projectsFirst: boolean;
+  /** The sections the proposal lists, in its order: only those with something in them. */
+  sections: CvSection[];
   /** `shownAs` is the job's spelling where the post uses another name of the skill. */
   skills: { name: string; shownAs: string }[];
   /** The bank's skills with no fact a CV may use: never proposed. */
@@ -150,6 +152,7 @@ export function proposalView({ bank, brief, post, title }: ProposalViewInput): P
     roles,
     projects,
     projectsFirst: at('projects') !== -1 && at('experience') !== -1 && at('projects') < at('experience'),
+    sections: [...version.sections],
     skills: version.skills.map((skill) => ({ name: skill.name, shownAs: skill.shownAs })),
     skillsLeftOut: [...skillsLeftOut],
     education: bank.education.length,
