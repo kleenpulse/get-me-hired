@@ -211,8 +211,18 @@ describe('a sentence for every way an edit ends without a save (FIX 1)', () => {
   };
   const outcomes: Record<Exclude<EditOutcome, CvEditProblem>, true> = { stale: true, newer: true, failed: true, refusedBank: true, refusedFormat: true };
 
-  it('gives each one a sentence', () => {
-    for (const outcome of [...Object.keys(codes), ...Object.keys(outcomes)] as EditOutcome[]) expect(editSentence(outcome).length).toBeGreaterThan(10);
+  it('gives each one a sentence, for a line’s edit and for the summary’s', () => {
+    for (const outcome of [...Object.keys(codes), ...Object.keys(outcomes)] as EditOutcome[])
+      for (const edit of [undefined, 'hideLine', 'setSummary'] as const) expect(editSentence(outcome, edit).length).toBeGreaterThan(10);
+  });
+
+  it('a summary is never called a line, and a name the bank lost has its own sentence (E2b2)', () => {
+    const e = strings.applications.savedCv.edit;
+    expect(editSentence('own-words', 'setSummary')).toBe(e.refused.ownWordsSummary);
+    expect(editSentence('own-words', 'setSummary')).not.toMatch(/\bline\b|your own words/i);
+    expect(editSentence('own-words', 'hideLine')).toBe(e.refused.ownWords);
+    expect(editSentence('not-a-name', 'spellSkill')).toBe(e.refused.notAName);
+    expect(editSentence('how-i-work')).toBe(strings.applications.savedCv.changed);
   });
 
   it('gives a move at an edge the "changed" sentence, and an edit its own sentence for the bank and the format', () => {
@@ -233,8 +243,31 @@ describe('a sentence for every way an edit ends without a save (FIX 1)', () => {
   });
 
   it('says what each saved edit did', () => {
-    const edits: CvEdit['edit'][] = ['hideLine', 'moveLine', 'swapLine', 'showFact', 'oneLineOnly', 'takeOff', 'putOn', 'moveProject'];
-    for (const edit of edits) expect(doneSentence(edit)).toMatch(/\.$/);
+    const cv = master();
+    const at = lineAt(cv, 'r_acme', 0);
+    const entry = { entry: 'role', index: 1, id: 'r_acme' } as const;
+    const skill = { index: 0, name: 'React' };
+    // A record: an edit added to the union and not listed here fails to type-check.
+    const edits: Record<CvEdit['edit'], CvEdit> = {
+      hideLine: { edit: 'hideLine', at },
+      moveLine: { edit: 'moveLine', at, way: 'down' },
+      swapLine: { edit: 'swapLine', at, factId: 'f_acme-forms' },
+      showFact: { edit: 'showFact', factId: 'f_old-a' },
+      oneLineOnly: { edit: 'oneLineOnly', at: entry },
+      takeOff: { edit: 'takeOff', at: entry },
+      putOn: { edit: 'putOn', roleId: 'r_old' },
+      moveProject: { edit: 'moveProject', at: { entry: 'project', index: 1, id: 'p_lint' }, way: 'up' },
+      setHeadline: { edit: 'setHeadline', headline: 'Product engineer' },
+      setSummary: { edit: 'setSummary', id: null },
+      showSection: { edit: 'showSection', section: 'projects' },
+      hideSection: { edit: 'hideSection', section: 'projects' },
+      moveSection: { edit: 'moveSection', section: 'projects', way: 'up' },
+      showSkill: { edit: 'showSkill', name: 'Figma' },
+      hideSkill: { edit: 'hideSkill', at: skill },
+      moveSkill: { edit: 'moveSkill', at: skill, way: 'down' },
+      spellSkill: { edit: 'spellSkill', at: skill, shownAs: 'React.js' },
+    };
+    for (const edit of Object.values(edits)) expect(doneSentence(edit, cv, cv)).toMatch(/\.$/);
   });
 });
 
