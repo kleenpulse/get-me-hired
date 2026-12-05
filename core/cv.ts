@@ -304,16 +304,39 @@ export function rolesNewestFirst(bank: Pick<Bank, 'roles'>): Role[] {
  *   spells it, and no skill is listed twice (FR-15.5, AC-14.5).
  */
 export function cvProblems(cv: CvVersion, bank: Bank): string[] {
-  const problems: string[] = [];
-  const problem = (path: string, what: string) => void problems.push(`${path}: ${what}`);
+  return cvProblemList(cv, bank).map((item) => `${item.path}: ${item.what}`);
+}
 
-  if (cv.headline !== '' && !bank.headlines.includes(cv.headline)) problem('cv.headline', `"${cv.headline}" is not one of the bank's headlines`);
+/**
+ * One way a version doesn't fit a bank (cvProblems gives each as `${path}: ${what}`).
+ *
+ * `key` names the problem with no place in it: a code and the ids or names it is about, as
+ * JSON.stringify([code, ...ids]), so no id holding ":" or "@" can stand for another key. A path moves when a line
+ * above it goes or moves, and one `what` names a path too ("is already in cv.roles[0].facts[1]"), so only the keys
+ * can tell whether a change made a new problem (addsNoProblem in core/cv-edit.ts).
+ *
+ * Two kinds of key name no fact: "summary-text" (a version has one summary), and the line-level ones
+ * ("text-empty", "user-no-text", "reword-no-fact", "reword-touch", "line-facts"), which name the line's role or
+ * project but not the line. Two such lines in one entry stand in for each other by count.
+ */
+export interface CvProblem {
+  path: string;
+  what: string;
+  key: string;
+}
+
+/** The same problems as cvProblems, in the same order, each with its place-free key. */
+export function cvProblemList(cv: CvVersion, bank: Bank): CvProblem[] {
+  const problems: CvProblem[] = [];
+  const problem = (path: string, what: string, code: string, ...ids: string[]) => void problems.push({ path, what, key: JSON.stringify([code, ...ids]) });
+
+  if (cv.headline !== '' && !bank.headlines.includes(cv.headline)) problem('cv.headline', `"${cv.headline}" is not one of the bank's headlines`, 'headline', cv.headline);
 
   if (cv.summary.from !== SUMMARY_WRITTEN) {
     const id = cv.summary.from;
-    if (!bank.summaries.some((summary) => summary.id === id)) problem('cv.summary.from', `"${id}" is not a summary in the bank`);
-    else if (!usableSummaries(bank).some((summary) => summary.id === id)) problem('cv.summary.from', `"${id}" can't be used on a CV as it stands in the bank`);
-    if (cv.summary.text !== '') problem('cv.summary.text', 'must be empty when "from" names a summary: the page prints the bank\'s words');
+    if (!bank.summaries.some((summary) => summary.id === id)) problem('cv.summary.from', `"${id}" is not a summary in the bank`, 'summary-missing', id);
+    else if (!usableSummaries(bank).some((summary) => summary.id === id)) problem('cv.summary.from', `"${id}" can't be used on a CV as it stands in the bank`, 'summary-unusable', id);
+    if (cv.summary.text !== '') problem('cv.summary.text', 'must be empty when "from" names a summary: the page prints the bank\'s words', 'summary-text');
   }
 
   const facts = new Map(bank.facts.map((fact) => [fact.id, fact]));
@@ -323,23 +346,23 @@ export function cvProblems(cv: CvVersion, bank: Bank): string[] {
     list.forEach((line, index) => {
       const here = `${path}[${index}]`;
       const text = line.text;
-      if (text !== undefined && !text.trim()) problem(`${here}.text`, 'must not be empty');
+      if (text !== undefined && !text.trim()) problem(`${here}.text`, 'must not be empty', 'text-empty', parent);
       if (line.writtenByUser) {
-        if (text === undefined) problem(`${here}.text`, 'is missing: a line written by the user needs its words');
+        if (text === undefined) problem(`${here}.text`, 'is missing: a line written by the user needs its words', 'user-no-text', parent);
       } else if (text !== undefined) {
-        if (line.factIds.length === 0) problem(`${here}.factIds`, 'a reworded line needs at least one fact');
-        if (cv.touch !== 'reword') problem(`${here}.text`, 'a reworded line is only allowed when touch is "reword"');
+        if (line.factIds.length === 0) problem(`${here}.factIds`, 'a reworded line needs at least one fact', 'reword-no-fact', parent);
+        if (cv.touch !== 'reword') problem(`${here}.text`, 'a reworded line is only allowed when touch is "reword"', 'reword-touch', parent);
       } else if (line.factIds.length !== 1) {
-        problem(`${here}.factIds`, 'a line with no text holds exactly one fact');
+        problem(`${here}.factIds`, 'a line with no text holds exactly one fact', 'line-facts', parent);
       }
       line.factIds.forEach((id, at) => {
         const where = `${here}.factIds[${at}]`;
         const fact = facts.get(id);
-        if (!fact) problem(where, `"${id}" is not a fact in the bank`);
-        else if (fact.flags.notForCv) problem(where, `"${id}" is marked "not for CVs"`);
-        else if (fact.parent !== parent) problem(where, `"${id}" belongs to "${fact.parent}", not to "${parent}"`);
+        if (!fact) problem(where, `"${id}" is not a fact in the bank`, 'fact-missing', id);
+        else if (fact.flags.notForCv) problem(where, `"${id}" is marked "not for CVs"`, 'fact-not-for-cv', id);
+        else if (fact.parent !== parent) problem(where, `"${id}" belongs to "${fact.parent}", not to "${parent}"`, 'fact-parent', id, parent);
         const first = placed.get(id);
-        if (first !== undefined) problem(where, `"${id}" is already in ${first}`);
+        if (first !== undefined) problem(where, `"${id}" is already in ${first}`, 'twice', id);
         else placed.set(id, here);
       });
     });
@@ -351,22 +374,22 @@ export function cvProblems(cv: CvVersion, bank: Bank): string[] {
   cv.roles.forEach((role, index) => {
     const path = `cv.roles[${index}]`;
     const rank = newestFirst.indexOf(role.id);
-    if (rank < 0) problem(`${path}.id`, `"${role.id}" is not a role in the bank`);
-    if (roles.has(role.id)) problem(`${path}.id`, `"${role.id}" is listed twice`);
+    if (rank < 0) problem(`${path}.id`, `"${role.id}" is not a role in the bank`, 'role-missing', role.id);
+    if (roles.has(role.id)) problem(`${path}.id`, `"${role.id}" is listed twice`, 'role-twice', role.id);
     else if (rank >= 0) {
-      if (before && rank < before.rank) problem(`${path}.id`, `"${role.id}" must stand before "${before.id}": roles are newest first`);
+      if (before && rank < before.rank) problem(`${path}.id`, `"${role.id}" must stand before "${before.id}": roles are newest first`, 'order', role.id, before.id);
       before = { rank, id: role.id };
     }
     roles.add(role.id);
-    if (role.mode === 'line' && role.facts.length > 0) problem(`${path}.facts`, 'a role shown as one line holds no lines');
+    if (role.mode === 'line' && role.facts.length > 0) problem(`${path}.facts`, 'a role shown as one line holds no lines', 'line-holds-lines', role.id);
     lines(role.facts, role.id, `${path}.facts`);
   });
 
   const projects = new Set<string>();
   cv.projects.forEach((project, index) => {
     const path = `cv.projects[${index}]`;
-    if (!bank.projects.some((held) => held.id === project.id)) problem(`${path}.id`, `"${project.id}" is not a project in the bank`);
-    if (projects.has(project.id)) problem(`${path}.id`, `"${project.id}" is listed twice`);
+    if (!bank.projects.some((held) => held.id === project.id)) problem(`${path}.id`, `"${project.id}" is not a project in the bank`, 'project-missing', project.id);
+    if (projects.has(project.id)) problem(`${path}.id`, `"${project.id}" is listed twice`, 'project-twice', project.id);
     projects.add(project.id);
     lines(project.facts, project.id, `${path}.facts`);
   });
@@ -375,13 +398,27 @@ export function cvProblems(cv: CvVersion, bank: Bank): string[] {
   cv.skills.forEach((skill, index) => {
     const path = `cv.skills[${index}]`;
     const held = bank.skills.find((item) => item.name === skill.name);
-    if (!held) problem(`${path}.name`, `"${skill.name}" is not a skill's own name in the bank`);
-    else if (skill.shownAs !== held.name && !held.aliases.includes(skill.shownAs)) problem(`${path}.shownAs`, `"${skill.shownAs}" is not a name of "${held.name}" in the bank`);
-    if (skills.has(skill.name)) problem(`${path}.name`, `"${skill.name}" is listed twice`);
+    if (!held) problem(`${path}.name`, `"${skill.name}" is not a skill's own name in the bank`, 'skill-missing', skill.name);
+    else if (skill.shownAs !== held.name && !held.aliases.includes(skill.shownAs)) problem(`${path}.shownAs`, `"${skill.shownAs}" is not a name of "${held.name}" in the bank`, 'skill-spelling', skill.name, skill.shownAs);
+    if (skills.has(skill.name)) problem(`${path}.name`, `"${skill.name}" is listed twice`, 'skill-twice', skill.name);
     skills.add(skill.name);
   });
 
   return problems;
+}
+
+/** The kinds of object in a cv.json that can hold fields this app doesn't know. */
+export type CvPart = 'summary' | 'role' | 'project' | 'line' | 'skill';
+
+/**
+ * Whether an object of a version holds a field this app doesn't know (readCv keeps such fields on the object
+ * itself). For a role or a project, its lines are asked too: removing it removes them.
+ */
+export function holdsUnknown(item: object, part: CvPart): boolean {
+  const fields: readonly string[] = FIELDS[part];
+  if (Object.keys(item).some((key) => !fields.includes(key))) return true;
+  if (part === 'role' || part === 'project') return (item as CvRole | CvProject).facts.some((line) => holdsUnknown(line, 'line'));
+  return false;
 }
 
 /**
