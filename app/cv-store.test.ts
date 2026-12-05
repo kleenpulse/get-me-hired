@@ -603,14 +603,14 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
   it('saves a version through the tab’s queue into the record, stamps the data, and tells the other tabs once', async () => {
     const idb = fresh();
     const { deps, seen } = await tab();
-    expect(await saveCvThrough(deps, ACME, 1, version())).toEqual({ outcome: 'saved', writtenAt: 2 });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version(), 'button')).toEqual({ outcome: 'saved', writtenAt: 2 });
     expect(recordIn(idb, ACME)).toEqual({ ...record(ACME), cv: version(), writtenAt: 2 });
     expect(dataIn(idb)).toMatchObject({ formatVersion: 7, revision: 2, cvFolders: [ACME] });
     expect(seen).toMatchObject({ commits: 1, told: 1 });
     // The data the tab holds was not changed by the save: the list is storage's.
     expect(Object.hasOwn(seen.data, 'cvFolders')).toBe(false);
     // Cleared again, with the count the save gave.
-    expect(await saveCvThrough(deps, ACME, 2, null)).toEqual({ outcome: 'saved', writtenAt: 3 });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: null }, null, 'button')).toEqual({ outcome: 'saved', writtenAt: 3 });
     expect(Object.hasOwn(recordIn(idb, ACME), 'cv')).toBe(false);
     expect(dataIn(idb)).toMatchObject({ formatVersion: 2, revision: 3 });
     expect(seen.told).toBe(2);
@@ -620,8 +620,8 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
     const idb = fresh();
     const { deps, seen } = await tab();
     const wrong = version({ headline: 'Rocket scientist' });
-    expect(await saveCvThrough(deps, ACME, 1, wrong)).toEqual({ outcome: 'refused', why: 'bank', problems: cvProblems(wrong, sampleBank()) });
-    expect(await saveCvThrough(deps, ACME, 1, version({ revision: 0 }))).toMatchObject({ outcome: 'refused', why: 'format' });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, wrong, 'button')).toEqual({ outcome: 'refused', why: 'bank', problems: cvProblems(wrong, sampleBank()) });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version({ revision: 0 }), 'button')).toMatchObject({ outcome: 'refused', why: 'format' });
     expect(seen).toMatchObject({ commits: 0, told: 0 });
     expect(recordIn(idb, ACME)).toEqual(record(ACME));
     expect(dataIn(idb).revision).toBe(1);
@@ -632,7 +632,7 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
     // The bank this tab last drew passes the version; the newest data, the one the save is built on, holds none.
     idb.records.set('data', { ...stored(), bank: null, formatVersion: 2, revision: 1 });
     const { deps, seen } = await tab(() => sampleBank());
-    expect(await saveCvThrough(deps, ACME, 1, version())).toEqual({ outcome: 'refused', why: 'bank', problems: cvProblems(version(), emptyBank()) });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version(), 'button')).toEqual({ outcome: 'refused', why: 'bank', problems: cvProblems(version(), emptyBank()) });
     expect(seen).toMatchObject({ commits: 1, told: 0 });
     expect(recordIn(idb, ACME)).toEqual(record(ACME));
     expect(Object.hasOwn(dataIn(idb), 'cvFolders')).toBe(false);
@@ -642,11 +642,11 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
     const idb = fresh();
     const { deps, seen } = await tab();
     await saveRecordEdits([{ folder: ACME, readAt: 1, brief: brief('Tab B') }]);
-    expect(await saveCvThrough(deps, ACME, 1, version())).toEqual({ outcome: 'stale' });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version(), 'button')).toEqual({ outcome: 'stale' });
     expect(Object.hasOwn(recordIn(idb, ACME), 'cv')).toBe(false);
     // Another tab saves the data: this tab's write is refused and reads again.
     await saveData({ ...stored(), leads: [] }, 1);
-    expect(await saveCvThrough(deps, ACME, 2, version())).toEqual({ outcome: 'stale' });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: null }, version(), 'button')).toEqual({ outcome: 'stale' });
     expect(Object.hasOwn(recordIn(idb, ACME), 'cv')).toBe(false);
     expect(seen.told).toBe(0);
   });
@@ -663,16 +663,79 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
       },
       tell: () => (told += 1),
     };
-    expect(await saveCvThrough(deps, ACME, 1, version())).toEqual({ outcome: 'saved', writtenAt: 2 });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version(), 'button')).toEqual({ outcome: 'saved', writtenAt: 2 });
     expect(records.get(ACME)).toMatchObject({ cv: version(), writtenAt: 2 });
-    expect(await saveCvThrough(deps, ACME, 1, version({ revision: 2 }))).toEqual({ outcome: 'stale' });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version({ revision: 2 }), 'button')).toEqual({ outcome: 'stale' });
     expect(records.get(ACME)).toMatchObject({ cv: { revision: 1 }, writtenAt: 2 });
     expect(told).toBe(0);
   });
 
+  it('checks each kind of save as its rule says (E2b1)', () => {
+    const bank = sampleBank();
+    const broken = version({ headline: 'Rocket scientist' });
+    // A button's save: no problem at all.
+    expect(cvCheck(bank, broken)).toMatchObject({ kind: 'refused', why: 'bank' });
+    expect(cvCheck(bank, broken, { kind: 'full' })).toMatchObject({ kind: 'refused', why: 'bank' });
+    // An edit: only the problems the version it was made from already had.
+    expect(cvCheck(bank, broken, { kind: 'keep', allow: broken })).toEqual({ kind: 'ok' });
+    expect(cvCheck(bank, broken, { kind: 'keep', allow: version() })).toMatchObject({ kind: 'refused', why: 'bank' });
+    expect(cvCheck(bank, version(), { kind: 'keep', allow: broken })).toEqual({ kind: 'ok' });
+    // An Undo: no bank check, but the format check still runs.
+    expect(cvCheck(bank, broken, { kind: 'none' })).toEqual({ kind: 'ok' });
+    expect(cvCheck(bank, version({ revision: 0 }), { kind: 'none' })).toMatchObject({ kind: 'refused', why: 'format' });
+    expect(cvCheck(bank, version({ revision: 0 }), { kind: 'keep', allow: version({ revision: 0 }) })).toMatchObject({ kind: 'refused', why: 'format' });
+  });
+
+  it('a button save over a read that holds a version still gets the full check (E2b1)', async () => {
+    fresh();
+    const { deps } = await tab();
+    const broken = version({ headline: 'Rocket scientist' });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: broken }, broken, 'button')).toMatchObject({ outcome: 'refused', why: 'bank' });
+  });
+
+  it('an Undo saves a version that has a problem against the bank: it has no bank check (E2b1)', async () => {
+    const idb = fresh();
+    const { deps } = await tab();
+    const broken = version({ headline: 'Rocket scientist' });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version(), 'button')).toEqual({ outcome: 'saved', writtenAt: 2 });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: version() }, broken, 'undo')).toEqual({ outcome: 'saved', writtenAt: 3 });
+    expect(recordIn(idb, ACME).cv).toEqual(broken);
+    // An Undo is still bound to the read: over a record that moved, it is stale.
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: version() }, version(), 'undo')).toEqual({ outcome: 'stale' });
+  });
+
+  it('an edit may end a problem the version had, and never add one, early or in the step that saves (E2b1)', async () => {
+    const idb = fresh();
+    const { deps, seen } = await tab();
+    const broken = version({ headline: 'Rocket scientist' });
+    await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, broken, 'undo');
+    // An edit over a broken version keeps its problem and saves (the button's check would refuse it)...
+    const moved = { ...broken, skills: [] };
+    expect(cvCheck(sampleBank(), moved)).toMatchObject({ kind: 'refused' });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: broken }, moved, 'edit')).toEqual({ outcome: 'saved', writtenAt: 3 });
+    // ...and one that ends the problem saves too.
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 3, cv: moved }, version({ skills: [] }), 'edit')).toEqual({ outcome: 'saved', writtenAt: 4 });
+    // Adding one is refused before anything is saved.
+    const commits = seen.commits;
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 4, cv: version({ skills: [] }) }, version({ skills: [], headline: 'Rocket scientist' }), 'edit')).toMatchObject({ outcome: 'refused', why: 'bank' });
+    expect(seen.commits).toBe(commits);
+    expect(recordIn(idb, ACME)).toMatchObject({ writtenAt: 4, cv: version({ skills: [] }) });
+  });
+
+  it('an edit the newest bank would give a new problem is refused in the step that saves (E2b1)', async () => {
+    const idb = fresh();
+    // The bank this tab drew holds the headline; the newest data, the one the save is built on, holds none.
+    idb.records.set('data', { ...stored(), bank: { ...sampleBank(), headlines: [] }, formatVersion: 2, revision: 1 });
+    const { deps, seen } = await tab(() => sampleBank());
+    const result = await saveCvThrough(deps, ACME, { writtenAt: 1, cv: version({ headline: '' }) }, version(), 'edit');
+    expect(result).toMatchObject({ outcome: 'refused', why: 'bank' });
+    expect(seen).toMatchObject({ commits: 1, told: 0 });
+    expect(recordIn(idb, ACME)).toEqual(record(ACME));
+  });
+
   it('state.tsx saves a version this way and no other', () => {
     const code = readFileSync(new URL('./state.tsx', import.meta.url), 'utf8');
-    expect(code).toContain("saveCvThrough({ bank: () => latest.current.bank, commit, tell: () => channel.current?.postMessage('records') }, folder, readAt, cv)");
+    expect(code).toContain("saveCvThrough({ bank: () => latest.current.bank, commit, tell: () => channel.current?.postMessage('records') }, folder, read, cv, kind)");
     expect(code).not.toMatch(/versions:|cvChange|cvFolders/);
   });
 });

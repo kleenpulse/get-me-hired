@@ -28,9 +28,10 @@ const seen = (cv: DrawnCv) => {
   const lines = (held: readonly DrawnLine[]) => held.map(({ text, words, links }) => ({ text, words, links }));
   return {
     ...cv,
+    // Where an entry stands in the version is for edit mode, never read.
     skills: cv.skills.map(({ name, shownAs, proof }) => ({ name, shownAs, noProof: proof?.facts === 0 })),
-    roles: cv.roles.map(({ key: _key, lines: held, ...role }) => ({ ...role, lines: lines(held) })),
-    projects: cv.projects.map(({ key: _key, lines: held, ...project }) => ({ ...project, lines: lines(held) })),
+    roles: cv.roles.map(({ key: _key, at: _at, held: _held, lines: held, ...role }) => ({ ...role, lines: lines(held) })),
+    projects: cv.projects.map(({ key: _key, at: _at, lines: held, ...project }) => ({ ...project, lines: lines(held) })),
   };
 };
 
@@ -60,7 +61,7 @@ describe('a version the button saved, drawn again', () => {
 
   it('holds no word of soundness: only what is drawn, the time, a count of problems and the counts', () => {
     const view = versionView(made(undefined), proposalBank(), undefined);
-    expect(Object.keys(view).sort()).toEqual(['changes', 'counts', 'cv', 'madeAt', 'offCv', 'problems']);
+    expect(Object.keys(view).sort()).toEqual(['changes', 'counts', 'cv', 'goneEntries', 'heldBack', 'madeAt', 'offCv', 'problems']);
     expect(JSON.stringify(view)).not.toMatch(/sound|checked|valid|"ok"|safe/i);
   });
 });
@@ -424,5 +425,73 @@ describe('what a section not listed, or listed and empty, draws and counts (E2a)
     const cv: CvVersion = { ...base, touch: 'reword', roles: base.roles.map((role) => (role.id === 'r_acme' ? { ...role, facts: [reword] } : role)) };
     const changes = versionView(cv, proposalBank(), undefined).changes;
     expect(changes).toEqual({ masterLines: 8, onPage: 6, inOffSections: 0, inText: 2, leftOut: 0, moved: 0 });
+  });
+});
+
+describe('where each part stands, for edit mode (E2b1)', () => {
+  it('gives each drawn line, role and project its place in the version, not on screen', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, sections: ['summary', 'projects', 'experience', 'skills', 'education', 'awards'] };
+    const view = versionView(cv, proposalBank(), undefined);
+    expect(view.cv.roles.map((role) => role.at)).toEqual(cv.roles.map((role, index) => ({ entry: 'role', index, id: role.id })));
+    expect(view.cv.projects.map((project) => project.at)).toEqual(cv.projects.map((project, index) => ({ entry: 'project', index, id: project.id })));
+    const acme = view.cv.roles.find((role) => role.employer === 'Acme');
+    expect(acme?.lines.map((line) => line.at)).toEqual([
+      { entry: 'role', index: 1, id: 'r_acme', line: 0, factIds: ['f_acme-checkout'] },
+      { entry: 'role', index: 1, id: 'r_acme', line: 1, factIds: ['f_acme-forms'] },
+    ]);
+  });
+
+  it('a line that can’t be shown keeps its place, with why', () => {
+    const base = made(undefined);
+    const odd = [
+      { factIds: ['f_nobody'], backs: [] },
+      { factIds: ['f_acme-private'], backs: [] },
+      { factIds: [], writtenByUser: true, backs: [] },
+      { factIds: ['f_acme-checkout', 'f_acme-forms'], backs: [] },
+    ];
+    const cv: CvVersion = { ...base, roles: base.roles.map((role) => (role.id === 'r_acme' ? { ...role, facts: odd } : role)) };
+    const view = versionView(cv, proposalBank(), undefined);
+    expect(view.heldBack.map((held) => [held.at.line, held.why])).toEqual([
+      [0, 'gone'],
+      [1, 'not-for-cv'],
+      [2, 'own-words'],
+      [3, 'shape'],
+    ]);
+    expect(view.counts.cantShow).toBe(4);
+  });
+
+  it('names a role or project the bank lost by its place', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, projects: [...base.projects, { id: 'p_gone', facts: [] }] };
+    expect(versionView(cv, proposalBank(), undefined).goneEntries).toEqual([{ at: { entry: 'project', index: 2, id: 'p_gone' } }]);
+  });
+
+  it('draws and counts none of the lines a role shown as one line still holds, and says how many', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, roles: base.roles.map((role) => (role.id === 'r_acme' ? { ...role, mode: 'line' as const } : role)) };
+    const view = versionView(cv, proposalBank(), undefined);
+    const acme = view.cv.roles.find((role) => role.employer === 'Acme');
+    expect(acme).toMatchObject({ mode: 'line', lines: [], held: 2 });
+    expect(view.counts.lines).toBe(6);
+    expect(view.heldBack).toEqual([]);
+    // Their facts are left out of the change count: no page prints them.
+    expect(view.changes).toMatchObject({ masterLines: 8, onPage: 6, leftOut: 2 });
+    expect(view.changes.onPage).toBe(linesOf(view.cv).length);
+  });
+});
+
+describe('held back and lost, by kind (E2b1)', () => {
+  it('a reword over a fact the bank lost is held back for its own words', () => {
+    const base = made(undefined);
+    const reword = { factIds: ['f_nobody'], text: 'Built a thing.', backs: [] };
+    const cv: CvVersion = { ...base, touch: 'reword', roles: base.roles.map((role) => (role.id === 'r_acme' ? { ...role, facts: [reword] } : role)) };
+    expect(versionView(cv, proposalBank(), undefined).heldBack.map((held) => held.why)).toEqual(['own-words']);
+  });
+
+  it('names a role the bank lost by its place, as a project', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, roles: [...base.roles, { id: 'r_gone', mode: 'line', facts: [] }] };
+    expect(versionView(cv, proposalBank(), undefined).goneEntries).toEqual([{ at: { entry: 'role', index: 3, id: 'r_gone' } }]);
   });
 });

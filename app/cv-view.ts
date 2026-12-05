@@ -27,7 +27,7 @@
 import { emptyBank, type Bank } from '@/core/bank';
 import { resolveEvidence, type Brief } from '@/core/brief';
 import { cvProblems, lineWords, summaryWords, type CvLine, type CvSection, type CvVersion, type LineWords } from '@/core/cv';
-import { changeCount, DEFAULT_SECTIONS, holdsContent, withSection } from '@/core/cv-edit';
+import { changeCount, DEFAULT_SECTIONS, holdsContent, withSection, type EntryAt, type LineAt } from '@/core/cv-edit';
 import type { PickWhy } from '@/core/cv-propose';
 import { skillFacts } from '@/core/skills-gap';
 import type { LinkView, ProposalView } from './proposal-view';
@@ -44,6 +44,8 @@ export interface DrawnLine {
   /** A proposal only: which step of §9.7 took the fact. */
   why?: PickWhy;
   links: LinkView[];
+  /** A saved CV only: where the line stands in the version, for an edit (by its place there, never on screen). */
+  at?: LineAt;
 }
 
 export interface DrawnRole {
@@ -55,6 +57,13 @@ export interface DrawnRole {
   end: string;
   mode: 'full' | 'line';
   lines: DrawnLine[];
+  /** A saved CV only: where the role stands in the version. */
+  at?: EntryAt;
+  /**
+   * A saved CV only: lines a role shown as one line still holds (only a file gives one). None is drawn or counted
+   * as drawn: the page prints the one line.
+   */
+  held?: number;
 }
 
 export interface DrawnProject {
@@ -62,6 +71,8 @@ export interface DrawnProject {
   key: string;
   name: string;
   lines: DrawnLine[];
+  /** A saved CV only: where the project stands in the version. */
+  at?: EntryAt;
 }
 
 export interface DrawnSkill {
@@ -241,6 +252,14 @@ export interface VersionView {
   /** The sections not listed that hold something, in DEFAULT_SECTIONS' order. */
   offCv: OffCv[];
   changes: DrawnChanges;
+  /**
+   * Every line that can't be shown, where it stands, and why (counted in `counts.cantShow`): its fact is `gone`
+   * from the bank or kept off CVs (`not-for-cv`), it holds its own words (`own-words`: typed with no text, or a
+   * reword over a fact that can't be shown), or it holds no fact or several with no text (`shape`).
+   */
+  heldBack: { at: LineAt; why: 'gone' | 'not-for-cv' | 'own-words' | 'shape' }[];
+  /** The roles and projects the version names that the bank no longer holds (counted in `counts.gone`). */
+  goneEntries: { at: EntryAt }[];
 }
 
 /**
@@ -252,33 +271,53 @@ export function versionView(cv: CvVersion, bank: Bank | null | undefined, brief:
   const linksOf = linksInForce(brief, held);
   let cantShow = 0;
   let gone = 0;
-  const drawn = (parent: string, lines: readonly CvLine[]): DrawnLine[] =>
+  const heldBack: VersionView['heldBack'] = [];
+  const goneEntries: VersionView['goneEntries'] = [];
+  const facts = new Map(held.facts.map((fact) => [fact.id, fact]));
+  /** Why a line lineWords can't draw is held back. */
+  const whyHeld = (line: CvLine): VersionView['heldBack'][number]['why'] => {
+    if (line.writtenByUser === true || line.text !== undefined) return 'own-words';
+    if (line.factIds.length !== 1) return 'shape';
+    return facts.get(line.factIds[0] ?? '') ? 'not-for-cv' : 'gone';
+  };
+  const drawn = (parent: string, entry: EntryAt, lines: readonly CvLine[]): DrawnLine[] =>
     lines.flatMap((line, at): DrawnLine[] => {
+      const where: LineAt = { ...entry, line: at, factIds: [...line.factIds] };
       const words = lineWords(line, held);
       if (!words) {
         cantShow += 1;
+        heldBack.push({ at: where, why: whyHeld(line) });
         return [];
       }
-      return [{ key: `${parent}/${at}`, text: words.text, words: words.kind, links: linksOf(line.factIds) }];
+      return [{ key: `${parent}/${at}`, text: words.text, words: words.kind, links: linksOf(line.factIds), at: where }];
     });
 
   const bankRoles = new Map(held.roles.map((role) => [role.id, role]));
   const roles = cv.roles.flatMap((entry, at): DrawnRole[] => {
     const role = bankRoles.get(entry.id);
+    const where: EntryAt = { entry: 'role', index: at, id: entry.id };
     if (!role) {
       gone += 1;
+      goneEntries.push({ at: where });
       return [];
     }
-    return [{ key: `${at}/${role.id}`, employer: role.employer, title: role.title, start: role.start, end: role.end, mode: entry.mode, lines: drawn(`r${at}`, entry.facts) }];
+    // A role shown as one line prints none of the lines it holds: they are neither drawn nor held back.
+    const oneLine = entry.mode === 'line';
+    const lines = oneLine ? [] : drawn(`r${at}`, where, entry.facts);
+    return [
+      { key: `${at}/${role.id}`, employer: role.employer, title: role.title, start: role.start, end: role.end, mode: entry.mode, lines, at: where, ...(oneLine ? { held: entry.facts.length } : {}) },
+    ];
   });
   const bankProjects = new Map(held.projects.map((project) => [project.id, project]));
   const projects = cv.projects.flatMap((entry, at): DrawnProject[] => {
     const project = bankProjects.get(entry.id);
+    const where: EntryAt = { entry: 'project', index: at, id: entry.id };
     if (!project) {
       gone += 1;
+      goneEntries.push({ at: where });
       return [];
     }
-    return [{ key: `${at}/${project.id}`, name: project.name, lines: drawn(`p${at}`, entry.facts) }];
+    return [{ key: `${at}/${project.id}`, name: project.name, lines: drawn(`p${at}`, where, entry.facts), at: where }];
   });
 
   const bankSkills = new Map(held.skills.map((skill) => [skill.name, skill]));
@@ -350,6 +389,8 @@ export function versionView(cv: CvVersion, bank: Bank | null | undefined, brief:
       rewords: lines.filter((line) => line.words === 'reword').length,
     },
     offCv,
+    heldBack,
+    goneEntries,
     changes: { masterLines: count.masterLines, onPage, inOffSections: count.shown - onPage, inText: count.inText, leftOut: count.hidden, moved: count.moved },
   };
 }

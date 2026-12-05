@@ -402,7 +402,7 @@ describe('a click, through storage', () => {
     const idb = setUp();
     const { deps } = await tab();
     const version = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT);
-    expect(await saveCvThrough(deps, ACME, 1, version)).toEqual({ outcome: 'saved', writtenAt: 2 });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version, 'button')).toEqual({ outcome: 'saved', writtenAt: 2 });
     expect(recordIn(idb)).toEqual({ ...record(), cv: version, writtenAt: 2 });
     expect(storedCv(recordIn(idb))).toEqual({ kind: 'ok', cv: version, unknown: [] });
     expect(savedCvState(recordIn(idb), proposalBank(), TITLE)).toMatchObject({ kind: 'ok', revision: 1, beyond: [], same: true, offer: null });
@@ -414,11 +414,11 @@ describe('a click, through storage', () => {
   it('Replace writes the new proposal over it at the same revision', async () => {
     const idb = setUp();
     const { deps, seen } = await tab();
-    await saveCvThrough(deps, ACME, 1, versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT));
+    await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT), 'button');
     seen.data = { ...seen.data, bank: grown() };
     const next = versionForClick('replace', recordIn(idb), grown(), TITLE, LATER);
     expect(next).not.toBeNull();
-    expect(await saveCvThrough(deps, ACME, 2, next)).toEqual({ outcome: 'saved', writtenAt: 3 });
+    expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: null }, next, 'button')).toEqual({ outcome: 'saved', writtenAt: 3 });
     expect(recordIn(idb).cv).toEqual(next);
     expect(recordIn(idb).cv).toMatchObject({ revision: 1, bankVersionAt: LATER });
     expect(savedCvState(recordIn(idb), grown(), TITLE)).toMatchObject({ kind: 'ok', same: true, offer: null });
@@ -428,10 +428,10 @@ describe('a click, through storage', () => {
     const idb = setUp();
     const { deps } = await tab();
     const first = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT);
-    await saveCvThrough(deps, ACME, 1, first);
+    await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, first, 'button');
     // The card still holds the copy it read before: writtenAt 1, no version.
     const late = versionForClick('save', record(), proposalBank(), TITLE, LATER);
-    const result = await saveCvThrough(deps, ACME, 1, late);
+    const result = await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, late, 'button');
     expect(result).toEqual({ outcome: 'stale' });
     if (result.outcome !== 'saved') expect(refusalOf(result)).toBe('stale');
     expect(recordIn(idb)).toEqual({ ...record(), cv: first, writtenAt: 2 });
@@ -443,7 +443,7 @@ describe('a click, through storage', () => {
     const version = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT);
     const bank = proposalBank();
     seen.data = { ...seen.data, bank: { ...bank, facts: bank.facts.filter((held) => held.id !== 'f_acme-checkout') } };
-    const result = await saveCvThrough(deps, ACME, 1, version);
+    const result = await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version, 'button');
     expect(result).toMatchObject({ outcome: 'refused', why: 'bank' });
     if (result.outcome !== 'saved') expect(refusalOf(result)).toBe('refusedBank');
     expect(Object.hasOwn(recordIn(idb), 'cv')).toBe(false);

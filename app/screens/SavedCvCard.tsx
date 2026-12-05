@@ -10,13 +10,22 @@
 // saved is worked out again in the step that saves, from the newest record
 // and bank. A Replace asks first, and an answer given for one copy of the
 // record never writes over another: a record that moved is asked about again.
+//
+// Edit mode (E2b1, FR-14.11, FR-16.3, FR-16.5): each change is made by
+// editToSave in the step that saves, from the newest record and bank, and saved
+// at once as an 'edit'; Undo (an 'undo', only while the record is still at the
+// edit's own write: undoToSave) shows in the card for 10 seconds. One change at
+// a time; no button is ever disabled; Replace is offered only outside edit mode.
 
-import { Check, TriangleAlert } from 'lucide-react';
+import { Check, Pencil, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CvEditLists, cvEditSlots, editIds, type FocusAfter } from '@/components/CvEditor';
 import { CvSections } from '@/components/CvSections';
+import { UndoToast } from '@/components/UndoToast';
 import { StrengthMark } from '@/components/StrengthMark';
 import { Banner, Button, Card, Reason } from '@/components/ui';
 import { askConfirm, askThenAct } from '../confirm';
+import { doneSentence, editSentence, editToSave, entryKey, offers, outcomeOfSave, readOf, undoToSave, type CvEdit, type UndoTicket } from '../cv-edit-screen';
 import { refusalOf, savedCvState, versionForClick } from '../cv-save';
 import { dayOfTime } from '../format';
 import { useApp } from '../state';
@@ -26,6 +35,7 @@ import { strings } from '../strings';
 const t = strings.applications;
 const p = t.proposal;
 const s = t.savedCv;
+const e = s.edit;
 
 export function SavedCvCard({
   record,
@@ -69,9 +79,11 @@ export function SavedCvCard({
       refuse(s.changed);
       return false;
     }
-    const result = await actions.saveCv(now.record.folder, now.record.writtenAt, version);
+    const result = await actions.saveCv(now.record.folder, readOf(now.record), version, 'button');
     if (result.outcome === 'saved') {
       onRecord({ ...now.record, cv: version, writtenAt: result.writtenAt });
+      // A Replace ends any Undo: it was for the version that is gone.
+      setTicket(null);
       setProblem(null);
       const text = offer === 'save' ? (savingOff ? s.savedForNow : s.saved) : savingOff ? s.replacedForNow : s.replaced;
       setDone((current) => ({ text, count: (current?.count ?? 0) + 1 }));
@@ -126,6 +138,88 @@ export function SavedCvCard({
       if (outcome === 'too-often') refuse(strings.confirm.tooOften);
     });
 
+  // --- Edit mode ---
+  const [editing, setEditing] = useState(false);
+  const [ticket, setTicket] = useState<{ ticket: UndoTicket; text: string; count: number; focusUndo: boolean; returnTo: string } | null>(null);
+  const [focusAfter, setFocusAfter] = useState<FocusAfter | null>(null);
+  const ids = editIds(id);
+  const allowed = useMemo(() => {
+    const cv = editing && bank ? readOf(record).cv : null;
+    return cv && bank ? offers(cv, bank) : null;
+  }, [editing, record, bank]);
+
+  // The focus an edit asked for, once the record it saved is drawn: the target, else its fallback.
+  useEffect(() => {
+    if (!focusAfter) return;
+    const target = document.getElementById(focusAfter.id) ?? (focusAfter.fallback ? document.getElementById(focusAfter.fallback) : null);
+    target?.focus();
+    setFocusAfter(null);
+  }, [focusAfter, record]);
+
+  /** Where the focus goes when the Undo row is closed by hand: the part the edit changed, or its section. */
+  const returnOf = (edit: CvEdit, now: { bank: typeof bank }): string => {
+    switch (edit.edit) {
+      case 'hideLine':
+      case 'swapLine':
+      case 'oneLineOnly':
+        return ids.entry(entryKey(edit.at));
+      case 'moveLine':
+        return ids.entry(entryKey(edit.at));
+      case 'takeOff':
+      case 'moveProject':
+        return ids.section(edit.at.entry === 'role' ? 'experience' : 'projects');
+      case 'putOn':
+        return ids.section('experience');
+      case 'showFact':
+        return ids.section(now.bank?.projects.some((project) => project.id === now.bank?.facts.find((fact) => fact.id === edit.factId)?.parent) ? 'projects' : 'experience');
+    }
+  };
+
+  const press = (edit: CvEdit, focus: FocusAfter | 'undo') =>
+    void run(async () => {
+      const now = latest.current;
+      const read = readOf(now.record);
+      const made = editToSave(read, now.bank, now.record.brief, edit, new Date().toISOString());
+      if (made.kind === 'refused') return refuse(editSentence(made.code));
+      const result = await actions.saveCv(now.record.folder, read, made.cv, 'edit');
+      if (result.outcome !== 'saved') {
+        if (result.outcome === 'stale') onReload();
+        return refuse(editSentence(outcomeOfSave(result)));
+      }
+      onRecord({ ...now.record, cv: made.cv, writtenAt: result.writtenAt });
+      setProblem(null);
+      setDone(null);
+      // A newer edit takes the Undo row: the one before can no longer be undone.
+      setTicket((current) => ({
+        ticket: { folder: now.record.folder, before: made.before, madeAt: result.writtenAt },
+        text: doneSentence(edit.edit),
+        count: (current?.count ?? 0) + 1,
+        focusUndo: focus === 'undo',
+        returnTo: returnOf(edit, now),
+      }));
+      if (focus !== 'undo') setFocusAfter(focus);
+    });
+
+  const undo = () =>
+    void run(async () => {
+      const held = ticket;
+      if (!held) return;
+      const now = latest.current;
+      const toSave = undoToSave(held.ticket, now.record);
+      setTicket(null);
+      // The row that held the focus is gone, whatever comes of the Undo: the card's title takes it.
+      setFocusAfter({ id: `${id}-title` });
+      if (!toSave) return refuse(e.undoChanged);
+      const result = await actions.saveCv(now.record.folder, toSave.read, toSave.cv, 'undo');
+      if (result.outcome !== 'saved') {
+        if (result.outcome === 'stale') onReload();
+        return refuse(editSentence(outcomeOfSave(result)));
+      }
+      onRecord({ ...now.record, cv: toSave.cv, writtenAt: result.writtenAt });
+      setProblem(null);
+      setDone((current) => ({ text: e.undone, count: (current?.count ?? 0) + 1 }));
+    });
+
   const view = state.kind === 'ok' ? state.view : null;
   return (
     <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
@@ -174,7 +268,42 @@ export function SavedCvCard({
               {s.problems(view.problems)}
             </Banner>
           )}
-          <CvSections cv={view.cv} words={s} />
+          <div className="flex flex-wrap items-center gap-3">
+            {editing ? (
+              <Button
+                icon={Check}
+                onClick={() => {
+                  setEditing(false);
+                  setTicket(null);
+                }}
+              >
+                {e.close}
+              </Button>
+            ) : (
+              <Button icon={Pencil} onClick={() => setEditing(true)}>
+                {e.open}
+              </Button>
+            )}
+          </div>
+          {editing && ticket && (
+            <UndoToast
+              key={ticket.count}
+              placement="inline"
+              focusUndo={ticket.focusUndo}
+              message={ticket.text}
+              undoLabel={e.undo}
+              dismissLabel={e.dismiss}
+              onUndo={undo}
+              onClose={() => setTicket(null)}
+              onDismiss={() => {
+                const back = ticket.returnTo;
+                setTicket(null);
+                setFocusAfter({ id: back, fallback: `${id}-title` });
+              }}
+            />
+          )}
+          <CvSections cv={view.cv} words={s} edit={editing && allowed ? cvEditSlots(view, allowed, id, press) : undefined} />
+          {editing && allowed && <CvEditLists view={view} allowed={allowed} base={id} press={press} />}
           {state.beyond.length > 0 && <p className="max-w-[68ch] type-small">{s.beyond(state.beyond.map((kind) => s.beyondKinds[kind]))}</p>}
           {state.same !== null && <p className="max-w-[68ch] type-small">{state.same ? s.same : s.different}</p>}
         </>
@@ -186,7 +315,7 @@ export function SavedCvCard({
           </Button>
         </div>
       )}
-      {state.kind === 'ok' && state.offer === 'replace' && (
+      {state.kind === 'ok' && state.offer === 'replace' && !editing && (
         <div className="flex flex-wrap items-center gap-3">
           <Button onClick={(event) => void replace(event.currentTarget)}>{s.replace}</Button>
         </div>
