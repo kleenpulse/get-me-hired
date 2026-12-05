@@ -287,7 +287,7 @@ describe('what the Saved CV card shows and offers (savedCvState)', () => {
     const typed = saved({ summary: { from: saved().summary.from, text: 'Words I typed in the file myself.' } });
     for (const bank of [grown(), proposalBank()]) {
       expect(ok(savedCvState(record({ cv: typed }), bank, TITLE))).toMatchObject({ beyond: ['summary'], same: null, offer: null });
-      expect(versionForClick('replace', record({ cv: typed }), bank, TITLE, LATER)).toBeNull();
+      expect(versionForClick('replace', record({ cv: typed }), bank, TITLE, LATER)?.cv ?? null).toBeNull();
     }
   });
 
@@ -297,9 +297,9 @@ describe('what the Saved CV card shows and offers (savedCvState)', () => {
     }
   });
 
-  it('gives no version out: the proposal it compares with never leaves it', () => {
+  it('gives no version out: the proposal and the master it compares with never leave it', () => {
     const state = savedCvState(record({ cv: saved() }), grown(), TITLE);
-    expect(Object.keys(state).sort()).toEqual(['beyond', 'kind', 'offer', 'revision', 'same', 'view']);
+    expect(Object.keys(state).sort()).toEqual(['beyond', 'kind', 'master', 'offer', 'revision', 'same', 'view']);
     expect(JSON.stringify(state)).not.toMatch(/bankVersionAt|"template"|"waivers"/);
   });
 
@@ -312,20 +312,20 @@ describe('what the Saved CV card shows and offers (savedCvState)', () => {
 
 describe('the version a click saves (versionForClick)', () => {
   it('Save: only over no version, with the click’s time', () => {
-    expect(versionForClick('save', record(), proposalBank(), TITLE, LATER)).toEqual({ ...saved(), bankVersionAt: LATER });
+    expect(versionForClick('save', record(), proposalBank(), TITLE, LATER)?.cv ?? null).toEqual({ ...saved(), bankVersionAt: LATER });
     // From the record's own post and brief, and the title given.
     const other = record({ brief: undefined, posting: { ...record().posting, text: 'We use TS and React.js every day.' } });
-    expect(versionForClick('save', other, proposalBank(), 'Product Engineer', LATER)).toEqual(
+    expect(versionForClick('save', other, proposalBank(), 'Product Engineer', LATER)?.cv ?? null).toEqual(
       versionToSave(source({ brief: undefined, post: 'We use TS and React.js every day.', title: 'Product Engineer' }), LATER),
     );
-    expect(versionForClick('save', other, proposalBank(), 'Product Engineer', LATER)).toMatchObject({ headline: 'Product engineer', skills: expect.arrayContaining([{ name: 'TypeScript', shownAs: 'TS' }]) });
-    expect(versionForClick('save', record({ cv: saved() }), grown(), TITLE, LATER)).toBeNull();
-    expect(versionForClick('save', record({ cv: { revision: 'two' } }), proposalBank(), TITLE, LATER)).toBeNull();
-    expect(versionForClick('save', record(), null, TITLE, LATER)).toBeNull();
+    expect(versionForClick('save', other, proposalBank(), 'Product Engineer', LATER)?.cv ?? null).toMatchObject({ headline: 'Product engineer', skills: expect.arrayContaining([{ name: 'TypeScript', shownAs: 'TS' }]) });
+    expect(versionForClick('save', record({ cv: saved() }), grown(), TITLE, LATER)?.cv ?? null).toBeNull();
+    expect(versionForClick('save', record({ cv: { revision: 'two' } }), proposalBank(), TITLE, LATER)?.cv ?? null).toBeNull();
+    expect(versionForClick('save', record(), null, TITLE, LATER)?.cv ?? null).toBeNull();
   });
 
   it('Replace: only over a version the button made that differs, keeping its revision', () => {
-    const version = versionForClick('replace', record({ cv: saved({ revision: 3 }) }), grown(), TITLE, LATER);
+    const version = versionForClick('replace', record({ cv: saved({ revision: 3 }) }), grown(), TITLE, LATER)?.cv ?? null;
     expect(version).toEqual(versionToSave(source({ bank: grown() }), LATER, { revision: 3 }));
     expect(version).toMatchObject({ revision: 3, bankVersionAt: LATER, template: 'none' });
     expect(cvCheck(grown(), version)).toEqual({ kind: 'ok' });
@@ -340,7 +340,7 @@ describe('the version a click saves (versionForClick)', () => {
       ['the version holds what the button can’t make', record({ cv: own }), grown()],
       ['there is nothing to propose', record({ cv: saved() }), null],
     ];
-    for (const [name, held, bank] of NOT_OFFERED) expect(versionForClick('replace', held, bank, TITLE, LATER), name).toBeNull();
+    for (const [name, held, bank] of NOT_OFFERED) expect(versionForClick('replace', held, bank, TITLE, LATER)?.cv ?? null, name).toBeNull();
   });
 });
 
@@ -401,7 +401,7 @@ describe('a click, through storage', () => {
   it('Save stores the version, the card then reads it as the same, and the data is stamped 7', async () => {
     const idb = setUp();
     const { deps } = await tab();
-    const version = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT);
+    const version = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT)?.cv ?? null;
     expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version, 'button')).toEqual({ outcome: 'saved', writtenAt: 2 });
     expect(recordIn(idb)).toEqual({ ...record(), cv: version, writtenAt: 2 });
     expect(storedCv(recordIn(idb))).toEqual({ kind: 'ok', cv: version, unknown: [] });
@@ -414,9 +414,9 @@ describe('a click, through storage', () => {
   it('Replace writes the new proposal over it at the same revision', async () => {
     const idb = setUp();
     const { deps, seen } = await tab();
-    await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT), 'button');
+    await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT)?.cv ?? null, 'button');
     seen.data = { ...seen.data, bank: grown() };
-    const next = versionForClick('replace', recordIn(idb), grown(), TITLE, LATER);
+    const next = versionForClick('replace', recordIn(idb), grown(), TITLE, LATER)?.cv ?? null;
     expect(next).not.toBeNull();
     expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: null }, next, 'button')).toEqual({ outcome: 'saved', writtenAt: 3 });
     expect(recordIn(idb).cv).toEqual(next);
@@ -427,10 +427,10 @@ describe('a click, through storage', () => {
   it('a click on a copy of the record that has moved writes nothing, and is told to read again', async () => {
     const idb = setUp();
     const { deps } = await tab();
-    const first = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT);
+    const first = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT)?.cv ?? null;
     await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, first, 'button');
     // The card still holds the copy it read before: writtenAt 1, no version.
-    const late = versionForClick('save', record(), proposalBank(), TITLE, LATER);
+    const late = versionForClick('save', record(), proposalBank(), TITLE, LATER)?.cv ?? null;
     const result = await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, late, 'button');
     expect(result).toEqual({ outcome: 'stale' });
     if (result.outcome !== 'saved') expect(refusalOf(result)).toBe('stale');
@@ -440,7 +440,7 @@ describe('a click, through storage', () => {
   it('a bank that changed between the click and the save refuses it, with the bank as the cause', async () => {
     const idb = setUp();
     const { deps, seen } = await tab();
-    const version = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT);
+    const version = versionForClick('save', recordIn(idb), proposalBank(), TITLE, AT)?.cv ?? null;
     const bank = proposalBank();
     seen.data = { ...seen.data, bank: { ...bank, facts: bank.facts.filter((held) => held.id !== 'f_acme-checkout') } };
     const result = await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version, 'button');

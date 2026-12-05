@@ -1491,17 +1491,51 @@ export const strings = {
       save: 'Save this proposed CV',
       saved: 'Saved.',
       savedForNow: 'Kept for this visit. Saving is off, so it is lost when you close this tab.',
-      replaced: 'Replaced with the proposal.',
-      replacedForNow: 'Replaced for this visit. Saving is off, so it is lost when you close this tab.',
       // The date is when the fact bank was read to make the version, which is all the file says.
       made: (date: string) => `Made from your fact bank on ${date}.`,
       same: 'The proposal above makes the same CV as this one.',
       different: 'The proposal above is different from this saved CV.',
-      replace: 'Replace with the proposal…',
-      replaceTitle: 'Replace your saved CV?',
-      replaceBody: (date: string) => `The saved CV made on ${date} will be replaced by the proposal as it is now. This can’t be undone.`,
-      replaceConfirm: 'Replace',
-      replaceKeep: 'Keep it',
+      /**
+       * Start again from the proposal, and Back to the master CV (FR-14.11, FR-16.3): each saves over the CV after
+       * a confirm, with Undo for 10 seconds, so the confirm is not the "can't be undone" one (the owner's choice
+       * of 2026-12-05). When saving is off they say what the hand edits say: the app's banner already says it.
+       */
+      startAgain: 'Start again from the proposal…',
+      startAgainTitle: 'Start again from the proposal?',
+      startAgainBody: (date: string, changes: string) =>
+        `Your saved CV, made on ${date}, is replaced by the proposal as it is now. ${changes} You can undo it for 10 seconds after.`,
+      startAgainConfirm: 'Start again',
+      startedAgain: 'Started again from the proposal.',
+      toMaster: 'Back to the master CV…',
+      toMasterTitle: 'Go back to your master CV?',
+      toMasterBody: (now: string, changes: string) =>
+        `Your master CV holds every fact a CV may use. Now: ${now}. ${changes} You can undo it for 10 seconds after.`,
+      toMasterConfirm: 'Go back',
+      toMasterDone: 'Back to your master CV.',
+      keepMine: 'Keep my CV',
+      /**
+       * What one of those two changes, named by kind (cvDifferences). Lines are counted both ways, each said only
+       * when above zero, and those taken off from sections not on this CV are said apart (the owner's choice of
+       * 2026-12-05). Never empty: a confirm is asked only when something differs.
+       */
+      differences: (d: { headline: boolean; summary: boolean; sections: boolean; skills: boolean; order: boolean; entries: number; linesOff: number; linesOn: number; offCvLines: number }) => {
+        const kinds = [
+          d.headline ? 'the headline' : '',
+          d.summary ? 'the summary' : '',
+          d.sections ? 'the sections' : '',
+          d.entries > 0 ? plural(d.entries, 'role or project', 'roles or projects') : '',
+          d.order ? 'the order' : '',
+          d.skills ? 'the skills' : '',
+        ].filter(Boolean);
+        const offCv = d.offCvLines === 0 ? '' : d.linesOff === 1 ? ' (in a section not on this CV)' : ` (${d.offCvLines} of them in sections not on this CV)`;
+        const lines =
+          d.linesOff > 0
+            ? `${plural(d.linesOff, 'line', 'lines')} taken off${offCv}${d.linesOn > 0 ? `, ${d.linesOn} put on` : ''}.`
+            : d.linesOn > 0
+              ? `${plural(d.linesOn, 'line', 'lines')} put on.`
+              : '';
+        return [kinds.length > 0 ? `This changes ${listWords(kinds)}.` : '', lines].filter(Boolean).join(' ');
+      },
       problems: (count: number) =>
         `${plural(count, 'thing', 'things')} in this saved CV ${count === 1 ? 'doesn’t' : 'don’t'} fit your fact bank as it is now. Check it before you use it.`,
       cantShow: (count: number) =>

@@ -252,7 +252,7 @@ interface Actions {
   saveBrief: (folder: string, readAt: number, brief: Brief) => Promise<{ outcome: RecordOutcome; writtenAt: number }>;
   /**
    * Sets an application's CV version, or clears it with null (FR-14.1, FRD D24), over the copy of its record
-   * read (`read`, from readOf in cv-edit-screen.ts). A version is checked first, against the bank in the newest
+   * read (`read`, from readOf in cv-save.ts). A version is checked first, against the bank in the newest
    * data, by the rule `kind` gives (cv-store.ts): one that fails is refused with why, and the record is not written. The version goes into the record
    * in the data's transaction, where storage keeps its list of such records. The Saved CV card calls it (SavedCvCard.tsx).
    */

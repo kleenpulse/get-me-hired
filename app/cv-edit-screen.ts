@@ -1,7 +1,8 @@
 // Editing a saved CV by hand on the Saved CV card (FR-14.4, FR-14.5, FR-14.11, FR-16.3, FR-16.5, FRD D24): the
 // plain parts, with no React and no storage, so every case can be tested.
 //
-// - readOf is the one maker of a RecordRead: a record's writtenAt and the version it held then.
+// - readOf (cv-save.ts, passed on here) is the one maker of a RecordRead: a record's writtenAt and the version it
+//   held then.
 // - runChange is the one way an edit is run here: the edit, then the no-op test (an edit that makes the same CV
 //   is refused as `moved`). editToSave and every dry run in offers go through it, so a control is offered exactly
 //   when the save would take it against the same version and bank (FIX 1 on E2b2's plan).
@@ -45,18 +46,15 @@ import {
   type Way,
 } from '@/core/cv-edit';
 import { skillFacts } from '@/core/skills-gap';
-import { sameChoices } from './cv-save';
+import { readOf, sameChoices } from './cv-save';
 import { storedCv, type CvSaved, type RecordRead } from './cv-store';
 import type { ApplicationRecord } from './storage';
 import { strings } from './strings';
 
 type BriefPart = Pick<Brief, 'requirements' | 'evidence'>;
 
-/** One read of a record: its writtenAt and the version it held then (null: none, or one this app can't read). */
-export function readOf(record: Pick<ApplicationRecord, 'cv' | 'writtenAt'>): RecordRead {
-  const stored = storedCv(record);
-  return { writtenAt: record.writtenAt, cv: stored.kind === 'ok' ? stored.cv : null };
-}
+// readOf lives in cv-save.ts, beside versionForClick, which reads a record the same way.
+export { readOf };
 
 /** One edit the card offers, with what it is addressed by. */
 export type CvEdit =
