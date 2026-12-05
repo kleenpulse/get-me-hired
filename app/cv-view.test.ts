@@ -20,11 +20,15 @@ const made = (brief: Brief | undefined, bank: Bank = proposalBank()): CvVersion 
 const linesOf = (cv: DrawnCv): DrawnLine[] => [...cv.roles, ...cv.projects].flatMap((entry) => entry.lines);
 const lineSaying = (view: VersionView, factId: string): DrawnLine | undefined => linesOf(view.cv).find((line) => line.text === `Did a thing (${factId}).`);
 const marksOf = (line: DrawnLine | undefined) => (line?.links ?? []).map((link) => [link.requirementId, link.mark]);
-/** A drawn CV without the list keys and the proposal's own "why": what a reader sees. */
+/**
+ * A drawn CV without the list keys and the proposal's own "why": what a reader sees. Of a skill's proof, only
+ * whether the card says it has no fact a CV may use.
+ */
 const seen = (cv: DrawnCv) => {
   const lines = (held: readonly DrawnLine[]) => held.map(({ text, words, links }) => ({ text, words, links }));
   return {
     ...cv,
+    skills: cv.skills.map(({ name, shownAs, proof }) => ({ name, shownAs, noProof: proof?.facts === 0 })),
     roles: cv.roles.map(({ key: _key, lines: held, ...role }) => ({ ...role, lines: lines(held) })),
     projects: cv.projects.map(({ key: _key, lines: held, ...project }) => ({ ...project, lines: lines(held) })),
   };
@@ -56,7 +60,7 @@ describe('a version the button saved, drawn again', () => {
 
   it('holds no word of soundness: only what is drawn, the time, a count of problems and the counts', () => {
     const view = versionView(made(undefined), proposalBank(), undefined);
-    expect(Object.keys(view).sort()).toEqual(['counts', 'cv', 'madeAt', 'problems']);
+    expect(Object.keys(view).sort()).toEqual(['changes', 'counts', 'cv', 'madeAt', 'offCv', 'problems']);
     expect(JSON.stringify(view)).not.toMatch(/sound|checked|valid|"ok"|safe/i);
   });
 });
@@ -243,14 +247,182 @@ describe('what the view leaves alone', () => {
       { name: 'TypeScript', shownAs: 'TypeScript' },
     ];
     const view = versionView({ ...made(undefined), skills }, proposalBank(), undefined);
-    expect(view.cv.skills).toEqual(skills);
+    expect(view.cv.skills.map(({ name, shownAs }) => ({ name, shownAs }))).toEqual(skills);
     expect(view.counts.skills).toBe(2);
   });
 
   it('counts education and awards only for a version that has the section', () => {
     const cv = made(undefined);
-    expect(versionView(cv, proposalBank(), undefined).cv).toMatchObject({ education: 1, awards: 1 });
+    expect(versionView(cv, proposalBank(), undefined).cv.order.at(-1)).toEqual({ kind: 'fixed', education: 1, awards: 1 });
     const fewer: CvVersion = { ...cv, sections: cv.sections.filter((section) => section !== 'education' && section !== 'awards') };
-    expect(versionView(fewer, proposalBank(), undefined).cv).toMatchObject({ education: 0, awards: 0 });
+    expect(versionView(fewer, proposalBank(), undefined).cv.order.some((section) => section.kind === 'fixed')).toBe(false);
+  });
+});
+
+describe('the sections a card draws (E2a)', () => {
+  const kinds = (cv: DrawnCv) => cv.order.map((section) => (section.kind === 'fixed' ? `fixed:${section.education}/${section.awards}` : section.kind));
+
+  it('draws the sections in the version’s order, education and awards as one sentence when next to each other', () => {
+    const cv: CvVersion = { ...made(undefined), sections: ['skills', 'experience', 'summary', 'projects', 'awards', 'education'] };
+    expect(kinds(versionView(cv, proposalBank(), undefined).cv)).toEqual(['skills', 'experience', 'summary', 'projects', 'fixed:1/1']);
+  });
+
+  it('draws education and awards apart at their own places, each with today’s sentence', () => {
+    const cv: CvVersion = { ...made(undefined), sections: ['summary', 'education', 'experience', 'projects', 'skills', 'awards'] };
+    expect(kinds(versionView(cv, proposalBank(), undefined).cv)).toEqual(['summary', 'fixed:1/0', 'experience', 'projects', 'skills', 'fixed:0/1']);
+  });
+
+  it('draws a proposal as before: an empty summary and empty skills keep their slots, at their places', () => {
+    const noSummary = { ...proposalBank(), summaries: [] };
+    const proposal = proposalView({ bank: noSummary, brief: undefined, post: '', title: TITLE });
+    if (!proposal) throw new Error('expected a proposal');
+    expect(proposal.sections).not.toContain('summary');
+    expect(kinds(drawnProposal(proposal))).toEqual(['summary', 'experience', 'projects', 'skills', 'fixed:1/1']);
+    expect(drawnProposal(proposal).summary).toBeNull();
+
+    const noSkills: Bank = { ...proposalBank(), facts: proposalBank().facts.map((fact) => ({ ...fact, skills: [] })) };
+    const bare = proposalView({ bank: noSkills, brief: undefined, post: '', title: TITLE });
+    if (!bare) throw new Error('expected a proposal');
+    expect(bare.sections).not.toContain('skills');
+    expect(kinds(drawnProposal(bare))).toEqual(['summary', 'experience', 'projects', 'skills', 'fixed:1/1']);
+  });
+
+  it('puts an empty summary slot first in a proposal with projects first, as today', () => {
+    const bank = { ...proposalBank(), summaries: [] };
+    const brief = briefOf(['q1', 'must', ['f_tide-components'], 'backed'], ['q2', 'must', ['f_tide-docs'], 'backed']);
+    const proposal = proposalView({ bank, brief, post: '', title: TITLE });
+    if (!proposal) throw new Error('expected a proposal');
+    expect(kinds(drawnProposal(proposal))).toEqual(['summary', 'projects', 'experience', 'skills', 'fixed:1/1']);
+  });
+
+  it('draws a proposal from a bank with education and no award with today’s one sentence', () => {
+    const proposal = proposalView({ bank: { ...proposalBank(), awards: [] }, brief: undefined, post: '', title: TITLE });
+    if (!proposal) throw new Error('expected a proposal');
+    expect(kinds(drawnProposal(proposal)).at(-1)).toBe('fixed:1/0');
+  });
+
+  it('draws a listed summary with nothing in it as its "none" slot', () => {
+    const cv: CvVersion = { ...made(undefined), summary: { from: 'written', text: '' } };
+    const view = versionView(cv, proposalBank(), undefined);
+    expect(kinds(view.cv)[0]).toBe('summary');
+    expect(view.cv.summary).toBeNull();
+    expect(view.offCv).toEqual([]);
+  });
+
+  it('names a section the version doesn’t list that holds something, with its count, and draws none of it', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, sections: base.sections.filter((section) => section !== 'projects' && section !== 'summary') };
+    const view = versionView(cv, proposalBank(), undefined);
+    expect(view.offCv).toEqual([
+      { section: 'summary', count: 1 },
+      { section: 'projects', count: 3 },
+    ]);
+    expect(view.cv.projects).toEqual([]);
+    expect(view.cv.summary).toBeNull();
+    expect(kinds(view.cv)).toEqual(['experience', 'skills', 'fixed:1/1']);
+    expect(view.counts).toMatchObject({ projects: 0, lines: 5 });
+  });
+
+  it('counts a role in one line, and a role or project with no line that can be shown, as one line', () => {
+    const base = made(undefined);
+    const cv: CvVersion = {
+      ...base,
+      sections: base.sections.filter((section) => section !== 'experience' && section !== 'projects'),
+      roles: base.roles.map((role) => (role.id === 'r_old' ? { ...role, mode: 'line' as const, facts: [] } : role)),
+      projects: base.projects.map((project) => (project.id === 'p_lint' ? { ...project, facts: [] } : project)),
+    };
+    expect(versionView(cv, proposalBank(), undefined).offCv).toEqual([
+      { section: 'experience', count: 2 + 2 + 1 },
+      { section: 'projects', count: 2 + 1 },
+    ]);
+  });
+
+  it('counts a line that can’t be shown and a project the bank lost once, as such, also in a section not listed', () => {
+    const base = made(undefined);
+    const bank = proposalBank();
+    const cv: CvVersion = {
+      ...base,
+      sections: base.sections.filter((section) => section !== 'projects'),
+      projects: [...base.projects.map((project) => (project.id === 'p_tide' ? { ...project, facts: [...project.facts, { factIds: ['f_nobody'], backs: [] }] } : project)), { id: 'p_gone', facts: [] }],
+    };
+    const view = versionView(cv, bank, undefined);
+    expect(view.counts).toMatchObject({ cantShow: 1, gone: 1 });
+    expect(view.offCv).toEqual([{ section: 'projects', count: 3 }]);
+  });
+
+  it('splits the change count by the sections listed, and the parts add up to the master', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, sections: base.sections.filter((section) => section !== 'projects') };
+    const view = versionView(cv, proposalBank(), undefined);
+    const { masterLines, onPage, inOffSections, inText, leftOut } = view.changes;
+    expect(view.changes).toEqual({ masterLines: 8, onPage: 5, inOffSections: 3, inText: 0, leftOut: 0, moved: 0 });
+    expect(onPage + inOffSections + inText + leftOut).toBe(masterLines);
+    // On the page: the drawn lines that are master lines.
+    expect(onPage).toBe(linesOf(view.cv).length);
+  });
+
+  it('says what the bank holds for a skill: facts a CV may use, or those kept off CVs', () => {
+    const cv: CvVersion = {
+      ...made(undefined),
+      skills: [
+        { name: 'React', shownAs: 'React' },
+        { name: 'Figma', shownAs: 'Figma' },
+        { name: 'Kubernetes', shownAs: 'Kubernetes' },
+        { name: 'Rust', shownAs: 'Rust' },
+      ],
+    };
+    expect(versionView(cv, proposalBank(), undefined).cv.skills.map((skill) => [skill.name, skill.proof])).toEqual([
+      ['React', { facts: 2, notForCv: 0 }],
+      ['Figma', { facts: 0, notForCv: 0 }],
+      ['Kubernetes', { facts: 0, notForCv: 1 }],
+      ['Rust', undefined],
+    ]);
+  });
+});
+
+describe('what a section not listed, or listed and empty, draws and counts (E2a)', () => {
+  const kinds = (cv: DrawnCv) => cv.order.map((section) => (section.kind === 'fixed' ? `fixed:${section.education}/${section.awards}` : section.kind));
+
+  it('draws nothing for an empty experience, projects, education or awards section, listed or not', () => {
+    const base = made(undefined);
+    const bank = { ...proposalBank(), education: [] };
+    const cv: CvVersion = { ...base, projects: [], sections: ['summary', 'experience', 'skills', 'education', 'projects', 'awards'] };
+    const view = versionView(cv, bank, undefined);
+    // Education is listed but the bank holds none; projects are listed but hold none: awards stand alone.
+    expect(kinds(view.cv)).toEqual(['summary', 'experience', 'skills', 'fixed:0/1']);
+    expect(view.offCv).toEqual([]);
+  });
+
+  it('keeps education and awards apart when a section that draws nothing stands between them', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, projects: [], sections: ['summary', 'experience', 'skills', 'education', 'projects', 'awards'] };
+    expect(kinds(versionView(cv, proposalBank(), undefined).cv)).toEqual(['summary', 'experience', 'skills', 'fixed:1/0', 'fixed:0/1']);
+  });
+
+  it('gives a summary slot, and names nothing, for a summary not listed that gives no words', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, summary: { from: 's_gone', text: '' }, sections: base.sections.filter((section) => section !== 'summary') };
+    const view = versionView(cv, proposalBank(), undefined);
+    expect(kinds(view.cv)[0]).toBe('summary');
+    expect(view.cv.summary).toBeNull();
+    expect(view.offCv).toEqual([]);
+  });
+
+  it('draws no role and no skill from a section not listed', () => {
+    const base = made(undefined);
+    const cv: CvVersion = { ...base, sections: base.sections.filter((section) => section !== 'experience' && section !== 'skills') };
+    const view = versionView(cv, proposalBank(), undefined);
+    expect(view.cv.roles).toEqual([]);
+    expect(view.cv.skills).toEqual([]);
+    expect(view.counts).toMatchObject({ roles: 0, rolesFull: 0, skills: 0, lines: 3 });
+    expect(view.offCv.map((off) => off.section)).toEqual(['experience', 'skills']);
+  });
+
+  it('adds up when a reword holds master facts', () => {
+    const base = made(undefined);
+    const reword = { factIds: ['f_acme-checkout', 'f_acme-forms'], text: 'Built checkout and forms.', backs: [] };
+    const cv: CvVersion = { ...base, touch: 'reword', roles: base.roles.map((role) => (role.id === 'r_acme' ? { ...role, facts: [reword] } : role)) };
+    const changes = versionView(cv, proposalBank(), undefined).changes;
+    expect(changes).toEqual({ masterLines: 8, onPage: 6, inOffSections: 0, inText: 2, leftOut: 0, moved: 0 });
   });
 });

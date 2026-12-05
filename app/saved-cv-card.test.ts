@@ -124,3 +124,36 @@ describe('what a delete leaves alone', () => {
     expect(code('./erase.ts')).not.toMatch(/version|cv-store|cv-save|storedCv|\bcv\b/i);
   });
 });
+
+describe('the sections and the change count (E2a)', () => {
+  it('the Saved CV card says the change count, what the master is, and each section not on the CV', () => {
+    const card = code('./screens/SavedCvCard.tsx');
+    // Shown whenever the bank holds a fact a CV may use, on every saved CV.
+    expect(card).toContain('{view.changes.masterLines > 0 && (');
+    expect(card).toContain('s.changes(view.changes)');
+    expect(card).toContain('s.master');
+    expect(card).toContain("s.offCv(section === 'summary' ? p.summary : p.sections[section], section === 'summary' ? null : s.offCvCounts[section](count))");
+  });
+
+  it('the drawing walks the version’s order, keeps the "none" sentences, and reuses the Skills card’s proof words', () => {
+    const drawing = code('../components/CvSections.tsx');
+    expect(drawing).toContain('cv.order.map(');
+    expect(drawing).toContain('words.noSummary');
+    expect(drawing).toContain('words.noSkills');
+    expect(drawing).toContain('{skill.proof && skill.proof.facts === 0 && (');
+    expect(drawing).toContain('t.skills.noProof');
+    expect(drawing).toContain('t.skills.notForCv(');
+    expect(drawing).not.toMatch(/\bon[A-Z]\w*=/);
+  });
+
+  it('the count’s words add up, keep a reword apart from the user’s own words, and say "not on this CV", never "hidden"', () => {
+    const s = strings.applications.savedCv;
+    expect(s.changes({ masterLines: 22, onPage: 12, inOffSections: 3, inText: 2, leftOut: 5, moved: 2 })).toBe(
+      '12 of 22 master lines shown · 3 in sections not on this CV · 2 in reworded or typed lines · 5 left out · 2 moved',
+    );
+    expect(s.changes({ masterLines: 1, onPage: 1, inOffSections: 0, inText: 0, leftOut: 0, moved: 0 })).toBe('1 of 1 master line shown');
+    expect(s.offCv('Projects', s.offCvCounts.projects(3))).toBe('Not on this CV: Projects, 3 lines.');
+    expect(s.offCv('Summary', null)).toBe('Not on this CV: Summary.');
+    expect(JSON.stringify(Object.keys(s))).not.toMatch(/hidden/i);
+  });
+});

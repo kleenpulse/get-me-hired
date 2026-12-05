@@ -1454,7 +1454,7 @@ export const strings = {
       noHeadline: 'Your bank has no headline yet. Add one in the Bank, under CV parts.',
       summary: 'Summary',
       noSummary: 'Your bank has no summary a CV can use.',
-      sections: { experience: 'Experience', projects: 'Projects', skills: 'Skills' },
+      sections: { experience: 'Experience', projects: 'Projects', skills: 'Skills', education: 'Education', awards: 'Awards' },
       projectsFirst: 'Projects come first: their lines are linked to more musts than your roles’ lines.',
       role: (title: string, employer: string) => `${title}, ${employer}`,
       oneLine: 'One line: no fact picked for this job',
@@ -1503,6 +1503,30 @@ export const strings = {
         `${plural(count, 'line', 'lines')} can’t be shown: your fact bank no longer holds ${count === 1 ? 'its fact' : 'their facts'}, or keeps ${count === 1 ? 'it' : 'them'} off CVs.`,
       gone: (count: number) =>
         `${plural(count, 'role or project', 'roles or projects')} can’t be shown: your fact bank no longer holds ${count === 1 ? 'it' : 'them'}.`,
+      /**
+       * How far a saved CV is from the master CV (FR-14.10). The parts add up to the master's lines; each after the
+       * first is said only when above zero. "Reworded or typed" keeps a reword apart from the user's own words.
+       */
+      changes: (c: { masterLines: number; onPage: number; inOffSections: number; inText: number; leftOut: number; moved: number }) =>
+        [
+          `${c.onPage} of ${plural(c.masterLines, 'master line', 'master lines')} shown`,
+          c.inOffSections > 0 ? `${c.inOffSections} in sections not on this CV` : '',
+          c.inText > 0 ? `${c.inText} in reworded or typed lines` : '',
+          c.leftOut > 0 ? `${c.leftOut} left out` : '',
+          c.moved > 0 ? `${c.moved} moved` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      master: 'Your master CV holds every fact a CV may use.',
+      /** A section the saved CV doesn't list that holds something: no page prints it. */
+      offCv: (section: string, what: string | null) => `Not on this CV: ${section}${what ? `, ${what}` : ''}.`,
+      offCvCounts: {
+        experience: (count: number) => plural(count, 'line', 'lines'),
+        projects: (count: number) => plural(count, 'line', 'lines'),
+        skills: (count: number) => plural(count, 'skill', 'skills'),
+        education: (count: number) => plural(count, 'entry', 'entries'),
+        awards: (count: number) => plural(count, 'award', 'awards'),
+      },
       reworded: 'Reworded. Not checked.',
       own: 'Marked as your own words.',
       beyond: (kinds: readonly string[]) => `This saved CV holds things this app can’t make yet (${listWords(kinds)}), so it can’t be replaced here.`,

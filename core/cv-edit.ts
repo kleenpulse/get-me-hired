@@ -35,6 +35,7 @@ import {
   NO_TEMPLATE,
   rolesNewestFirst,
   SUMMARY_WRITTEN,
+  summaryWords,
   type CvLine,
   type CvProject,
   type CvRole,
@@ -126,8 +127,11 @@ const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.l
 const allLines = (cv: CvVersion) => [...cv.roles, ...cv.projects].flatMap((entry) => entry.facts);
 const onCv = (cv: CvVersion, factId: string) => allLines(cv).some((line) => line.factIds.includes(factId));
 
-/** The section put in at its place in DEFAULT_SECTIONS' order: right after the last section listed that comes before it there. */
-function withSection(sections: readonly CvSection[], section: CvSection): CvSection[] {
+/**
+ * The section put in at its place in DEFAULT_SECTIONS' order: right after the last section listed that comes before
+ * it there. The Saved CV card draws an empty summary or skills section at the same place (app/cv-view.ts).
+ */
+export function withSection(sections: readonly CvSection[], section: CvSection): CvSection[] {
   if (sections.includes(section)) return [...sections];
   const rank = DEFAULT_SECTIONS.indexOf(section);
   let after = -1;
@@ -305,11 +309,14 @@ export function setSummary(cv: CvVersion, bank: Bank, id: string | null): EditCv
   return finish(cv, { ...cv, summary: { from: id, text: '' }, sections: withSection(cv.sections, 'summary') }, bank);
 }
 
-/** Whether a section has anything to show. */
-function holdsContent(cv: CvVersion, bank: Bank, section: CvSection): boolean {
+/**
+ * Whether a section has anything to show. A summary has when it gives words: one the bank lost, or can't use on a
+ * CV, prints nothing (summaryWords).
+ */
+export function holdsContent(cv: CvVersion, bank: Bank, section: CvSection): boolean {
   switch (section) {
     case 'summary':
-      return cv.summary.from !== SUMMARY_WRITTEN || cv.summary.text.trim() !== '';
+      return (summaryWords(cv, bank)?.text.trim() ?? '') !== '';
     case 'experience':
       return cv.roles.length > 0;
     case 'projects':
@@ -430,6 +437,8 @@ export function masterVersion(bank: Bank, at: string): CvVersion | null {
 export interface ChangeCount {
   masterLines: number;
   shown: number;
+  /** `shown`, split by where the lines stand: under roles (Experience) and under projects (Projects). */
+  shownIn: { experience: number; projects: number };
   inText: number;
   hidden: number;
   moved: number;
@@ -466,7 +475,8 @@ export function changeCount(cv: CvVersion, bank: Bank): ChangeCount {
     });
 
   // A master fact is shown only under its own entry, so the order of the entries changes no count.
-  const entries = [...cv.roles, ...cv.projects];
+  const entries = [...cv.roles.map((entry) => ({ entry, section: 'experience' as const })), ...cv.projects.map((entry) => ({ entry, section: 'projects' as const }))];
+  const shownIn = { experience: 0, projects: 0 };
 
   const shown = new Set<string>();
   const inTextFacts = new Set<string>();
@@ -475,7 +485,7 @@ export function changeCount(cv: CvVersion, bank: Bank): ChangeCount {
   let other = 0;
   let moved = 0;
   let cvLines = 0;
-  for (const entry of entries) {
+  for (const { entry, section } of entries) {
     const runs: number[] = [];
     for (const line of entry.facts) {
       cvLines += 1;
@@ -496,11 +506,12 @@ export function changeCount(cv: CvVersion, bank: Bank): ChangeCount {
         continue;
       }
       shown.add(id);
+      shownIn[section] += 1;
       runs.push(place.at);
     }
     moved += runs.length - longestRun(runs);
   }
   const masterLines = places.size;
   const inText = [...inTextFacts].filter((id) => places.has(id) && !shown.has(id)).length;
-  return { masterLines, shown: shown.size, inText, hidden: masterLines - shown.size - inText, moved, cvLines, reworded, ownWords, other };
+  return { masterLines, shown: shown.size, shownIn, inText, hidden: masterLines - shown.size - inText, moved, cvLines, reworded, ownWords, other };
 }

@@ -14,11 +14,22 @@
 //   not built), so a reword is given as a reword for the card to say so.
 // - What can't be shown is counted and said, never dropped quietly: a line
 //   whose fact the bank no longer holds, a role or project that is gone.
+//
+// The card draws the sections the version lists, in its order (drawnOrder). A
+// section is one of three things:
+// - listed: drawn at its place in `sections`;
+// - not listed and holding something: not drawn, and named with its count
+//   (`offCv`), so nothing a Replace takes is unseen (D24);
+// - not listed and holding nothing: an empty summary or skills section keeps
+//   its "none" sentence at its default place, as both cards drew it before
+//   versions could hide a section; the others draw nothing.
 
 import { emptyBank, type Bank } from '@/core/bank';
 import { resolveEvidence, type Brief } from '@/core/brief';
-import { cvProblems, lineWords, summaryWords, type CvLine, type CvVersion, type LineWords } from '@/core/cv';
+import { cvProblems, lineWords, summaryWords, type CvLine, type CvSection, type CvVersion, type LineWords } from '@/core/cv';
+import { changeCount, DEFAULT_SECTIONS, holdsContent, withSection } from '@/core/cv-edit';
 import type { PickWhy } from '@/core/cv-propose';
+import { skillFacts } from '@/core/skills-gap';
 import type { LinkView, ProposalView } from './proposal-view';
 
 type BriefPart = Pick<Brief, 'requirements' | 'evidence'>;
@@ -53,6 +64,24 @@ export interface DrawnProject {
   lines: DrawnLine[];
 }
 
+export interface DrawnSkill {
+  name: string;
+  shownAs: string;
+  /**
+   * What the bank holds for the skill (skillFacts): the facts a CV may use, and those marked "not for CVs". Given
+   * on a saved CV only: a proposal never holds a skill with no fact a CV may use. None when the bank no longer
+   * holds the skill (a problem the card counts).
+   */
+  proof?: { facts: number; notForCv: number };
+}
+
+/**
+ * One section as a card draws it, in the version's order. A summary or skills section is always drawn, with its
+ * "none" sentence when empty. `fixed` is education or awards, or both when the version lists them next to each
+ * other: printed as the bank holds them.
+ */
+export type DrawnSection = { kind: 'summary' | 'experience' | 'projects' | 'skills' } | { kind: 'fixed'; education: number; awards: number };
+
 /** A CV as the Proposed CV card and the Saved CV card both draw it. */
 export interface DrawnCv {
   headline: string;
@@ -61,18 +90,67 @@ export interface DrawnCv {
   summaryOwn: boolean;
   roles: DrawnRole[];
   projects: DrawnProject[];
+  /** Projects are drawn above experience: the card says so, with its own reason. */
   projectsFirst: boolean;
-  skills: { name: string; shownAs: string }[];
-  education: number;
-  awards: number;
+  skills: DrawnSkill[];
+  order: DrawnSection[];
   /** No line has a link: lines then carry no "linked to no requirement" note. */
   noLinks: boolean;
 }
+
+/** What each section holds, as a card can draw it. */
+export interface Holds {
+  summary: boolean;
+  experience: boolean;
+  projects: boolean;
+  skills: boolean;
+  education: number;
+  awards: number;
+}
+
+/**
+ * The sections a card draws, in the version's order. "How I work" is never drawn: the bank has no words for it
+ * (§11.8). An experience or projects section with nothing in it draws nothing, and education or awards only when
+ * the bank holds an entry. When the version lists education and awards next to each other they are one sentence,
+ * as the Proposed CV card always drew them.
+ */
+export function drawnOrder(sections: readonly CvSection[], holds: Holds): DrawnSection[] {
+  let listed: CvSection[] = sections.filter((section) => section !== 'how-i-work');
+  for (const section of ['summary', 'skills'] as const) if (!listed.includes(section) && !holds[section]) listed = withSection(listed, section);
+  const out: DrawnSection[] = [];
+  listed.forEach((section, at) => {
+    if (section === 'education' || section === 'awards') {
+      const count = holds[section];
+      if (count === 0) return;
+      const last = out.at(-1);
+      const other = section === 'education' ? 'awards' : 'education';
+      if (last?.kind === 'fixed' && listed[at - 1] === other) last[section] = count;
+      else out.push({ kind: 'fixed', education: section === 'education' ? count : 0, awards: section === 'awards' ? count : 0 });
+      return;
+    }
+    if (section === 'how-i-work' || ((section === 'experience' || section === 'projects') && !holds[section])) return;
+    out.push({ kind: section });
+  });
+  return out;
+}
+
+const projectsAbove = (order: readonly DrawnSection[]) => {
+  const at = (kind: 'experience' | 'projects') => order.findIndex((section) => section.kind === kind);
+  return at('projects') !== -1 && at('experience') !== -1 && at('projects') < at('experience');
+};
 
 /** A proposal, as the shared drawing takes it. Every line of a proposal is the bank's own wording. */
 export function drawnProposal(view: ProposalView): DrawnCv {
   const lines = (held: ProposalView['roles'][number]['lines']): DrawnLine[] =>
     held.map((line) => ({ key: line.factId, text: line.text, words: 'master', why: line.why, links: line.links }));
+  const order = drawnOrder(view.sections, {
+    summary: view.summary !== null,
+    experience: view.roles.length > 0,
+    projects: view.projects.length > 0,
+    skills: view.skills.length > 0,
+    education: view.education,
+    awards: view.awards,
+  });
   return {
     headline: view.headline,
     summary: view.summary,
@@ -81,8 +159,7 @@ export function drawnProposal(view: ProposalView): DrawnCv {
     projects: view.projects.map(({ id, ...project }) => ({ ...project, key: id, lines: lines(project.lines) })),
     projectsFirst: view.projectsFirst,
     skills: view.skills,
-    education: view.education,
-    awards: view.awards,
+    order,
     noLinks: view.master,
   };
 }
@@ -108,6 +185,34 @@ export function linksInForce(brief: BriefPart | undefined, bank: Pick<Bank, 'fac
     );
 }
 
+/** A section the version doesn't list that holds something: not drawn, and named with its count. */
+export interface OffCv {
+  section: Exclude<CvSection, 'how-i-work'>;
+  /**
+   * Experience and projects: the lines that would print (a role in one line, or a role or project with no line
+   * that can be shown, is its own one line). Skills: the skills. Education and awards: the bank's entries. Summary: 1.
+   */
+  count: number;
+}
+
+/**
+ * How far the version is from the master CV (FR-14.10), as the card says it. E1's changeCount, with its `shown`
+ * split by the sections the version lists. `onPage + inOffSections + inText + leftOut = masterLines`.
+ */
+export interface DrawnChanges {
+  masterLines: number;
+  /** Master lines shown in a section the version lists. */
+  onPage: number;
+  /** Master lines shown in a section the version doesn't list: no page prints them. */
+  inOffSections: number;
+  /** Master facts held only by a reworded or typed line. */
+  inText: number;
+  /** Master facts on no line. */
+  leftOut: number;
+  /** Lines moved inside their own role or project. */
+  moved: number;
+}
+
 export interface VersionView {
   cv: DrawnCv;
   /** The version's own time: when the bank was read to make it (`bankVersionAt`). Not when it was saved here. */
@@ -117,6 +222,7 @@ export interface VersionView {
    * about the version: a reword's words are checked by nothing here.
    */
   problems: number;
+  /** Counts of what is drawn, and of what can't be shown wherever it is. */
   counts: {
     lines: number;
     rolesFull: number;
@@ -125,13 +231,16 @@ export interface VersionView {
     skills: number;
     /** Lines with at least one link the user has not judged. */
     undecided: number;
-    /** Lines that can't be shown: no words to print, or a fact the bank no longer holds or keeps off CVs. */
+    /** Lines that can't be shown, in any section: no words to print, or a fact the bank no longer holds or keeps off CVs. */
     cantShow: number;
-    /** Roles and projects the version names that the bank no longer holds, with every line under them. */
+    /** Roles and projects the version names that the bank no longer holds, with every line under them, in any section. */
     gone: number;
     /** Lines shown whose words are a reword: not checked. */
     rewords: number;
   };
+  /** The sections not listed that hold something, in DEFAULT_SECTIONS' order. */
+  offCv: OffCv[];
+  changes: DrawnChanges;
 }
 
 /**
@@ -172,35 +281,75 @@ export function versionView(cv: CvVersion, bank: Bank | null | undefined, brief:
     return [{ key: `${at}/${project.id}`, name: project.name, lines: drawn(`p${at}`, entry.facts) }];
   });
 
-  const lines = [...roles, ...projects].flatMap((entry) => entry.lines);
+  const bankSkills = new Map(held.skills.map((skill) => [skill.name, skill]));
+  const skills = cv.skills.map((skill): DrawnSkill => {
+    const inBank = bankSkills.get(skill.name);
+    if (!inBank) return { name: skill.name, shownAs: skill.shownAs };
+    const { facts, notForCv } = skillFacts(inBank, held);
+    return { name: skill.name, shownAs: skill.shownAs, proof: { facts, notForCv } };
+  });
+
   const summary = summaryWords(cv, held);
-  const at = (section: 'experience' | 'projects') => cv.sections.indexOf(section);
+  const holds: Holds = {
+    summary: holdsContent(cv, held, 'summary'),
+    experience: roles.length > 0,
+    projects: projects.length > 0,
+    skills: skills.length > 0,
+    education: held.education.length,
+    awards: held.awards.length,
+  };
+  const listed = (section: CvSection) => cv.sections.includes(section);
+  const order = drawnOrder(cv.sections, holds);
+  const drawnRoles = listed('experience') ? roles : [];
+  const drawnProjects = listed('projects') ? projects : [];
+  const drawnSkills = listed('skills') ? skills : [];
+  const drawnSummary = listed('summary') && summary && summary.text.trim() ? summary : null;
+
+  const printed = (entry: DrawnRole | DrawnProject) => ('mode' in entry && entry.mode === 'line' ? 1 : Math.max(1, entry.lines.length));
+  const offCount: Record<OffCv['section'], number> = {
+    summary: holds.summary ? 1 : 0,
+    experience: roles.reduce((sum, role) => sum + printed(role), 0),
+    projects: projects.reduce((sum, project) => sum + printed(project), 0),
+    skills: skills.length,
+    education: holds.education,
+    awards: holds.awards,
+  };
+  const offCv = (DEFAULT_SECTIONS as readonly CvSection[]).flatMap((section): OffCv[] => {
+    if (section === 'how-i-work' || listed(section)) return [];
+    const count = offCount[section];
+    return count > 0 ? [{ section, count }] : [];
+  });
+
+  const count = changeCount(cv, held);
+  const onPage = (listed('experience') ? count.shownIn.experience : 0) + (listed('projects') ? count.shownIn.projects : 0);
+
+  const lines = [...drawnRoles, ...drawnProjects].flatMap((entry) => entry.lines);
   return {
     cv: {
       headline: cv.headline,
-      summary: summary && summary.text.trim() ? summary.text : null,
-      summaryOwn: summary?.kind === 'written' && summary.text.trim() !== '',
-      roles,
-      projects,
-      projectsFirst: at('projects') !== -1 && at('experience') !== -1 && at('projects') < at('experience'),
-      skills: cv.skills.map((skill) => ({ name: skill.name, shownAs: skill.shownAs })),
-      // Education and awards print as the bank holds them, when the version has the section.
-      education: cv.sections.includes('education') ? held.education.length : 0,
-      awards: cv.sections.includes('awards') ? held.awards.length : 0,
+      summary: drawnSummary ? drawnSummary.text : null,
+      summaryOwn: drawnSummary?.kind === 'written',
+      roles: drawnRoles,
+      projects: drawnProjects,
+      projectsFirst: projectsAbove(order),
+      skills: drawnSkills,
+      order,
       noLinks: lines.every((line) => line.links.length === 0),
     },
     madeAt: cv.bankVersionAt,
     problems: cvProblems(cv, held).length,
     counts: {
       lines: lines.length,
-      rolesFull: roles.filter((role) => role.mode === 'full').length,
-      roles: roles.length,
-      projects: projects.length,
-      skills: cv.skills.length,
+      rolesFull: drawnRoles.filter((role) => role.mode === 'full').length,
+      roles: drawnRoles.length,
+      projects: drawnProjects.length,
+      skills: drawnSkills.length,
       undecided: lines.filter((line) => line.links.some((link) => link.mark === null)).length,
       cantShow,
       gone,
       rewords: lines.filter((line) => line.words === 'reword').length,
     },
+    offCv,
+    changes: { masterLines: count.masterLines, onPage, inOffSections: count.shown - onPage, inText: count.inText, leftOut: count.hidden, moved: count.moved },
   };
 }

@@ -101,37 +101,62 @@ export function CvSections({ cv, words }: { cv: DrawnCv; words: CvSectionWords }
     </div>
   );
 
+  const summary = (
+    <div key="summary" className="flex flex-col gap-1">
+      <h3 className={heading}>{p.summary}</h3>
+      {cv.summary ? <p className="max-w-[68ch] break-words type-body">{cv.summary}</p> : <p className="text-ink-2 type-small">{words.noSummary}</p>}
+      {cv.summary && cv.summaryOwn && <p className="text-ink-2 type-small">{s.own}</p>}
+    </div>
+  );
+  const skills = (
+    <div key="skills" className="flex flex-col gap-2">
+      <h3 id={`${id}-skills`} className={heading}>
+        {p.sections.skills}
+      </h3>
+      {cv.skills.length === 0 ? (
+        <p className="text-ink-2 type-small">{words.noSkills}</p>
+      ) : (
+        <ul aria-labelledby={`${id}-skills`} className="flex flex-wrap gap-2">
+          {cv.skills.map((skill, at) => (
+            // By place too: a saved CV from a file can name a skill twice.
+            <li key={`${at}/${skill.name}`} className="inline-flex min-h-7 flex-wrap items-center gap-x-1.5 rounded-pill bg-card px-3 py-1 type-small">
+              <span className="break-words">{skill.shownAs}</span>
+              {skill.shownAs !== skill.name && <span className="break-words text-ink-2">{p.inBank(skill.name)}</span>}
+              {/* The Skills card's own words: having no fact a CV may use is said, never drawn as a strength. */}
+              {skill.proof && skill.proof.facts === 0 && (
+                <span className="break-words text-ink-2">{skill.proof.notForCv > 0 ? t.skills.notForCv(skill.proof.notForCv) : t.skills.noProof}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-5 rounded-tile bg-background p-4">
       <div className="flex flex-col gap-1">
         <h3 className={heading}>{p.headline}</h3>
         {cv.headline ? <p className="break-words type-body">{cv.headline}</p> : <p className="text-ink-2 type-small">{words.noHeadline}</p>}
       </div>
-      <div className="flex flex-col gap-1">
-        <h3 className={heading}>{p.summary}</h3>
-        {cv.summary ? <p className="max-w-[68ch] break-words type-body">{cv.summary}</p> : <p className="text-ink-2 type-small">{words.noSummary}</p>}
-        {cv.summary && cv.summaryOwn && <p className="text-ink-2 type-small">{s.own}</p>}
-      </div>
-      {cv.projectsFirst ? [projects, experience] : [experience, projects]}
-      <div className="flex flex-col gap-2">
-        <h3 id={`${id}-skills`} className={heading}>
-          {p.sections.skills}
-        </h3>
-        {cv.skills.length === 0 ? (
-          <p className="text-ink-2 type-small">{words.noSkills}</p>
-        ) : (
-          <ul aria-labelledby={`${id}-skills`} className="flex flex-wrap gap-2">
-            {cv.skills.map((skill, at) => (
-              // By place too: a saved CV from a file can name a skill twice.
-              <li key={`${at}/${skill.name}`} className="inline-flex min-h-7 flex-wrap items-center gap-x-1.5 rounded-pill bg-card px-3 py-1 type-small">
-                <span className="break-words">{skill.shownAs}</span>
-                {skill.shownAs !== skill.name && <span className="break-words text-ink-2">{p.inBank(skill.name)}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      {cv.education + cv.awards > 0 && <p className="max-w-[68ch] text-ink-2 type-small">{p.fixed(cv.education, cv.awards)}</p>}
+      {cv.order.map((section, at) => {
+        switch (section.kind) {
+          case 'summary':
+            return summary;
+          case 'experience':
+            return experience;
+          case 'projects':
+            return projects;
+          case 'skills':
+            return skills;
+          default:
+            return (
+              <p key={`fixed/${at}`} className="max-w-[68ch] text-ink-2 type-small">
+                {p.fixed(section.education, section.awards)}
+              </p>
+            );
+        }
+      })}
     </div>
   );
 }

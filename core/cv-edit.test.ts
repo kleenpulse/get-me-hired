@@ -88,7 +88,7 @@ describe('the master CV (FRD §9.7)', () => {
 
 describe('the change count (FR-14.10)', () => {
   it('is all zeros but the shown lines on the master', () => {
-    expect(changeCount(master(), proposalBank())).toEqual({ masterLines: 8, shown: 8, inText: 0, hidden: 0, moved: 0, cvLines: 8, reworded: 0, ownWords: 0, other: 0 });
+    expect(changeCount(master(), proposalBank())).toEqual({ masterLines: 8, shown: 8, shownIn: { experience: 5, projects: 3 }, inText: 0, hidden: 0, moved: 0, cvLines: 8, reworded: 0, ownWords: 0, other: 0 });
   });
 
   it('counts a hidden line', () => {
@@ -141,7 +141,7 @@ describe('the change count (FR-14.10)', () => {
   it('never throws on a version with problems, or with no bank to read', () => {
     const cv = master();
     const empty: Bank = { ...proposalBank(), roles: [], projects: [], facts: [], skills: [], headlines: [], summaries: [] };
-    expect(changeCount(cv, empty)).toEqual({ masterLines: 0, shown: 0, inText: 0, hidden: 0, moved: 0, cvLines: 8, reworded: 0, ownWords: 0, other: 8 });
+    expect(changeCount(cv, empty)).toEqual({ masterLines: 0, shown: 0, shownIn: { experience: 0, projects: 0 }, inText: 0, hidden: 0, moved: 0, cvLines: 8, reworded: 0, ownWords: 0, other: 8 });
   });
 });
 
@@ -612,6 +612,7 @@ describe('the edits as a property, on seeded random runs from sound and broken v
           expect(read.kind === 'ok' && writeCv(read.cv)).toBe(writeCv(after));
           const count = changeCount(after, bank);
           expect(count.shown + count.inText + count.hidden).toBe(count.masterLines);
+          expect(count.shownIn.experience + count.shownIn.projects).toBe(count.shown);
           expect(count.shown + count.reworded + count.ownWords + count.other).toBe(count.cvLines);
           expect(count.hidden).toBeGreaterThanOrEqual(0);
           cv = deepFreeze(after);
@@ -620,4 +621,15 @@ describe('the edits as a property, on seeded random runs from sound and broken v
       // The run must have edited, or it proves nothing.
       expect(edits).toBeGreaterThan(200);
     });
+});
+
+describe('a summary that gives no words (E2a)', () => {
+  it('can’t be shown as a section: one the bank lost, or one it can’t use on a CV', () => {
+    const bank = proposalBank();
+    const cv = ok(hideSection(master(bank), bank, 'summary'));
+    expect(code(showSection(cv, bank, 'summary'))).toBe('ok');
+    expect(code(showSection(cv, { ...bank, summaries: [] }, 'summary'))).toBe('empty');
+    const unusable = { ...bank, summaries: [{ id: 's_main', text: 'Ships 99 things.', factIds: [] }] };
+    expect(code(showSection(cv, unusable, 'summary'))).toBe('empty');
+  });
 });
