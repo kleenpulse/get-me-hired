@@ -108,7 +108,7 @@ export function cvCheck(bank: Bank | null | undefined, cv: CvVersion | null, rul
 
 /**
  * One read of one record's version: its `writtenAt` and the version it held then (`cv` null when it held none,
- * or one this app can't read). Made only by `readOf` in cv-edit-screen.ts, never put together from two values.
+ * or one this app can't read). Made only by `readOf` in cv-save.ts, never put together from two values.
  */
 export interface RecordRead {
   writtenAt: number;

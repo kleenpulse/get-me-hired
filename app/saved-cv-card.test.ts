@@ -36,7 +36,9 @@ describe('the Proposed CV card stays read only', () => {
     expect(code('./cv-save.ts')).not.toMatch(/proposal-view|not kept/);
     // The proposal cv-save.ts only compares with carries a time that is no time, so it could never be saved.
     expect(source('./cv-save.ts')).toMatch(/^const ONLY_COMPARED = '';$/m);
-    expect(code('./cv-save.ts').match(/ONLY_COMPARED/g)).toHaveLength(2);
+    // Its definition, the proposal and the master savedCvState compares with, and the click differencesFor reads.
+    expect(code('./cv-save.ts').match(/ONLY_COMPARED/g)).toHaveLength(4);
+    expect(code('./cv-save.ts')).toContain('const made = versionForClick(offer, record, bank, title, ONLY_COMPARED);');
     expect(code('./screens/SavedCvCard.tsx')).not.toMatch(/proposal-view|proposalView|not kept/);
   });
 });
@@ -46,18 +48,19 @@ describe('the Saved CV card', () => {
 
   it('reads the record’s version only through cv-save.ts and cv-edit-screen.ts', () => {
     expect(card).not.toMatch(/storedCv|cv-store|core\/cv|proposeVersion|readCv|cvProblems|record\.cv\b/);
-    expect(card).toContain("import { refusalOf, savedCvState, versionForClick } from '../cv-save';");
+    expect(card).toContain("import { differencesFor, refusalOf, savedCvState, versionForClick, type ButtonOffer } from '../cv-save';");
     // The only places a version is put into the record on screen: the one each kind of save just wrote.
     expect(card.match(/\bcv:/g)).toEqual(['cv:', 'cv:', 'cv:']);
-    expect(card).toContain('onRecord({ ...now.record, cv: version, writtenAt: result.writtenAt });');
-    expect(card).toContain('onRecord({ ...now.record, cv: made.cv, writtenAt: result.writtenAt });');
+    expect(card.match(/onRecord\(\{ \.\.\.now\.record, cv: made\.cv, writtenAt: result\.writtenAt \}\);/g)).toHaveLength(2);
     expect(card).toContain('onRecord({ ...now.record, cv: toSave.cv, writtenAt: result.writtenAt });');
   });
 
   it('saves only what versionForClick, editToSave and undoToSave give, each over one read of the record', () => {
     expect(card.match(/actions\.\w+/g)).toEqual(['actions.saveCv', 'actions.saveCv', 'actions.saveCv']);
-    expect(card).toContain('const version = versionForClick(offer, now.record, now.bank, now.role, new Date().toISOString());');
-    expect(card).toContain("await actions.saveCv(now.record.folder, readOf(now.record), version, 'button')");
+    // A button's save: what versionForClick made, over the read it made it from (E2b3).
+    expect(card).toContain('const made = versionForClick(offer, now.record, now.bank, now.role, new Date().toISOString());');
+    expect(card).toContain("await actions.saveCv(now.record.folder, made.read, made.cv, 'button')");
+    expect(card.match(/saveCv\([^)]*'button'\)/g)).toHaveLength(1);
     // 'edit' and 'undo' reach saveCv only with what their one maker returned (FIX 2 on E2b1's plan).
     expect(card).toContain('const made = editToSave(read, now.bank, now.record.brief, edit, new Date().toISOString());');
     expect(card).toContain("await actions.saveCv(now.record.folder, read, made.cv, 'edit')");
@@ -73,18 +76,39 @@ describe('the Saved CV card', () => {
     expect(card).toContain('if (working.current) return;');
     expect(card).toContain("if (result.outcome === 'stale') onReload();");
     expect(card).toContain('refuse(s[refusalOf(result)]);');
-    expect(card).toContain('if (!version) {\n      refuse(s.changed);');
+    expect(card).toContain('if (!made) {\n      refuse(s.changed);');
   });
 
-  it('asks before a Replace, as a change that can’t be undone, and never with the browser’s own confirm', () => {
-    expect(card).toContain("askConfirm({ title: s.replaceTitle, body, confirm: s.replaceConfirm, keep: s.replaceKeep, tone: 'destructive', origin })");
+  it('asks before Start again and Back to the master CV, in the plain tone, and never with the browser’s own confirm', () => {
+    // Both can be undone for 10 seconds, so neither is the "can't be undone" confirm (the owner's choice of 2026-12-05).
+    expect(card).not.toMatch(/destructive/);
+    expect(card).toContain('{ title: s.startAgainTitle, body, confirm: s.startAgainConfirm, keep: s.keepMine, origin }');
+    expect(card).toContain('{ title: s.toMasterTitle, body, confirm: s.toMasterConfirm, keep: s.keepMine, origin }');
     expect(card).not.toMatch(/window\.confirm|\bconfirm\(/);
-    expect(card.match(/write\('replace'\)/g)).toHaveLength(1);
-    // The Replace's one write is inside the step the confirm runs after a yes.
-    expect(card.indexOf("write('replace')")).toBeGreaterThan(card.indexOf('askThenAct('));
+    // Save is the one write outside a confirm; the other two are written only inside the step run after a yes.
+    expect(card.match(/write\(\w+\)|write\('\w+'\)/g)).toEqual(["write('save')", 'write(offer)']);
+    expect(card.indexOf('write(offer)')).toBeGreaterThan(card.indexOf('askThenAct('));
     // A yes is for one sentence about one copy of the record: either changed, and it is asked again.
     expect(card).toContain('if (now.body !== shown || now.readAt !== shownFor) {');
-    expect(card).toContain("return held.kind === 'ok' && held.offer === 'replace' ? { body: s.replaceBody(dayOfTime(held.view.madeAt)), readAt: now.record.writtenAt } : null;");
+    // The sentence is worked out from the newest record and bank, in the step that saves too.
+    expect(card).toContain('const differences = differencesFor(offer, now.record, now.bank, now.role);');
+    expect(card).toContain('const now = asked();');
+  });
+
+  it('gives an Undo after Start again and Back to the master CV, putting back the read they were saved over, and none after the first Save', () => {
+    expect(card).toContain('const before = made.read.cv;');
+    expect(card).toMatch(/if \(offer === 'save' \|\| !before\) \{\s*setTicket\(null\);\s*setDone\(/);
+    expect(card).toContain('ticket: { folder: now.record.folder, before, madeAt: result.writtenAt },');
+    // Closing that Undo by hand sends the focus to the card's title, and the Undo row shows in both modes.
+    expect(card).toContain("returnTo: { id: `${id}-title` },");
+    expect(card).toContain('{ticket && (');
+    expect(card).not.toContain('editing && ticket');
+  });
+
+  it('offers Start again and Back to the master CV in both modes, each only as savedCvState says', () => {
+    expect(card).toContain("{state.offer === 'replace' && <Button onClick={(event) => void restart('replace', event.currentTarget)}>{s.startAgain}</Button>}");
+    expect(card).toContain("{state.master && <Button onClick={(event) => void restart('master', event.currentTarget)}>{s.toMaster}</Button>}");
+    expect(card).not.toMatch(/!editing/);
   });
 
   it('never disables a button: the confirm gives the focus back to the one that asked', () => {
@@ -105,7 +129,9 @@ describe('what the card may say', () => {
     ...Object.values(s).flatMap((value) => (typeof value === 'string' ? [value] : [])),
     ...Object.values(s.beyondKinds),
     s.made('4 December 2026'),
-    s.replaceBody('4 December 2026'),
+    s.startAgainBody('4 December 2026', 'This changes the headline.'),
+    s.toMasterBody('2 of 8 master lines shown · 6 left out', 'This changes the headline.'),
+    s.differences({ headline: true, summary: true, sections: true, skills: true, order: true, entries: 2, linesOff: 3, linesOn: 5, offCvLines: 1 }),
     ...[1, 2].flatMap((count) => [s.problems(count), s.cantShow(count), s.gone(count)]),
     s.beyond(['a waiver', 'a template']),
   ];
@@ -125,8 +151,28 @@ describe('what the card may say', () => {
     expect(s.problems(3)).toBe('3 things in this saved CV don’t fit your fact bank as it is now. Check it before you use it.');
   });
 
-  it('says what a Replace does before the yes, and that it can’t be undone', () => {
-    expect(s.replaceBody('4 December 2026')).toBe('The saved CV made on 4 December 2026 will be replaced by the proposal as it is now. This can’t be undone.');
+  it('says what Start again and Back to the master CV do before the yes, and that each can be undone for 10 seconds', () => {
+    expect(s.startAgainBody('4 December 2026', 'This changes the headline.')).toBe(
+      'Your saved CV, made on 4 December 2026, is replaced by the proposal as it is now. This changes the headline. You can undo it for 10 seconds after.',
+    );
+    expect(s.toMasterBody('2 of 8 master lines shown · 6 left out', '3 lines put on.')).toBe(
+      'Your master CV holds every fact a CV may use. Now: 2 of 8 master lines shown · 6 left out. 3 lines put on. You can undo it for 10 seconds after.',
+    );
+    for (const sentence of said) expect(sentence).not.toMatch(/can’t be undone|cannot be undone/);
+  });
+
+  it('names what changes by kind, and each line count only when above zero (the owner’s choice of split counts)', () => {
+    const none = { headline: false, summary: false, sections: false, skills: false, order: false, entries: 0, linesOff: 0, linesOn: 0, offCvLines: 0 };
+    expect(s.differences({ ...none, headline: true, skills: true })).toBe('This changes the headline and the skills.');
+    expect(s.differences({ ...none, summary: true, sections: true, entries: 1, order: true })).toBe('This changes the summary, the sections, 1 role or project and the order.');
+    expect(s.differences({ ...none, entries: 2 })).toBe('This changes 2 roles or projects.');
+    expect(s.differences({ ...none, linesOff: 3, offCvLines: 1, linesOn: 5 })).toBe('3 lines taken off (1 of them in sections not on this CV), 5 put on.');
+    expect(s.differences({ ...none, linesOff: 3, linesOn: 5 })).toBe('3 lines taken off, 5 put on.');
+    expect(s.differences({ ...none, linesOff: 1, offCvLines: 1 })).toBe('1 line taken off (in a section not on this CV).');
+    expect(s.differences({ ...none, linesOff: 2 })).toBe('2 lines taken off.');
+    expect(s.differences({ ...none, linesOn: 1 })).toBe('1 line put on.');
+    expect(s.differences({ ...none, headline: true, linesOn: 4 })).toBe('This changes the headline. 4 lines put on.');
+    expect(s.differences({ ...none, linesOff: 2 })).not.toMatch(/\b0\b/);
   });
 
   it('a version holding what the button can’t make says why there is no Replace', () => {
@@ -179,12 +225,12 @@ describe('edit mode (E2b1)', () => {
   const card = code('./screens/SavedCvCard.tsx');
   const editor = code('../components/CvEditor.tsx');
 
-  it('never disables a button, and offers Replace only outside edit mode', () => {
+  it('never disables a button, and offers Start again and Back to the master CV in both modes (E2b3)', () => {
     expect(card).not.toMatch(/disabled/);
     expect(editor).not.toMatch(/disabled/);
-    expect(card).toContain("{state.kind === 'ok' && state.offer === 'replace' && !editing && (");
-    // A Replace saved from the read view ends any Undo.
-    expect(card).toContain('setTicket(null);\n      setProblem(null);');
+    expect(card).toContain("{state.kind === 'ok' && (state.offer === 'replace' || state.master) && (");
+    // Each takes the Undo row, as an edit does: a newer change ends the Undo of the one before.
+    expect(card.match(/setTicket\(\(current\) => \(\{/g)).toHaveLength(2);
   });
 
   it('makes every change in the step that saves, from the newest record and bank, one at a time', () => {

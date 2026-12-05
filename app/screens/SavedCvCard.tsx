@@ -1,5 +1,7 @@
 // The Saved CV card of an open application (FR-14.1, FRD D24): the CV version
-// the application's record holds, and the one button that saves the proposal.
+// the application's record holds, and the three buttons that save one: Save
+// (the proposal, over none), Start again from the proposal, and Back to the
+// master CV (FR-16.3).
 //
 // What it shows and offers is worked out in cv-save.ts (savedCvState), the one
 // reader of the record's version. Nothing here says a saved CV is sound: it is
@@ -8,16 +10,21 @@
 //
 // A save is over the copy of the record on screen (its writtenAt), and what is
 // saved is worked out again in the step that saves, from the newest record
-// and bank. A Replace asks first, and an answer given for one copy of the
-// record never writes over another: a record that moved is asked about again.
+// and bank (versionForClick, the one maker of a 'button' save). Start again and
+// Back to the master CV ask first, and an answer given for one copy of the
+// record never writes over another: a record that moved, or a sentence that
+// changed, is asked about again. Both are offered in both modes, and both come
+// with an Undo for 10 seconds that puts back the version of the read they were
+// saved over; the first Save has none (there is nothing to put back). Closing
+// that Undo by hand sends the focus to the card's title.
 //
 // Edit mode (E2b1 and E2b2, FR-14.4, FR-14.5, FR-14.11, FR-16.3, FR-16.5):
 // lines, roles, projects, the headline, the summary, sections and skills. Each
 // change is made by editToSave in the step that saves, from the newest record
 // and bank, and saved at once as an 'edit'; Undo (an 'undo', only while the
 // record is still at the edit's own write: undoToSave) shows in the card for 10
-// seconds. One change at a time; no button is ever disabled; Replace is offered
-// only outside edit mode.
+// seconds. One change at a time; no button is ever disabled. A newer change,
+// an edit or a button's, takes the Undo row.
 
 import { Check, Pencil, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -28,7 +35,7 @@ import { StrengthMark } from '@/components/StrengthMark';
 import { Banner, Button, Card, Reason } from '@/components/ui';
 import { askConfirm, askThenAct } from '../confirm';
 import { doneSentence, editSentence, editToSave, entryKey, offers, outcomeOfSave, readOf, undoToSave, type CvEdit, type UndoTicket } from '../cv-edit-screen';
-import { refusalOf, savedCvState, versionForClick } from '../cv-save';
+import { differencesFor, refusalOf, savedCvState, versionForClick, type ButtonOffer } from '../cv-save';
 import { dayOfTime } from '../format';
 import { useApp } from '../state';
 import type { ApplicationRecord } from '../storage';
@@ -74,21 +81,33 @@ export function SavedCvCard({
   }, [done]);
 
   /** Saves what the card offers now, over the copy of the record read. True when it was saved. */
-  const write = async (offer: 'save' | 'replace'): Promise<boolean> => {
+  const write = async (offer: ButtonOffer): Promise<boolean> => {
     const now = latest.current;
-    const version = versionForClick(offer, now.record, now.bank, now.role, new Date().toISOString());
-    if (!version) {
+    const made = versionForClick(offer, now.record, now.bank, now.role, new Date().toISOString());
+    if (!made) {
       refuse(s.changed);
       return false;
     }
-    const result = await actions.saveCv(now.record.folder, readOf(now.record), version, 'button');
+    const result = await actions.saveCv(now.record.folder, made.read, made.cv, 'button');
     if (result.outcome === 'saved') {
-      onRecord({ ...now.record, cv: version, writtenAt: result.writtenAt });
-      // A Replace ends any Undo: it was for the version that is gone.
-      setTicket(null);
+      onRecord({ ...now.record, cv: made.cv, writtenAt: result.writtenAt });
       setProblem(null);
-      const text = offer === 'save' ? (savingOff ? s.savedForNow : s.saved) : savingOff ? s.replacedForNow : s.replaced;
-      setDone((current) => ({ text, count: (current?.count ?? 0) + 1 }));
+      const before = made.read.cv;
+      if (offer === 'save' || !before) {
+        // The first save has no Undo: there is no version to put back.
+        setTicket(null);
+        setDone((current) => ({ text: savingOff ? s.savedForNow : s.saved, count: (current?.count ?? 0) + 1 }));
+        return true;
+      }
+      // Undo puts back the version of the very read this save was over, while the record is still at this write.
+      setDone(null);
+      setTicket((current) => ({
+        ticket: { folder: now.record.folder, before, madeAt: result.writtenAt },
+        text: offer === 'replace' ? s.startedAgain : s.toMasterDone,
+        count: (current?.count ?? 0) + 1,
+        focusUndo: true,
+        returnTo: { id: `${id}-title` },
+      }));
       return true;
     }
     // The record moved since it was read: read it again, so the next click is over the copy that is there.
@@ -109,19 +128,30 @@ export function SavedCvCard({
 
   const save = () => run(async () => void (await write('save')));
 
-  const replace = (origin: Element) =>
+  /** Start again from the proposal, or Back to the master CV: asked first, then saved with an Undo. */
+  const restart = (offer: 'replace' | 'master', origin: Element) =>
     run(async () => {
-      // The sentence, and the copy of the record it was worked out from.
+      // The sentence, and the copy of the record it was worked out from: the card's own change line and what the
+      // click would change, both from the newest record and bank.
       const asked = () => {
         const now = latest.current;
         const held = savedCvState(now.record, now.bank, now.role);
-        return held.kind === 'ok' && held.offer === 'replace' ? { body: s.replaceBody(dayOfTime(held.view.madeAt)), readAt: now.record.writtenAt } : null;
+        const differences = differencesFor(offer, now.record, now.bank, now.role);
+        if (held.kind !== 'ok' || !differences) return null;
+        const changes = s.differences(differences);
+        const body = offer === 'replace' ? s.startAgainBody(dayOfTime(held.view.madeAt), changes) : s.toMasterBody(s.changes(held.view.changes), changes);
+        return { body, readAt: now.record.writtenAt };
       };
       const first = asked();
       if (!first) return refuse(s.changed);
       let shownFor = first.readAt;
       const outcome = await askThenAct(
-        (body) => askConfirm({ title: s.replaceTitle, body, confirm: s.replaceConfirm, keep: s.replaceKeep, tone: 'destructive', origin }),
+        (body) =>
+          askConfirm(
+            offer === 'replace'
+              ? { title: s.startAgainTitle, body, confirm: s.startAgainConfirm, keep: s.keepMine, origin }
+              : { title: s.toMasterTitle, body, confirm: s.toMasterConfirm, keep: s.keepMine, origin },
+          ),
         first.body,
         async (shown) => {
           const now = asked();
@@ -134,7 +164,7 @@ export function SavedCvCard({
             shownFor = now.readAt;
             return { kind: 'changed', body: now.body };
           }
-          return (await write('replace')) ? { kind: 'done' } : { kind: 'refused' };
+          return (await write(offer)) ? { kind: 'done' } : { kind: 'refused' };
         },
       );
       if (outcome === 'too-often') refuse(strings.confirm.tooOften);
@@ -310,7 +340,7 @@ export function SavedCvCard({
               </Button>
             )}
           </div>
-          {editing && ticket && (
+          {ticket && (
             <UndoToast
               key={ticket.count}
               placement="inline"
@@ -341,9 +371,10 @@ export function SavedCvCard({
           </Button>
         </div>
       )}
-      {state.kind === 'ok' && state.offer === 'replace' && !editing && (
+      {state.kind === 'ok' && (state.offer === 'replace' || state.master) && (
         <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={(event) => void replace(event.currentTarget)}>{s.replace}</Button>
+          {state.offer === 'replace' && <Button onClick={(event) => void restart('replace', event.currentTarget)}>{s.startAgain}</Button>}
+          {state.master && <Button onClick={(event) => void restart('master', event.currentTarget)}>{s.toMaster}</Button>}
         </div>
       )}
       <div role="status">
