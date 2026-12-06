@@ -84,14 +84,14 @@ export function profileForPrompt(profile: Profile): string {
     .join('\n');
 }
 
-function oneLine(text: string, max: number): string {
+export function oneLine(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;
   const cut = clean.slice(0, max - 1);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max / 2)).trimEnd()}…`;
 }
 
-function mentions(text: string, item: string): boolean {
+export function mentions(text: string, item: string): boolean {
   return item.trim().length > 1 && text.toLowerCase().includes(item.trim().toLowerCase());
 }
 
@@ -151,6 +151,11 @@ function companyUrlFrom(text: string, company: string): string {
 
 export type Judged = { kind: 'keep'; lead: Lead } | { kind: 'drop'; dropped: DroppedLead };
 
+/** A company name without a legal suffix: "Quillstack Inc." matches a text that says "Quillstack". */
+export function withoutSuffix(company: string): string {
+  return company.replace(/[,.]?\s+(inc|ltd|llc|gmbh|co|corp|limited|labs?)\.?$/i, '');
+}
+
 /**
  * Turns one model verdict into a lead or a drop, checking every claim against
  * the comment. Nothing the model wrote is kept unless the code found it.
@@ -166,7 +171,7 @@ export function judge(verdict: Verdict, comment: HnComment, profile: Profile, no
 
   // The company must be named in the comment, and the deciding words must be there too.
   // "Quillstack Inc." matches a comment that says "Quillstack": legal suffixes are often added.
-  const bareName = company.replace(/[,.]?\s+(inc|ltd|llc|gmbh|co|corp|limited|labs?)\.?$/i, '');
+  const bareName = withoutSuffix(company);
   if (!company || !(isQuoted(company, text) || isQuoted(bareName, text))) return drop('unverifiable');
   const evidenceFound = isQuoted(verdict.evidence, text);
   if (verdict.verdict === 'drop') {

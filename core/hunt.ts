@@ -79,6 +79,32 @@ export interface FundingSkipCount {
   count: number;
 }
 
+/**
+ * Why the fresh posts stage left a search result out before any model saw it.
+ * These are counted, not dropped as leads: none of them has a company yet.
+ *
+ * `stale`: its post ID decodes to more than 24 hours ago. `no-post-id`: its
+ * address holds no LinkedIn or X post ID (a profile, a job page, an article),
+ * so its age can't be checked. `bad-post-id`: the ID decodes to before 2010 or
+ * to the future. `listed-twice`: the same post came back again.
+ */
+export const POST_SKIPS = ['stale', 'no-post-id', 'bad-post-id', 'listed-twice'] as const;
+export type PostSkip = (typeof POST_SKIPS)[number];
+
+export interface PostSkipCount {
+  reason: PostSkip;
+  count: number;
+}
+
+/** One fresh posts search, as the run report lists it: so a dry query can be seen. */
+export interface PostSearch {
+  query: string;
+  /** Results the search gave. */
+  hits: number;
+  /** Of those, posts under a day old not seen before in this run. */
+  fresh: number;
+}
+
 export interface HuntProgress {
   steps: HuntStep[];
   kept: number;
@@ -119,10 +145,14 @@ export interface HuntResult {
   failedSources?: string[];
   /** Rounds the funding stage left out, by listing and cause (see FUNDING_SKIPS). Left out when there were none. */
   fundingSkips?: FundingSkipCount[];
+  /** Search results the fresh posts stage left out before judging (see POST_SKIPS). Left out when there were none. */
+  postSkips?: PostSkipCount[];
+  /** Each fresh posts search that answered, in order. Left out when none ran. */
+  postSearches?: PostSearch[];
   /** Model calls and tokens, summed from the SDK's reports (FR-4.13). */
   usage?: Usage;
   /**
-   * Firecrawl credits the page reads used (FR-4.13). They come from the user's
+   * Firecrawl credits the page reads and searches used (FR-4.13). They come from the user's
    * Firecrawl plan, not from the AI provider, so the monthly cap leaves them out.
    * Left out when no page was read through Firecrawl.
    */

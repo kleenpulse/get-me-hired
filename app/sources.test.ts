@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyData, withDefaults } from './data';
+import { createRealHunt } from '@/core/real-hunt';
+import { emptyProfile } from '@/core/profile';
 import { anySourceOn, huntSources, isSourceSwitches } from './sources';
 
 const settings = (community: boolean, funding = true) => ({ ...emptyData().settings, sources: { community, funding } });
@@ -39,5 +41,36 @@ describe('sources (FR-10.3)', () => {
     expect(saved({ community: false })).toEqual({ community: false, funding: true });
     expect(saved({ community: 'no', extra: true })).toEqual({ community: true, funding: true });
     expect(saved(undefined)).toEqual({ community: true, funding: true });
+  });
+});
+
+describe('fresh posts stay off from the app until their switch is built', () => {
+  it('are never named in the sources the app hunts with', () => {
+    for (const readerKey of [false, true]) {
+      expect(huntSources(emptyData().settings, readerKey)).not.toHaveProperty('posts');
+    }
+  });
+
+  it('make no search through the app\'s path, even with a Firecrawl key saved', async () => {
+    const asked: string[] = [];
+    const fetcher = (async (input: RequestInfo | URL) => {
+      asked.push(String(input));
+      throw new TypeError('offline in this test');
+    }) as typeof fetch;
+    const result = await createRealHunt({
+      provider: 'gemini',
+      key: 'test-key-not-real-0000',
+      profile: { ...emptyProfile(), roles: ['Frontend engineer'], skills: ['React'], location: 'Lagos', floor: '$60k' },
+      fetch: fetcher,
+      knownKeys: new Set(),
+      sources: huntSources(emptyData().settings, true),
+      pageReader: { key: 'fc-test-key-not-real-0000', wait: async () => true },
+    })({ now: new Date('2026-12-06T12:00:00Z'), signal: new AbortController().signal, onProgress: () => {} });
+    expect(asked.some((url) => url.startsWith('https://api.firecrawl.dev/'))).toBe(true);
+    expect(asked.filter((url) => url.includes('/v2/search'))).toEqual([]);
+    expect(result.steps.slice(0, 2).map((step) => [step.id, step.state, step.skipReason])).toEqual([
+      ['posts', 'skipped', 'needs-search'],
+      ['freshness', 'skipped', 'needs-search'],
+    ]);
   });
 });

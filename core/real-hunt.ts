@@ -1,17 +1,23 @@
-// A real hunt on the user's own key. It runs the stages that need no search
-// provider, in the order of the steps in hunt.ts, and speaks that file's
-// shape, so the screens are the same as for the sample hunt.
+// A real hunt on the user's own key. It runs its stages in the order of the
+// steps in hunt.ts, and speaks that file's shape, so the screens are the same
+// as for the sample hunt.
 //
-//   posts, freshness  skipped: they need web search (FRD §19)
+//   posts, freshness  core/posts.ts: past-day searches through Firecrawl, judged from
+//                     the results' previews. Only when `sources.posts` is exactly true.
 //   funding           core/funding.ts: news listings, read through Firecrawl (FR-2.3)
 //   community         core/hn-hunt.ts: the Hacker News "Who is hiring?" thread
+//
+// Every lead with a post source passes one guard at `keep`, whatever stage made
+// it (FRD §15, "Fresh posts are fresh"): its post ID must decode to under 24
+// hours at that moment, its age must be that decoded time, and it must carry the
+// search preview mark.
 //
 // Load this module with a dynamic import: it sets up Zod before any schema
 // exists (see loadSdk in providers.ts).
 
 import { applyBlockList, type BlockEntry } from './block';
 import { Budget, type CallBound } from './budget';
-import { readPage, type ReadOptions, type ReadResult } from './firecrawl';
+import { readPage, searchWeb, type ReadOptions, type ReadResult, type SearchResult } from './firecrawl';
 import {
   waitingSteps,
   type DroppedLead,
@@ -21,8 +27,12 @@ import {
   type HuntRunner,
   type HuntStep,
   type HuntStepId,
+  type PostSearch,
+  type PostSkip,
+  type PostSkipCount,
 } from './hunt';
 import type { Lead } from './lead';
+import { checkPostAge } from './post-age';
 import type { Profile } from './profile';
 import { addUsage, NO_USAGE, type Usage } from './prices';
 import { classifyProviderError, loadModel, loadSdk, PROVIDERS, type KeyProblem, type ProviderId } from './providers';
@@ -34,8 +44,15 @@ export interface RealHuntSettings {
   fetch: typeof globalThis.fetch;
   /** Keys of leads already saved, so a known one is reported as a duplicate. */
   knownKeys: ReadonlySet<string>;
-  /** Sources can be switched off (FR-4.12). Both are on unless set to false. */
-  sources?: { funding?: boolean; community?: boolean };
+  /**
+   * Sources can be switched off (FR-4.12). Funding and community are on unless
+   * set to false. Fresh posts run only when `posts` is exactly true, so a caller
+   * that doesn't name them searches nothing: false shows them as switched off,
+   * and leaving them out as needing web search, as before they were built.
+   */
+  sources?: { funding?: boolean; community?: boolean; posts?: boolean };
+  /** The time now, in milliseconds, read each time a post's age is checked. `Date.now` unless a test sets it. */
+  clock?: () => number;
   /** The funding listing pages to read. Defaults to FUNDING_LISTINGS in funding.ts. */
   fundingListings?: readonly string[];
   /**
@@ -83,6 +100,49 @@ export interface StageContext {
   readPage: (url: string, maxAgeMs: number) => Promise<ReadResult>;
   /** The page reader stopped working (a wrong key, no credits). Recorded for the message and the report. */
   setReaderProblem: (problem: KeyProblem) => void;
+  /** The time now, in milliseconds, read at the moment it's asked: a post's age is checked against it. */
+  clock: () => number;
+  /**
+   * Searches the web for past-day pages through the page reader, and counts its
+   * credits with the page reads'. Only call it when `settings.pageReader` is set.
+   */
+  search: (query: string, limit: number) => Promise<SearchResult>;
+  /** Counts one search result the fresh posts stage left out before judging. */
+  addPostSkip: (reason: PostSkip) => void;
+  /** Records one fresh posts search that answered, for the run report's dry queries. */
+  addPostSearch: (search: PostSearch) => void;
+}
+
+const POST_HOST = /^(?:(?:[a-z0-9-]+\.)*linkedin\.com|(?:www\.|mobile\.)?(?:x|twitter)\.com)$/i;
+
+/**
+ * True when a web address is on LinkedIn or X itself. The post ID decoder reads
+ * "linkedin.com/…" anywhere in an address, so an address on another site whose
+ * path holds one must not be read as a post.
+ */
+export function isPostHost(url: string): boolean {
+  const text = url.trim();
+  if (!URL.canParse(text)) return false;
+  const parsed = new URL(text);
+  return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && POST_HOST.test(parsed.hostname);
+}
+
+/**
+ * Why a lead with a post source can't be kept, or `null` when it can (FRD §15,
+ * "Fresh posts are fresh"). Each post source's ID must decode to under 24 hours
+ * at `nowMs`, the lead's age must be that decoded time and never a model's, and
+ * the source must carry the search preview mark, since the post itself was never
+ * read. A lead with no post source passes.
+ */
+export function postGuard(lead: Lead, nowMs: number): 'stale' | 'unverifiable' | null {
+  for (const source of lead.sources) {
+    if (source.kind !== 'post') continue;
+    if (!isPostHost(source.url)) return 'unverifiable';
+    const age = checkPostAge(source.url, nowMs);
+    if (age.status !== 'fresh') return age.status === 'stale' ? 'stale' : 'unverifiable';
+    if (lead.postedAt !== age.postedAt || lead.postedAtApprox || source.readFrom !== 'search-preview') return 'unverifiable';
+  }
+  return null;
 }
 
 /** How a stage ended. A key or account problem stops the whole hunt. */
@@ -103,6 +163,9 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
     const dropped: DroppedLead[] = [];
     const failedSources: string[] = [];
     const fundingSkips: FundingSkipCount[] = [];
+    const postSkips: PostSkipCount[] = [];
+    const postSearches: PostSearch[] = [];
+    const clock = settings.clock ?? Date.now;
     let unread = 0;
     let usage: Usage = NO_USAGE;
     let readerCredits = 0;
@@ -132,15 +195,22 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       ...(unread > 0 ? { unread } : {}),
       ...(failedSources.length > 0 ? { failedSources } : {}),
       ...(fundingSkips.length > 0 ? { fundingSkips: fundingSkips.map((skip) => ({ ...skip })) } : {}),
+      ...(postSkips.length > 0 ? { postSkips: postSkips.map((skip) => ({ ...skip })) } : {}),
+      ...(postSearches.length > 0 ? { postSearches: postSearches.map((search) => ({ ...search })) } : {}),
       usage,
       chargedUsd: budget.runCost(usage),
       ...(readsMade ? { readerCredits } : {}),
       ...(readerProblem ? { readerProblem } : {}),
     });
 
-    // Fresh posts and their age check need web search, which no free key has (FRD §19).
-    set('posts', { state: 'skipped', skipReason: 'needs-search' });
-    set('freshness', { state: 'skipped', skipReason: 'needs-search' });
+    // Fresh posts run only when named (see `sources`), and search through the page reader.
+    const postsAsked = settings.sources?.posts;
+    const postsRun = postsAsked === true && settings.pageReader !== undefined;
+    if (!postsRun) {
+      const skipReason = postsAsked === true ? 'needs-page-reader' : postsAsked === false ? 'switched-off' : 'needs-search';
+      set('posts', { state: 'skipped', skipReason });
+      set('freshness', { state: 'skipped', skipReason });
+    }
 
     let sdk: StageContext['sdk'];
     let model: StageContext['model'];
@@ -151,6 +221,10 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       // Nothing could run, so no step is left "waiting" beside the failure (a failed
       // download of the SDK while offline reads as no connection). A stage that is
       // switched off says so, as in the stage loop below: it didn't fail, it wasn't run.
+      if (postsRun) {
+        set('posts', { state: 'failed' });
+        set('freshness', { state: 'failed' });
+      }
       const on = { funding: settings.sources?.funding !== false, community: settings.sources?.community !== false };
       for (const id of ['funding', 'community'] as const) {
         set(id, on[id] ? { state: 'failed' } : { state: 'skipped', skipReason: 'switched-off' });
@@ -168,10 +242,14 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       set,
       keep: (found) => {
         const sourceUrl = found.sources[0]?.url ?? '';
+        // A post must still be under a day old now, by its own ID, not when the hunt began.
+        const notFresh = postGuard(found, clock());
         // Blocked domains are dropped, and blocked people and addresses taken off (FR-5.7).
         // The drop keeps only the company and its source, never a blocked name or address (§13).
         const blocked = applyBlockList(found, settings.blockList ?? []);
-        if (blocked.kind === 'drop') {
+        if (notFresh) {
+          dropped.push({ company: found.company, reason: notFresh, sourceUrl });
+        } else if (blocked.kind === 'drop') {
           dropped.push({ company: found.company, reason: 'do-not-contact', sourceUrl });
         } else if (settings.knownKeys.has(found.key) || leads.some((lead) => lead.key === found.key)) {
           dropped.push({ company: found.company, reason: 'duplicate', sourceUrl });
@@ -220,18 +298,52 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       setReaderProblem: (problem) => {
         readerProblem = problem;
       },
+      clock,
+      search: async (query, limit) => {
+        const reader = settings.pageReader;
+        if (!reader) return { kind: 'failed', credits: 0 };
+        readsMade = true;
+        const found = await searchWeb({
+          key: reader.key,
+          query,
+          limit,
+          fetch: settings.fetch,
+          signal,
+          ...(reader.wait ? { wait: reader.wait } : {}),
+        });
+        readerCredits += found.credits;
+        return found;
+      },
+      addPostSkip: (reason) => {
+        const known = postSkips.find((skip) => skip.reason === reason);
+        if (known) known.count += 1;
+        else postSkips.push({ reason, count: 1 });
+      },
+      addPostSearch: (search) => {
+        postSearches.push({ ...search });
+      },
     };
 
+    // Fresh posts come first, as in the steps' order (FRD §12). They run only when named.
     const stages: [HuntStepId, boolean, () => Promise<StageEnd>][] = [
+      ['posts', postsRun, async () => (await import('./posts')).runPostsStage(context)],
       ['funding', settings.sources?.funding !== false, async () => (await import('./funding')).runFundingStage(context)],
       ['community', settings.sources?.community !== false, async () => (await import('./hn-hunt')).runHnStage(context)],
     ];
     for (const [id, on, run] of stages) {
+      // Fresh posts that don't run were marked above, with their own reason.
+      if (id === 'posts' && !on) continue;
       if (!on) {
         set(id, { state: 'skipped', skipReason: 'switched-off' });
         continue;
       }
       if (signal.aborted) return finish('cancelled');
+      // A wrong Firecrawl key or no credits, met by the searches, would fail every page read
+      // too: funding is marked failed without asking again. Other problems may pass, so it tries.
+      if (id === 'funding' && settings.pageReader && (readerProblem === 'wrong-key' || readerProblem === 'no-credit')) {
+        set('funding', { state: 'failed', count: 0 });
+        continue;
+      }
       const end = await run();
       if (end === 'cancelled') return finish('cancelled');
       if (end !== 'done') return finish('failed', end.stop);

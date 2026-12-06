@@ -89,6 +89,19 @@ describe('starting a hunt under the cap', () => {
     expect(capBlocksStart(GEMINI, spent, 2, true)).toBe('over-cap');
   });
 
+  it('counts the fresh posts stage only when it will run, on top of funding', () => {
+    const posts = (0.25 * 16_000 + 1.5 * 8_000) / 1_000_000;
+    const withFunding = huntEstimate(GEMINI, true) ?? 0;
+    expect(huntEstimate(GEMINI, false, true)).toBeCloseTo(estimate + posts);
+    expect(huntEstimate(GEMINI, true, true)).toBeCloseTo(withFunding + posts);
+    expect(huntEstimate(GEMINI, true, false)).toBe(withFunding);
+    expect(huntEstimate('no-such-model', false, true)).toBeNull();
+    const spent = { usd: 2 - estimate - 0.001, partial: false };
+    expect(capBlocksStart(GEMINI, spent, 2, false, false)).toBeNull();
+    expect(capBlocksStart(GEMINI, spent, 2, false, true)).toBe('over-cap');
+    expect(capBlocksStart(FREE, { usd: 100, partial: false }, 1, true, true)).toBeNull();
+  });
+
   it("doesn't start once the cap is reached, or when the hunt could go past it", () => {
     expect(capBlocksStart(GEMINI, { usd: 2, partial: false }, 2)).toBe('cap-reached');
     expect(capBlocksStart(GEMINI, { usd: 2 - estimate / 2, partial: false }, 2)).toBe('over-cap');

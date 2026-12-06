@@ -98,24 +98,33 @@ export const HUNT_ESTIMATE: Usage = { calls: 10, inputTokens: 40_000, outputToke
 export const FUNDING_ESTIMATE: Usage = { calls: 9, inputTokens: 40_000, outputTokens: 5_000, unreported: 0 };
 
 /**
- * The rough cost of one hunt at the list price, or `null` for a model with no
- * known price. `funding`: the funding stage will run too.
+ * What the fresh posts stage adds, when it runs. Not measured yet: worked out
+ * from its most, 40 posts in batches of 10, so 4 calls of about 4,000 tokens in
+ * and up to 2,000 out. To be checked against the first smoke test.
  */
-export function huntEstimate(model: string, funding = false): number | null {
+export const POSTS_ESTIMATE: Usage = { calls: 4, inputTokens: 16_000, outputTokens: 8_000, unreported: 0 };
+
+/**
+ * The rough cost of one hunt at the list price, or `null` for a model with no
+ * known price. `funding`, `posts`: those stages will run too.
+ */
+export function huntEstimate(model: string, funding = false, posts = false): number | null {
   const hn = paidCost(model, HUNT_ESTIMATE);
-  const extra = funding ? paidCost(model, FUNDING_ESTIMATE) : 0;
-  return hn === null || extra === null ? null : hn + extra;
+  const extras = [funding ? paidCost(model, FUNDING_ESTIMATE) : 0, posts ? paidCost(model, POSTS_ESTIMATE) : 0];
+  if (hn === null || extras.includes(null)) return null;
+  return extras.reduce<number>((total, extra) => total + (extra ?? 0), hn);
 }
 
-/** Why a hunt can't start, or `null` when it can. `funding`: the funding stage will run too. */
+/** Why a hunt can't start, or `null` when it can. `funding`, `posts`: those stages will run too. */
 export function capBlocksStart(
   model: string,
   spent: MonthSpend,
   capUsd: number,
   funding = false,
+  posts = false,
 ): 'cap-reached' | 'over-cap' | 'no-price' | null {
   if (isFreeModel(model)) return null;
-  const estimate = huntEstimate(model, funding);
+  const estimate = huntEstimate(model, funding, posts);
   if (estimate === null) return 'no-price';
   if (spent.usd >= capUsd) return 'cap-reached';
   return spent.usd + estimate > capUsd ? 'over-cap' : null;
