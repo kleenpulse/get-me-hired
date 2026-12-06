@@ -33,5 +33,6 @@ export function shouldRunOnOpen(
   if (runs.some((run) => !run.sample && run.date === today)) return false;
   // A hunt that stopped partway waits for the user to choose what to do with it (FR-4.15).
   if (data.huntInProgress) return false;
-  return capAllowsStart(capState(data, provider, today, huntSources(settings, readerKey).funding));
+  const running = huntSources(settings, readerKey);
+  return capAllowsStart(capState(data, provider, today, running.funding, running.posts));
 }

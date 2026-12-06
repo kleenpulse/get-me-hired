@@ -296,7 +296,7 @@ function PersonBlock({
           </h2>
           <p className="max-w-[68ch] type-body">{d.body(lead.company)}</p>
           <ul className="flex list-disc flex-col gap-1.5 pl-5">
-            {deleteStays(data, Boolean(folder)).map((line) => (
+            {deleteStays(data, Boolean(folder), lead).map((line) => (
               <li key={line} className="max-w-[68ch] text-ink-2 type-body">
                 {line}
               </li>
@@ -489,6 +489,7 @@ export function LeadCard({ lead, reason, as = 'article', className, onOutcome }:
   const [clearOffer, setClearOffer] = useState<ClearOffer | null>(null);
   const people = useRef<HTMLDivElement>(null);
   const readBy = lead.sources.find((source) => source.readBy)?.readBy;
+  const previewRead = lead.sources.some((source) => source.readFrom === 'search-preview');
 
   return (
     <Card as={as} aria-labelledby={titleId} className={cx('flex flex-col gap-4', className)}>
@@ -527,6 +528,8 @@ export function LeadCard({ lead, reason, as = 'article', className, onOutcome }:
       </div>
       {/* Facts an AI read for the app, which the app could not check itself (principle 2). */}
       {readBy && <p className="max-w-[68ch] text-ink-2 type-small">{t.readBy(PROVIDERS[readBy].name)}</p>}
+      {/* Built from a search result's preview (FRD D26): never shown as checked against the post. */}
+      {previewRead && <p className="max-w-[68ch] text-ink-2 type-small">{t.previewRead}</p>}
 
       {lead.signals.length > 0 && (
         <div className="flex flex-col gap-2">

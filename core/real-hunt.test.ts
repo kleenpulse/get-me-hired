@@ -20,12 +20,38 @@ describe('a real hunt that cannot start', () => {
 
     expect(result.status).toBe('failed');
     expect(result.problem).toBe('unknown');
-    expect(result.steps.map((step) => [step.id, step.state])).toEqual([
-      ['posts', 'skipped'],
-      ['freshness', 'skipped'],
-      ['funding', 'failed'],
-      ['community', 'failed'],
-      ['contacts', 'failed'],
+    // With no Firecrawl key, funding would never have run: it says it needs one, as funding.ts does.
+    expect(result.steps.map((step) => [step.id, step.state, step.skipReason])).toEqual([
+      ['posts', 'skipped', 'needs-search'],
+      ['freshness', 'skipped', 'needs-search'],
+      ['funding', 'skipped', 'needs-page-reader'],
+      ['community', 'failed', undefined],
+      ['contacts', 'failed', undefined],
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  it('marks funding and fresh posts failed when they could have run, with a Firecrawl key', async () => {
+    const calls: string[] = [];
+    const fetcher = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      throw new TypeError('should not be called');
+    }) as typeof fetch;
+    const result = await createRealHunt({
+      provider: 'anthropic',
+      key: 'test-key-not-real-0000',
+      profile: emptyProfile(),
+      fetch: fetcher,
+      knownKeys: new Set(),
+      sources: { community: true, funding: true, posts: true },
+      pageReader: { key: 'fc-test-key-not-real-0000', wait: async () => true },
+    })({ now: new Date('2026-11-15T12:00:00Z'), signal: new AbortController().signal, onProgress: () => {} });
+    expect(result.steps.map((step) => [step.id, step.state, step.skipReason])).toEqual([
+      ['posts', 'failed', undefined],
+      ['freshness', 'failed', undefined],
+      ['funding', 'failed', undefined],
+      ['community', 'failed', undefined],
+      ['contacts', 'failed', undefined],
     ]);
     expect(calls).toEqual([]);
   });

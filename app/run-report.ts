@@ -6,11 +6,21 @@
 // Every hunt gets one: completed, cancelled or stopped. It holds the names and
 // addresses of real people, so it is private data, kept in this browser.
 
-import { FUNDING_SKIPS, type DroppedLead, type FundingSkipCount, type HuntResult, type HuntStep } from '@/core/hunt';
+import {
+  FUNDING_SKIPS,
+  POST_SKIPS,
+  type DroppedLead,
+  type FundingSkipCount,
+  type HuntResult,
+  type HuntStep,
+  type PostSearch,
+  type PostSkipCount,
+  type ReaderProblem,
+} from '@/core/hunt';
 import type { Lead } from '@/core/lead';
 import { followupsDue, type Cadence } from '@/core/lifecycle';
 import { paidCost, PRICES, PRICES_CHECKED_ON, type Usage } from '@/core/prices';
-import { PROVIDERS, type KeyProblem, type ProviderId } from '@/core/providers';
+import { PROVIDERS, type ProviderId } from '@/core/providers';
 import { newGroupOf } from '@/core/ranking';
 import { usd } from './format';
 import { strings } from './strings';
@@ -32,12 +42,16 @@ export interface ReportInput {
   unread: number;
   /** Rounds the funding stage left out, by listing and cause. */
   fundingSkips?: readonly FundingSkipCount[];
+  /** Search results the fresh posts stage left out before judging, by cause. */
+  postSkips?: readonly PostSkipCount[];
+  /** Each fresh posts search that answered: the ones with nothing fresh are listed as dry. */
+  postSearches?: readonly PostSearch[];
   usage: Usage | null;
   /**
-   * The page reader, when the hunt read pages through it (FR-2.3, AC-2.3): the
-   * Firecrawl credits used, and why it stopped, if it did.
+   * The page reader, when the hunt read pages or searched through it (FR-2.3, AC-2.3): the
+   * Firecrawl credits used, and the problems that stopped it early, by stage, if any.
    */
-  reader?: { credits: number; problem?: KeyProblem };
+  reader?: { credits: number; problems?: readonly ReaderProblem[] };
   /** The monthly cap, for a hunt that stopped at it (AC-4.13). `partial` when some calls didn't report their tokens. */
   cap?: { usd: number; partial: boolean };
   /** All saved leads, for the follow-ups due on this date. */
@@ -91,11 +105,17 @@ function readByLine(lead: Lead): string[] {
   return readBy ? [r.readBy(PROVIDERS[readBy].name)] : [];
 }
 
+/** A lead built from a search result's preview (FRD D26) says so, so nothing on it reads as checked against the post. */
+function previewLine(lead: Lead): string[] {
+  return lead.sources.some((source) => source.readFrom === 'search-preview') ? [r.previewRead] : [];
+}
+
 function postEntry(lead: Lead): string[] {
   return [
     `### ${one(lead.company)}: ${one(lead.role) || strings.unknown}`,
     r.post(one(lead.sources[0]?.url ?? strings.unknown)),
     ...readByLine(lead),
+    ...previewLine(lead),
     r.fit(one(lead.fit) || strings.unknown),
     ...contactLines(lead),
     ...hookLines(lead),
@@ -164,6 +184,37 @@ function fundingSkipLines(skips: readonly FundingSkipCount[]): string[] {
   });
 }
 
+/** One line for the search results the fresh posts stage left out, its causes in a fixed order. */
+function postSkipLines(skips: readonly PostSkipCount[]): string[] {
+  const counts = POST_SKIPS.flatMap((reason) => {
+    const count = skips.filter((skip) => skip.reason === reason).reduce((sum, skip) => sum + skip.count, 0);
+    return count > 0 ? [{ reason, count }] : [];
+  });
+  const total = counts.reduce((sum, { count }) => sum + count, 0);
+  return total > 0 ? [r.postSkips(total, counts.map(({ reason, count }) => `${count} ${r.postSkip[reason]}`))] : [];
+}
+
+/**
+ * One sentence for each problem Firecrawl met, naming every stage that met it, in the order first met. A
+ * slow-down met by the searches is said for fresh posts only, even when funding then read fine.
+ */
+export function readerProblemLines(problems: readonly ReaderProblem[]): string[] {
+  const order: ReaderProblem['problem'][] = [];
+  for (const { problem } of problems) if (!order.includes(problem)) order.push(problem);
+  return order.map((problem) => {
+    const steps = (['posts', 'funding'] as const).filter((step) => problems.some((entry) => entry.step === step && entry.problem === problem));
+    return strings.hunt.readerFailed(steps, problem);
+  });
+}
+
+/** A dropped lead's line. A post keeps no address (dropSource), and a post may have named no company. */
+function droppedLine(drop: DroppedLead): string {
+  const company = one(drop.company) || r.noCompany;
+  const reason = strings.dropReasons[drop.reason];
+  const url = one(drop.sourceUrl);
+  return url ? r.dropped(company, reason, url) : r.droppedNoLink(company, reason);
+}
+
 function statusLine(input: ReportInput): string {
   if (input.status === 'completed') return r.status.completed(input.kept.length, input.dropped.length);
   if (input.status === 'cancelled') return r.status.cancelled(input.kept.length, input.dropped.length);
@@ -188,14 +239,19 @@ export function writeRunReport(input: ReportInput): string {
 
   // A stage that ran to the end and kept nothing is a dry query (the skill's references/sources.md).
   const keptBy = { posts: posts.length, funding: funding.length, community: community.length };
-  const dry = (['posts', 'funding', 'community'] as const)
-    .filter((id) => input.steps.find((step) => step.id === id)?.state === 'done' && keptBy[id] === 0)
-    .map((id) => `- ${r.dryStep[id]}`);
+  const dry = [
+    ...(['posts', 'funding', 'community'] as const)
+      .filter((id) => input.steps.find((step) => step.id === id)?.state === 'done' && keptBy[id] === 0)
+      .map((id) => `- ${r.dryStep[id]}`),
+    // Each search that found nothing under a day old, as the skill lists its dry queries.
+    ...(input.postSearches ?? []).filter((search) => search.fresh === 0).map((search) => r.dryPostSearch(one(search.query), search.hits)),
+  ];
 
   const notSearched = [
     ...input.steps
       .filter((step) => step.state === 'skipped' && step.skipReason)
       .map((step) => r.notSearched(strings.hunt.steps[step.id], strings.hunt.skipReasons[step.skipReason ?? 'not-built'])),
+    ...postSkipLines(input.postSkips ?? []),
     ...fundingSkipLines(input.fundingSkips ?? []),
   ];
 
@@ -211,10 +267,10 @@ export function writeRunReport(input: ReportInput): string {
     ...section(r.headings.community, community.map(communityEntry)),
     ...list(
       r.headings.dropped,
-      input.dropped.map((drop) => r.dropped(one(drop.company), strings.dropReasons[drop.reason], one(drop.sourceUrl))),
+      input.dropped.map(droppedLine),
     ),
     ...list(r.headings.failedSources, [
-      ...(input.reader?.problem ? [`- ${strings.hunt.readerFailed(input.reader.problem)}`] : []),
+      ...readerProblemLines(input.reader?.problems ?? []).map((line) => `- ${line}`),
       ...input.failedSources.map((host) => `- ${one(host)}`),
       ...(input.unread > 0 ? [r.unread(input.unread)] : []),
     ]),

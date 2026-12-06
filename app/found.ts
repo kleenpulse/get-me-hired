@@ -4,7 +4,7 @@
 import { applyBlockList, sameEntry, type BlockEntry } from '@/core/block';
 import { spentThisMonth } from '@/core/budget';
 import { localDate } from '@/core/dates';
-import type { DroppedLead, HuntResult } from '@/core/hunt';
+import { dropSource, type DroppedLead, type HuntResult } from '@/core/hunt';
 import type { Lead } from '@/core/lead';
 import { paidCost } from '@/core/prices';
 import { PROVIDERS, type ProviderId } from '@/core/providers';
@@ -25,7 +25,8 @@ export function addFound(data: AppData, result: HuntResult, now: Date, sample: b
   const fresh: Lead[] = [];
   const dropped: DroppedLead[] = [...result.dropped];
   for (const found of result.leads) {
-    const sourceUrl = found.sources[0]?.url ?? '';
+    // A dropped post keeps no address: it may hold the poster's name.
+    const sourceUrl = dropSource(found);
     const blocked = applyBlockList(found, data.doNotContact);
     if (blocked.kind === 'drop') dropped.push({ company: found.company, reason: 'do-not-contact', sourceUrl });
     else if (known.has(found.key)) dropped.push({ company: found.company, reason: 'duplicate', sourceUrl });
@@ -54,9 +55,11 @@ export function addFound(data: AppData, result: HuntResult, now: Date, sample: b
     failedSources: result.failedSources ?? [],
     unread: result.unread ?? 0,
     ...(result.fundingSkips ? { fundingSkips: result.fundingSkips } : {}),
+    ...(result.postSkips ? { postSkips: result.postSkips } : {}),
+    ...(result.postSearches ? { postSearches: result.postSearches } : {}),
     usage: result.usage ?? null,
-    ...(result.readerCredits !== undefined || result.readerProblem
-      ? { reader: { credits: result.readerCredits ?? 0, ...(result.readerProblem ? { problem: result.readerProblem } : {}) } }
+    ...(result.readerCredits !== undefined || result.readerProblems
+      ? { reader: { credits: result.readerCredits ?? 0, problems: result.readerProblems ?? [] } }
       : {}),
     ...(cap ? { cap } : {}),
     leads,

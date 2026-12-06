@@ -14,6 +14,7 @@ import { decodePostTime } from './post-age';
 import {
   freshPosts,
   judgePost,
+  POSTER_STAND_IN,
   MAX_FRESH,
   MAX_POST_SEARCHES,
   postQueries,
@@ -338,10 +339,11 @@ describe('judging a post (every claim checked in code)', () => {
 
   it('drops a company found only at a cut, or only as part of a longer name, keeping no label for it', () => {
     const cut = judgePost(verdict(VERDICTS[HITS.cutName.url]), fresh(HITS.cutName), PROFILE, NOW);
-    expect(cut).toEqual({ kind: 'drop', dropped: { company: '', reason: 'unverifiable', sourceUrl: HITS.cutName.url } });
+    // A dropped post keeps no address: a LinkedIn post's address holds the poster's name (FRD D26).
+    expect(cut).toEqual({ kind: 'drop', dropped: { company: '', reason: 'unverifiable', sourceUrl: '' } });
     const post = postWith('Hiring', "We're hiring a React engineer at Acme Robotics in Lagos.");
     const part = judgePost(verdict({ company: 'Acme Rob', evidence: "We're hiring a React engineer" }), post, PROFILE, NOW);
-    expect(part.kind === 'drop' && part.dropped).toEqual({ company: '', reason: 'unverifiable', sourceUrl: post.hit.url });
+    expect(part.kind === 'drop' && part.dropped).toEqual({ company: '', reason: 'unverifiable', sourceUrl: '' });
     const whole = judgePost(verdict({ company: 'Acme Robotics Inc.', evidence: "We're hiring a React engineer" }), post, PROFILE, NOW);
     expect(kept(whole).company).toBe('Acme Robotics Inc.');
   });
@@ -401,14 +403,60 @@ describe('judging a post (every claim checked in code)', () => {
     expect(judgePost(tide, fresh(HITS.tidewell), { ...PROFILE, skipRoles: ['founding'] }, NOW)).toMatchObject({ kind: 'drop', dropped: { reason: 'skip-list' } });
   });
 
-  it('makes no person of a company page or an investor, and counts a poster kind only with its words found', () => {
+  it('makes no person of an investor, and counts a poster kind only with its words found', () => {
     const investor = kept(judgePost(verdict(VERDICTS[HITS.investor.url]), fresh(HITS.investor), PROFILE, NOW));
     expect(investor.people).toEqual([]);
     expect(investor.signals).toContain('dm-or-form');
+    // An investor whose words aren't found is unknown, and gets a person (a stated limit).
     const unproven = kept(judgePost(verdict({ ...VERDICTS[HITS.investor.url], posterEvidence: 'a well known fund' }), fresh(HITS.investor), PROFILE, NOW));
     expect(unproven.people.map((person) => person.name)).toEqual(['Dana Fenwick']);
+  });
+
+  it("gives a company page the stand-in, never the page's own name, with the preview's addresses and the post link (AC-5.1)", () => {
     const page = kept(judgePost(verdict({ ...VERDICTS[HITS.tidewell.url], poster: 'company-page', posterEvidence: 'Founder at Tidewell' }), fresh(HITS.tidewell), PROFILE, NOW));
-    expect(page.people).toEqual([]);
+    expect(page.people).toEqual([
+      {
+        name: POSTER_STAND_IN.linkedin,
+        role: 'Posted on LinkedIn',
+        contacts: [
+          { method: 'email', value: 'jobs@tidewell.example', label: 'published', evidence: HITS.tidewell.url },
+          { method: 'dm', value: HITS.tidewell.url },
+        ],
+        emailedOn: [],
+        followupsSent: [],
+      },
+    ]);
+    expect(page.signals).not.toContain('dm-or-form');
+  });
+
+  it("gives the stand-in when the name read is only the company's, with or without its suffix", () => {
+    const pagePost = (title: string, company: string) =>
+      postWith(title, `We're hiring a React engineer at ${company} in Lagos.`);
+    for (const [title, company] of [
+      ["Acme Robotics's Post", 'Acme Robotics'],
+      ["Acme Robotics's Post", 'Acme Robotics Ltd'],
+      ["ACME ROBOTICS's Post", 'Acme Robotics'],
+    ] as const) {
+      const post = pagePost(title, company);
+      for (const poster of ['employee', 'unknown', 'company-page'] as const) {
+        const lead = kept(judgePost(verdict({ company, evidence: "We're hiring a React engineer", poster, posterEvidence: "We're hiring" }), post, PROFILE, NOW));
+        expect(lead.people.map((person) => person.name), `${title} ${poster}`).toEqual([POSTER_STAND_IN.linkedin]);
+      }
+      const investor = kept(judgePost(verdict({ company, evidence: "We're hiring a React engineer", poster: 'investor', posterEvidence: "We're hiring" }), post, PROFILE, NOW));
+      expect(investor.people).toEqual([]);
+    }
+    // A person's own name is kept for an employee or an unknown poster.
+    const person = postWith("Ola Penn's Post", "We're hiring a React engineer at Acme Robotics in Lagos.");
+    for (const poster of ['employee', 'unknown'] as const) {
+      const lead = kept(judgePost(verdict({ company: 'Acme Robotics', evidence: "We're hiring a React engineer", poster, posterEvidence: "We're hiring" }), person, PROFILE, NOW));
+      expect(lead.people.map((entry) => entry.name)).toEqual(['Ola Penn']);
+    }
+    // A title with no name gives the stand-in, on X too.
+    const nameless = postWith('#hiring | Acme Robotics', "We're hiring a React engineer at Acme Robotics in Lagos.");
+    expect(kept(judgePost(verdict({ company: 'Acme Robotics', evidence: "We're hiring a React engineer" }), nameless, PROFILE, NOW)).people.map((entry) => entry.name)).toEqual([
+      POSTER_STAND_IN.linkedin,
+    ]);
+    expect(POSTER_STAND_IN).toEqual({ linkedin: 'LinkedIn poster', x: 'X poster' });
   });
 
   it('marks a post that names none of the profile\'s fields', () => {
@@ -527,7 +575,11 @@ describe('the fresh posts stage, end to end', () => {
       sources: { posts: true, funding: true, community: false },
     });
     expect(searchCalls(calls)).toHaveLength(2);
-    expect(result.readerProblem).toBe('wrong-key');
+    // Met by the searches, and funding, marked failed without a call, is listed with it.
+    expect(result.readerProblems).toEqual([
+      { step: 'posts', problem: 'wrong-key' },
+      { step: 'funding', problem: 'wrong-key' },
+    ]);
     expect(step(result, 'posts')).toMatchObject({ state: 'failed', count: 4 });
     expect(result.leads.map((lead) => lead.company)).toEqual(['Tidewell']);
     expect(step(result, 'funding')).toMatchObject({ state: 'failed', count: 0 });
@@ -541,7 +593,9 @@ describe('the fresh posts stage, end to end', () => {
     expect(noCredit.filter((call) => call.url === 'https://api.firecrawl.dev/v2/scrape')).toHaveLength(0);
     const limited: Call[] = [];
     const result = await hunt(standIn(limited, { searches: { [QUERIES[0] ?? '']: 429 } }), { sources: { posts: true, funding: true, community: false } });
-    expect(result.readerProblem).toBe('rate-limited');
+    // Only the searches met it: funding tried, and the report names fresh posts alone.
+    expect(result.readerProblems?.[0]).toEqual({ step: 'posts', problem: 'rate-limited' });
+    expect(result.readerProblems?.some((entry) => entry.step === 'funding' && entry.problem === 'rate-limited')).toBe(false);
     expect(limited.filter((call) => call.url === 'https://api.firecrawl.dev/v2/scrape').length).toBeGreaterThan(0);
   });
 
@@ -561,7 +615,8 @@ describe('the fresh posts stage, end to end', () => {
     );
     expect(sentTitles(calls)).toHaveLength(1);
     expect(result.leads).toEqual([]);
-    expect(result.dropped).toEqual([{ company: 'Pinecrest', reason: 'stale', sourceUrl: edge.url }]);
+    // Dropped at keep: the company stays, the address doesn't (FRD D26).
+    expect(result.dropped).toEqual([{ company: 'Pinecrest', reason: 'stale', sourceUrl: '' }]);
   });
 
   it("checks each result's age by the clock when it arrives, not when the hunt began", async () => {
@@ -742,7 +797,9 @@ describe('the judging property, on seeded random previews', () => {
         }
         const handle = /\/([A-Za-z0-9_]+)\/status\//.exec(hit.url)?.[1];
         const fromTitle = (parts[0] ?? '').startsWith(`${person.name}'s Post`) || (parts[0] ?? '').startsWith(`${person.name} on X:`);
-        expect(fromTitle || person.name === `@${handle}`, person.name).toBe(true);
+        // A name read by code, or exactly the stand-in for the post's platform.
+        const standIn = person.name === POSTER_STAND_IN[x ? 'x' : 'linkedin'];
+        expect(fromTitle || person.name === `@${handle}` || standIn, person.name).toBe(true);
       }
       expect(lead.postedAt).toBe(new Date(decodePostTime(hit.url)?.postedAtMs ?? 0).toISOString());
       expect(lead.sources).toEqual([{ kind: 'post', url: hit.url, seen: '2026-12-06', readFrom: 'search-preview' }]);

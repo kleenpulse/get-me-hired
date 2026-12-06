@@ -31,9 +31,13 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  *   7: an application record that holds a CV version (FR-14.1, FRD D24), told by `cvFolders`, which
  *      storage.ts keeps. An app that reads only 6 would lose the version: its import's "use the backup's"
  *      writes the record again without it.
+ *   8: fresh posts switched off, or a lead read from a search preview (FRD D26), told by
+ *      `needsPostsFormat`. An app that reads only 7 would save the switch away (its readSources drops
+ *      `posts`), turning the searches back on, and would show a preview-read lead with no mark, as if
+ *      checked against the post (principle 2).
  * This is the ceiling for stored data only. Files have their own, FILE_FORMAT_VERSION, below.
  */
-export const FORMAT_VERSION = 7;
+export const FORMAT_VERSION = 8;
 /**
  * The newest get-me-hired.json this app reads in a backup (FRD §11.4). A file's
  * format_version is 1 or 2, or 5 when it holds application notes, or 6 when it holds the list of removed
@@ -45,8 +49,11 @@ export const FORMAT_VERSION = 7;
  *
  * This is the one ceiling for the files: a backup ZIP and the linked folder both carry cv.json, and both say 7
  * only when they hold one.
+ *
+ * Or 8 by `needsPostsFormat`: fresh posts switched off (`settings.sources.posts: false`) or a lead whose
+ * source carries `readFrom` (FRD D26). An app that reads only 7 would drop both on its next Save.
  */
-export const FILE_FORMAT_VERSION = 7;
+export const FILE_FORMAT_VERSION = 8;
 /** A report's file name in `runs/`: `YYYY-MM-DD.md`, or `-2`, `-3` for later hunts that day (FRD §11.1). */
 export const REPORT_FILE_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 export const DEFAULT_DAILY_TARGET = 20;
@@ -69,7 +76,7 @@ export interface Settings {
   runOnOpen: boolean;
   /** Days the people on closed leads, and run reports, are kept (FR-9.7). */
   retentionDays: number;
-  /** Sources switched on or off (FR-10.3). Funding news runs only with a Firecrawl key. Fresh posts can't run yet, so they aren't here. */
+  /** Sources switched on or off (FR-10.3). Funding news and fresh posts run only with a Firecrawl key. */
   sources: SourceSwitches;
   /** The local date of the last backup download, for the 7-day reminder (FR-9.2). */
   lastBackupOn: string | null;
@@ -219,6 +226,21 @@ export interface AppApplication extends StoredApplication {
 }
 
 /**
+ * True when the data needs format 8 (FRD D26): fresh posts switched off, or a lead read from a search preview,
+ * among the saved leads or a stopped hunt's (Run again and Dismiss bring those in). Any `readFrom` counts, though
+ * the readers keep only 'search-preview': counting more is the stricter side. Sample leads are counted as
+ * the rest are: they never carry the mark, so it changes nothing. Used by `formatVersionFor` for stored data and
+ * by backupFiles for get-me-hired.json, so both say 8 for the same data.
+ */
+export function needsPostsFormat(data: { settings?: Pick<Settings, 'sources'>; leads?: readonly Lead[]; huntInProgress?: HuntCheckpoint | null }): boolean {
+  // Runs inside the save's transaction, so odd stored data (a lead with no sources list, settings with no
+  // sources) must not throw there.
+  const marked = (leads: readonly Lead[] | undefined) =>
+    (leads ?? []).some((lead) => Array.isArray(lead?.sources) && lead.sources.some((source) => source?.readFrom !== undefined));
+  return data.settings?.sources?.posts === false || marked(data.leads) || marked(data.huntInProgress?.leads);
+}
+
+/**
  * The format version data must be stamped with: 2 once it holds CV data (a
  * bank, an application row, or an application record: `hasRecords`, counted
  * inside the save), else 1 (FRD D24). An app that reads only version 1 then
@@ -228,13 +250,22 @@ export interface AppApplication extends StoredApplication {
  * cleared, the data needs it no longer. And for 6: when the last removed
  * application is allowed again, the list is empty and nothing needs 6. And
  * for 7: when the last CV version is cleared, or goes with its application,
- * storage leaves `cvFolders` out.
+ * storage leaves `cvFolders` out. And for 8: when posts are on again and no lead holds the mark.
  * `allowedAgain` is no part of this: it never leaves the browser.
  */
 export function formatVersionFor(
-  data: Pick<AppData, 'bank' | 'applications'> & { runs?: readonly RunRecord[]; removedApplications?: readonly string[]; cvFolders?: readonly string[] },
+  data: Pick<AppData, 'bank' | 'applications'> & {
+    runs?: readonly RunRecord[];
+    removedApplications?: readonly string[];
+    cvFolders?: readonly string[];
+    settings?: Pick<Settings, 'sources'>;
+    leads?: readonly Lead[];
+    huntInProgress?: HuntCheckpoint | null;
+  },
   hasRecords = false,
 ): number {
+  // An app that reads only 7 would save the posts switch away, and show a preview-read lead as checked.
+  if (needsPostsFormat(data)) return 8;
   // An app that reads only 6 writes a record again without its CV version (an import's "use the backup's").
   if ((data.cvFolders?.length ?? 0) > 0) return 7;
   // An app that reads only 5 would bring a removed application back, and save the folder's file without the list.

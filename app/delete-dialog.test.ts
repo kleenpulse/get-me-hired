@@ -46,7 +46,7 @@ describe('what stays after a person is deleted (deleteStays)', () => {
 
   it('is the dialog’s one list: LeadCard reads no line of it itself', () => {
     const code = readFileSync(new URL('../components/LeadCard.tsx', import.meta.url), 'utf8');
-    expect(code).toContain('{deleteStays(data, Boolean(folder)).map((line) => (');
-    expect(code).not.toMatch(/\.stays\b|applicationNotes|savedCvs|folderCopies/);
+    expect(code).toContain('{deleteStays(data, Boolean(folder), lead).map((line) => (');
+    expect(code).not.toMatch(/\.stays\b|applicationNotes|savedCvs|folderCopies|postLink/);
   });
 });

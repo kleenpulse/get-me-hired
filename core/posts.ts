@@ -23,7 +23,7 @@
 //     the address, email addresses from the preview. Never from the model.
 //   - Likes are never read: the preview has none (a stated limit).
 
-import { knownPromptBound } from './budget';
+import { knownPromptBound, MAX_POST_SEARCHES } from './budget';
 import { localDate } from './dates';
 import { findEmails, isQuoted } from './evidence';
 import type { SearchHit } from './firecrawl';
@@ -35,10 +35,11 @@ import { leadKey, normaliseUrl } from './lead-key';
 import { checkPostAge, decodePostTime, type PostPlatform } from './post-age';
 import type { Profile } from './profile';
 import { computeTier } from './ranking';
-import { isPostHost, stopsTheHunt, type StageContext, type StageEnd } from './real-hunt';
+import { foldName } from './name-match';
+import { isPostHost } from './post-url';
+import { stopsTheHunt, type StageContext, type StageEnd } from './real-hunt';
 
-/** At most this many searches a hunt: 2 credits each when Firecrawl's price holds (FRD §19, the posts probe). */
-export const MAX_POST_SEARCHES = 6;
+export { MAX_POST_SEARCHES } from './budget';
 /** Results asked for in one search. */
 export const SEARCH_LIMIT = 10;
 /** At most this many fresh posts go to the model in one hunt. */
@@ -211,6 +212,17 @@ export interface PostVerdict {
 }
 
 const POSTER_ROLE: Record<PostPlatform, string> = { linkedin: 'Posted on LinkedIn', x: 'Posted on X' };
+/**
+ * The poster when code can read no person's name, as the Hacker News stage's "Hacker News poster" (AC-5.1):
+ * so the preview's addresses and the post link aren't lost. Never for an investor.
+ */
+export const POSTER_STAND_IN: Record<PostPlatform, string> = { linkedin: 'LinkedIn poster', x: 'X poster' };
+
+/** True when a name read from a post is the company's own, with or without its legal suffix. */
+function isCompanyName(name: string, company: string): boolean {
+  const fold = (text: string) => foldName(withoutSuffix(text.trim()));
+  return fold(name) !== '' && fold(name) === fold(company);
+}
 
 /**
  * Turns one model verdict into a lead or a drop, checking every claim against
@@ -230,7 +242,8 @@ export function judgePost(verdict: PostVerdict, post: FreshPost, profile: Profil
     kind: 'drop',
     // A name the code couldn't find is never kept, and nor are the title's words: a LinkedIn
     // title names a person ("<Name>'s Post"), who would sit in the run report with no lead.
-    dropped: { company: companyFound ? company : '', reason, sourceUrl },
+    // Nor is the address, which may hold the poster's name (dropSource in hunt.ts).
+    dropped: { company: companyFound ? company : '', reason, sourceUrl: '' },
   });
 
   if (!companyFound) return drop('unverifiable');
@@ -255,10 +268,15 @@ export function judgePost(verdict: PostVerdict, post: FreshPost, profile: Profil
   if (profile.skipCompanies.some((item) => mentions(company, item))) return drop('skip-list');
   if (profile.skipRoles.some((item) => mentions(roleLine, item))) return drop('skip-list');
 
-  // Who posted counts only with its words found. A company's own page or an investor
-  // is not a person to write to, and nothing here finds the company's people yet (FR-4.17).
+  // Who posted counts only with its words found. The poster comes first (AC-5.1), named by
+  // code: a company page's name is the company's, so it, and a name that is only the
+  // company's, gives the stand-in. An investor is not a person to write to, and nothing here
+  // finds the company's people yet (FR-4.17), so it gives none. An investor whose words
+  // aren't found is `unknown`, and gets a person (a stated limit).
   const poster = verdict.poster !== 'unknown' && quoted(verdict.posterEvidence) ? verdict.poster : 'unknown';
-  const name = poster === 'employee' || poster === 'unknown' ? posterName(hit, platform) : null;
+  const read = poster === 'employee' || poster === 'unknown' ? posterName(hit, platform) : null;
+  const name =
+    poster === 'investor' ? null : read !== null && !isCompanyName(read, company) ? read : POSTER_STAND_IN[platform];
   const emails = [...new Set(parts.flatMap(findEmails))];
   const people: Person[] = name
     ? [
@@ -364,7 +382,7 @@ export async function runPostsStage(context: StageContext): Promise<StageEnd> {
     if (result.kind === 'cancelled') return 'cancelled';
     if (result.kind === 'stop') {
       // A key, credit or connection problem: no more searches. What was found is still judged.
-      context.setReaderProblem(result.problem);
+      context.setReaderProblem('posts', result.problem);
       searchStopped = true;
       break;
     }

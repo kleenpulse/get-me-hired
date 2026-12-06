@@ -37,9 +37,9 @@ import { checkBriefWithEvidence, evidenceAfterBankChange, readBrief, writeBrief,
 import { settledLists } from './application-remove';
 import { storedCv } from './cv-store';
 import { bankRepair, repairedRecord } from './evidence-repair';
-import { FILE_FORMAT_VERSION, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
+import { FILE_FORMAT_VERSION, needsPostsFormat, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
-import { readSources, type SourceSwitches } from './sources';
+import { readSources, sourcesForFile, type SourceSwitches } from './sources';
 
 export const APP_VERSION = '0.1.0';
 
@@ -116,7 +116,7 @@ interface RunExtras {
 interface Extras {
   format_version: number;
   app_version: string;
-  settings: { daily_target: number; cadence: Cadence; monthly_cap: number; run_on_open: boolean; sources: SourceSwitches; retention_days: number };
+  settings: { daily_target: number; cadence: Cadence; monthly_cap: number; run_on_open: boolean; sources: ReturnType<typeof sourcesForFile>; retention_days: number };
   leads: Record<string, LeadExtras>;
   runs: RunExtras[];
   do_not_contact: string[];
@@ -195,9 +195,10 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
     // 5 with notes, so an app that reads only 4 refuses the file and never writes over it without them.
     // 6 with removed applications, so an app that reads only 5 never brings one back or writes the file without the list.
     // 7 with a cv.json, so an app that reads only 6 never brings the rest in with the CVs left out.
-    format_version: cvTexts.size > 0 ? 7 : removed.length > 0 ? 6 : notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
+    // 8 with fresh posts off or a lead read from a search preview, so an app that reads only 7 never saves either away.
+    format_version: needsPostsFormat({ settings: data.settings, leads }) ? 8 : cvTexts.size > 0 ? 7 : removed.length > 0 ? 6 : notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
     app_version: APP_VERSION,
-    settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: data.settings.sources, retention_days: data.settings.retentionDays },
+    settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: sourcesForFile(data.settings.sources), retention_days: data.settings.retentionDays },
     leads: Object.fromEntries(
       leads.map((lead) => [
         lead.key,
@@ -403,7 +404,9 @@ function readSource(value: unknown): LeadSource | null {
   if (!isObject(value) || !isString(value.url) || !isWebUrl(value.url)) return null;
   const kind = value.kind === 'post' || value.kind === 'funding' || value.kind === 'community' ? value.kind : 'post';
   const readBy = isProviderId(value.readBy) ? value.readBy : undefined;
-  return { kind, url: value.url, seen: isDay(value.seen) ? value.seen : '', ...(readBy ? { readBy } : {}) };
+  // The search preview mark (FRD D26): kept only as written, so a lead read from a preview never loses it.
+  const readFrom = value.readFrom === 'search-preview' ? value.readFrom : undefined;
+  return { kind, url: value.url, seen: isDay(value.seen) ? value.seen : '', ...(readBy ? { readBy } : {}), ...(readFrom ? { readFrom } : {}) };
 }
 
 function readHistory(value: unknown): StatusChange | null {

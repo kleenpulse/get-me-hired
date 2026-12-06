@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { huntEstimate } from '@/core/budget';
 import { emptyProfile, type Profile } from '@/core/profile';
+import { PROVIDERS } from '@/core/providers';
 import { emptyData, withDefaults, type AppData, type RunRecord } from './data';
 import { shouldRunOnOpen } from './run-on-open';
 
@@ -62,12 +64,18 @@ describe('run on open (FR-4.2)', () => {
   });
 
   it("doesn't start when every source is off, so no empty run blocks the day (FR-10.3)", () => {
-    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: true } }), ['gemini'], TODAY)).toBe(false);
-    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: false } }), ['gemini', 'firecrawl'], TODAY)).toBe(false);
+    // Funding and fresh posts on, with no Firecrawl key: neither can run.
+    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: true, posts: true } }), ['gemini'], TODAY)).toBe(false);
+    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: false, posts: false } }), ['gemini', 'firecrawl'], TODAY)).toBe(false);
   });
 
   it('starts with only funding news on, once a Firecrawl key is saved (FR-2.3)', () => {
-    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: true } }), ['gemini', 'firecrawl'], TODAY)).toBe(true);
+    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: true, posts: false } }), ['gemini', 'firecrawl'], TODAY)).toBe(true);
+  });
+
+  it('starts with only fresh posts on, once a Firecrawl key is saved (FRD D26)', () => {
+    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: false, posts: true } }), ['gemini', 'firecrawl'], TODAY)).toBe(true);
+    expect(shouldRunOnOpen(ready({ sources: { community: false, funding: false, posts: true } }), ['gemini'], TODAY)).toBe(false);
   });
 
   it('never takes a Firecrawl key for an AI provider key', () => {
@@ -76,6 +84,19 @@ describe('run on open (FR-4.2)', () => {
 
   it("doesn't start when the monthly cap would stop it (AC-4.13)", () => {
     expect(shouldRunOnOpen(ready({ monthlyCap: 1 }, [run('2026-11-02', { listCost: 1 })]), ['gemini'], TODAY)).toBe(false);
+  });
+
+  it("counts fresh posts' model calls in the cap's estimate when they will run (FRD D26)", () => {
+    const model = PROVIDERS.gemini.model;
+    const without = huntEstimate(model, false, false) ?? 0;
+    const withPosts = huntEstimate(model, false, true) ?? 0;
+    expect(withPosts).toBeGreaterThan(without);
+    // A cap the Hacker News thread alone fits under, and fresh posts would pass.
+    const monthlyCap = (without + withPosts) / 2;
+    const sources = { community: true, funding: false, posts: true };
+    expect(shouldRunOnOpen(ready({ monthlyCap, sources }), ['gemini', 'firecrawl'], TODAY)).toBe(false);
+    // With no Firecrawl key fresh posts won't run, so the cap counts only the thread.
+    expect(shouldRunOnOpen(ready({ monthlyCap, sources }), ['gemini'], TODAY)).toBe(true);
   });
 
   it('reads only a real true from saved data', () => {
