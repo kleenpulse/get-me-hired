@@ -3,14 +3,14 @@
 // profile", and leaving with unsaved changes asks first (AC-3.2). The profile
 // downloads and opens as the skill's `profile.md` (FR-3.5, AC-3.3).
 //
-// "Fill in from your CV" (FR-3.1) reads a Word file in the browser, asks before
-// its text goes to the user's AI provider and names it (FR-3.7, AC-3.7), and adds
-// what the draft found to the form. Nothing is saved until "Save profile"
-// (FR-3.2): only the call's cost is kept, toward the monthly cap. A LinkedIn PDF
-// and a portfolio URL are not read yet.
+// "Fill in from your CV or portfolio" (FR-3.1) reads a Word file in the browser,
+// or a web page through Firecrawl (FRD D28), asks before anything leaves and names
+// who gets it (FR-3.7, AC-3.7), and adds what the draft found to the form. Nothing
+// is saved until "Save profile" (FR-3.2): only the call's cost is kept, toward the
+// monthly cap. A PDF (a CV or a LinkedIn export) is not read yet.
 
-import { Check, Download, FileText, FileUp, Info, Plus, Send, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { Check, Download, FileText, FileUp, Globe, Info, Plus, Send, TriangleAlert, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import {
   badProofLinks,
   cleanProfile,
@@ -23,11 +23,13 @@ import {
   type Profile as ProfileData,
 } from '@/core/profile';
 import type { DocumentText } from '@/core/docx';
+import type { PageDocument } from '@/core/page-text';
 import { DRAFT_FIELDS, hasText, type ProfileDraft } from '@/core/profile-draft';
 import { PROVIDERS } from '@/core/providers';
 import { ChipField, FieldLabel, INPUT, TextField } from '@/components/fields';
 import { Banner, Button, Card, cx, IconButton, StatusPill } from '@/components/ui';
 import { mergeDraft, readCvFile } from '../cv-file';
+import { creditsLine, portfolioAddress, readNote } from '../portfolio';
 import { downloadText } from '../download';
 import { useOnline } from '../online';
 import { Link, setLeaveGuard } from '../router';
@@ -225,37 +227,46 @@ function Facts({ facts, onChange }: { facts: string[]; onChange: (facts: string[
   );
 }
 
+type CvSource = { kind: 'file'; document: DocumentText; fileName: string } | { kind: 'page'; url: string };
+
 type CvStep =
   | { kind: 'idle' }
   | { kind: 'reading' }
-  | { kind: 'ask'; document: DocumentText; fileName: string }
-  | { kind: 'working'; controller: AbortController };
+  | { kind: 'ask'; source: CvSource }
+  /** `label` says who is reading: Firecrawl the page, or the provider the text. */
+  | { kind: 'working'; controller: AbortController; label: string };
 
 type CvNote = { tone: 'info' | 'warning' | 'failure'; lines: string[] };
 
 /**
- * Fill in from your CV (FR-3.1). `fill` adds a draft to the form and says what
- * it added. `decline` is the user's no to sending, which points them to the five
- * questions (FR-3.7).
+ * Fill in from your CV or portfolio (FR-3.1). `fill` adds a draft to the form and
+ * says what it added. `decline` is the user's no to sending, which points them
+ * to the five questions (FR-3.7). A page is read by Firecrawl only after the ask
+ * (FRD D28), and every ending says the credits the read used.
  */
 function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; decline: () => void }) {
   const c = t.fromCv;
-  const { data, keyProviders, keyLock, actions } = useApp();
+  const p = c.page;
+  const { data, keyProviders, keyLock, readerKey, actions } = useApp();
   const online = useOnline();
   const [step, setStep] = useState<CvStep>({ kind: 'idle' });
   const [note, setNote] = useState<CvNote | null>(null);
+  const [address, setAddress] = useState('');
+  const [addressError, setAddressError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const sendButton = useRef<HTMLButtonElement>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
+  const pageButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const control = useRef<AbortController | null>(null);
   const lastStep = useRef<CvStep['kind']>('idle');
+  const lastSource = useRef<CvSource['kind']>('file');
 
   // A call still running when the screen goes away is stopped, and nothing is added.
   useEffect(() => () => control.current?.abort(), []);
   // Each step unmounts the button that started it, so focus moves to the next one a keyboard
-  // user needs: Send when the ask opens, Stop while it works, then back to the file button.
+  // user needs: Send when the ask opens, Stop while it works, then back to the button that started it.
   // After No, `decline` has already moved focus to the five questions, so it stays there.
   useEffect(() => {
     const from = lastStep.current;
@@ -263,8 +274,9 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
     if (step.kind === 'ask') sendButton.current?.focus();
     else if (step.kind === 'working') stopButton.current?.focus();
     else if (step.kind === 'idle' && (from === 'working' || from === 'reading')) {
-      // The file button is disabled while the keys are locked or the browser is offline.
-      (chooseButton.current?.disabled ? title.current : chooseButton.current)?.focus();
+      // Either button is disabled while the keys are locked or the browser is offline.
+      const back = lastSource.current === 'page' ? pageButton.current : chooseButton.current;
+      (back && !back.disabled ? back : title.current)?.focus();
     }
   }, [step.kind]);
 
@@ -272,11 +284,14 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
   const name = provider ? PROVIDERS[provider].name : '';
   const hasKey = provider !== null && keyProviders.includes(provider);
   const blocked = !hasKey ? c.noKey : keyLock === 'locked' || keyLock === 'damaged' ? c.locked : !online ? c.offline : null;
+  // The page part says on its own when only the Firecrawl key is missing.
+  const pageBlocked = blocked !== null || !readerKey;
 
   const pick = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    lastSource.current = 'file';
     setNote(null);
     setStep({ kind: 'reading' });
     const read = await readCvFile(file);
@@ -290,34 +305,80 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
       setStep({ kind: 'idle' });
       return setNote({ tone: 'failure', lines: [c.noText] });
     }
-    setStep({ kind: 'ask', document: read.document, fileName: file.name });
+    setStep({ kind: 'ask', source: { kind: 'file', document: read.document, fileName: file.name } });
   };
 
-  const send = async (document: DocumentText) => {
-    const controller = new AbortController();
-    control.current = controller;
-    setStep({ kind: 'working', controller });
+  const askForPage = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pageBlocked) return;
+    const checked = portfolioAddress(address);
+    if (checked.kind !== 'ok') {
+      // Refused here: no request is made.
+      return setAddressError(checked.kind === 'linkedin' ? p.linkedIn : checked.kind === 'pdf' ? p.pdf : p.notWeb);
+    }
+    lastSource.current = 'page';
+    setAddressError(null);
+    setNote(null);
+    setStep({ kind: 'ask', source: { kind: 'page', url: checked.url } });
+  };
+
+  /** Drafts from a document's text and says what was added. `credits` are what the page read used, said on every ending. */
+  const draft = async (document: DocumentText | PageDocument, controller: AbortController, from: 'file' | 'page', credits: number) => {
+    const words = from === 'page' ? p : c;
+    const used = creditsLine(credits);
+    setStep({ kind: 'working', controller, label: from === 'page' ? p.working(name) : c.working(name) });
     const outcome = await actions.draftProfile(document, controller.signal);
     control.current = null;
     setStep({ kind: 'idle' });
-    if (outcome.kind === 'cancelled') return setNote({ tone: 'info', lines: [c.stopped] });
-    if (outcome.kind === 'no-key') return setNote({ tone: 'failure', lines: [c.noKey] });
-    if (outcome.kind === 'locked') return setNote({ tone: 'failure', lines: [c.locked] });
-    if (outcome.kind === 'no-text') return setNote({ tone: 'failure', lines: [c.noText] });
-    if (outcome.kind === 'failed') return setNote({ tone: 'failure', lines: [c.problems[outcome.problem](name)] });
-    const { draft } = outcome;
-    const leftOut = DRAFT_FIELDS.reduce((total, field) => total + (draft.leftOut[field] ?? 0), 0);
-    const added = fill(draft);
-    // Peach, check first: each value is printed in the CV, which is all the code could check.
+    if (outcome.kind === 'cancelled') return setNote({ tone: 'info', lines: [c.stopped, ...used] });
+    if (outcome.kind === 'no-key') return setNote({ tone: 'failure', lines: [c.noKey, ...used] });
+    if (outcome.kind === 'locked') return setNote({ tone: 'failure', lines: [c.locked, ...used] });
+    if (outcome.kind === 'no-text') return setNote({ tone: 'failure', lines: [from === 'page' ? p.noText : c.noText, ...used] });
+    if (outcome.kind === 'failed') {
+      const problem = from === 'page' && outcome.problem === 'unknown' ? p.draftUnknown(name) : c.problems[outcome.problem](name);
+      return setNote({ tone: 'failure', lines: [problem, ...used] });
+    }
+    const { draft: drafted } = outcome;
+    const leftOut = DRAFT_FIELDS.reduce((total, field) => total + (drafted.leftOut[field] ?? 0), 0);
+    const added = fill(drafted);
+    // Peach, check first: each value is printed in the document, which is all the code could check.
     setNote({
       tone: added.length > 0 ? 'warning' : 'info',
       lines: [
-        added.length > 0 ? c.added(added) : c.nothingNew,
-        ...(leftOut > 0 ? [c.leftOut(leftOut)] : []),
-        ...(draft.truncated ? [c.truncated] : []),
-        c.wishes,
+        added.length > 0 ? words.added(added) : words.nothingNew,
+        ...(leftOut > 0 ? [words.leftOut(leftOut)] : []),
+        ...(drafted.truncated ? [words.truncated] : []),
+        words.wishes,
+        ...used,
       ],
     });
+  };
+
+  const send = async (source: CvSource) => {
+    const controller = new AbortController();
+    control.current = controller;
+    if (source.kind === 'file') return draft(source.document, controller, 'file', 0);
+
+    setStep({ kind: 'working', controller, label: p.reading });
+    const read = await actions.readPortfolio(source.url, controller.signal);
+    if (read.kind !== 'ok') {
+      control.current = null;
+      setStep({ kind: 'idle' });
+      return setNote(readNote(read));
+    }
+    // Too little text: nothing goes to the provider (AC-3.1).
+    if (!hasText(read.document)) {
+      control.current = null;
+      setStep({ kind: 'idle' });
+      return setNote({ tone: 'failure', lines: [p.noText, ...creditsLine(read.credits)] });
+    }
+    // Stopped as the read came back: nothing goes to the provider either.
+    if (controller.signal.aborted) {
+      control.current = null;
+      setStep({ kind: 'idle' });
+      return setNote({ tone: 'info', lines: [c.stopped, ...creditsLine(read.credits)] });
+    }
+    return draft(read.document, controller, 'page', read.credits);
   };
 
   return (
@@ -331,12 +392,14 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
       {step.kind === 'ask' ? (
         <div role="group" aria-labelledby="cv-ask-title" className="flex flex-col gap-3 rounded-tile bg-background p-4">
           <h3 id="cv-ask-title" className="type-body-strong">
-            {c.askTitle(name)}
+            {step.source.kind === 'page' ? p.askTitle(name) : c.askTitle(name)}
           </h3>
-          <p className="max-w-[68ch] type-body">{c.askBody(step.fileName, name)}</p>
+          <p className="max-w-[68ch] break-words type-body">
+            {step.source.kind === 'page' ? p.askBody(step.source.url, name) : c.askBody(step.source.fileName, name)}
+          </p>
           <div className="flex flex-wrap gap-2">
-            <Button ref={sendButton} icon={Send} onClick={() => void send(step.document)}>
-              {c.send(name)}
+            <Button ref={sendButton} icon={Send} onClick={() => void send(step.source)}>
+              {step.source.kind === 'page' ? p.send(name) : c.send(name)}
             </Button>
             <Button
               variant="quiet"
@@ -353,39 +416,76 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
       ) : step.kind === 'working' ? (
         <div className="flex flex-wrap items-center gap-3">
           <StatusPill dot pulsing>
-            {c.working(name)}
+            {step.label}
           </StatusPill>
           <Button ref={stopButton} onClick={() => step.controller.abort()}>
             {c.stop}
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button ref={chooseButton} icon={FileText} disabled={blocked !== null || step.kind === 'reading'} onClick={() => fileInput.current?.click()}>
-            {step.kind === 'reading' ? c.reading : c.choose}
-          </Button>
-          {blocked && <p className="min-w-0 flex-1 basis-56 text-ink-2 type-small">{blocked}</p>}
-          {!hasKey && (
-            <Link
-              to="settings"
-              className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
-            >
-              {c.addKey}
-            </Link>
-          )}
-          {/* The button above opens this. It stays hidden, and its label keeps form tools happy. */}
-          <label className="hidden">
-            {c.choose}
-            <input
-              ref={fileInput}
-              type="file"
-              name="cv"
-              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-              tabIndex={-1}
-              onChange={(event) => void pick(event)}
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button ref={chooseButton} icon={FileText} disabled={blocked !== null || step.kind === 'reading'} onClick={() => fileInput.current?.click()}>
+              {step.kind === 'reading' ? c.reading : c.choose}
+            </Button>
+            {blocked && <p className="min-w-0 flex-1 basis-56 text-ink-2 type-small">{blocked}</p>}
+            {!hasKey && (
+              <Link
+                to="settings"
+                className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
+              >
+                {c.addKey}
+              </Link>
+            )}
+            {/* The button above opens this. It stays hidden, and its label keeps form tools happy. */}
+            <label className="hidden">
+              {c.choose}
+              <input
+                ref={fileInput}
+                type="file"
+                name="cv"
+                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                tabIndex={-1}
+                onChange={(event) => void pick(event)}
+              />
+            </label>
+          </div>
+
+          <p className="max-w-[68ch] type-body">{p.body}</p>
+          <form noValidate onSubmit={askForPage} className="flex flex-wrap items-start gap-3">
+            <TextField
+              label={p.label}
+              help={p.help}
+              error={addressError ?? undefined}
+              value={address}
+              onChange={(value) => {
+                setAddress(value);
+                setAddressError(null);
+              }}
+              type="url"
+              inputMode="url"
+              autoComplete="url"
+              spellCheck={false}
+              disabled={pageBlocked}
+              className="min-w-0 flex-1 basis-64"
             />
-          </label>
-        </div>
+            {/* Lined up with the input: the label above it is one line of small text. */}
+            <Button ref={pageButton} type="submit" icon={Globe} disabled={pageBlocked || step.kind === 'reading'} className="sm:mt-7">
+              {p.read}
+            </Button>
+          </form>
+          {blocked === null && !readerKey && (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="min-w-0 flex-1 basis-56 text-ink-2 type-small">{p.needsReader}</p>
+              <Link
+                to="settings"
+                className="inline-flex min-h-10 items-center rounded-pill bg-card-nested px-5 no-underline type-button hover:brightness-95"
+              >
+                {p.addReaderKey}
+              </Link>
+            </div>
+          )}
+        </>
       )}
 
       <div role="status" className="empty:hidden">

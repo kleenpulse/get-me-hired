@@ -316,7 +316,7 @@ Spacing steps: 4 (rows inside a card), 8, 12, 16 (between cards), 24 (between gr
 | Lead detail | A side panel, 480px, floating over the right of the screen. Full width on phones | None | Mark as emailed, for each person |
 | History | One column of cards, 860px max. Each run is a card with its report | None | None |
 | Draft checker | Two columns: the paste box, then the 6 checks | None | Check my draft |
-| Your profile | One column of group cards, 760px max. First, "Fill in from your CV": a file button, then an ask that names the provider before anything is sent (a `bg-background` block with Send and a quiet No), then a peach banner saying what was added and that each value must be checked. A save bar floats at the bottom: the save state in words, then the button | None | Save profile |
+| Your profile | One column of group cards, 760px max. First, "Fill in from your CV or portfolio": a file button, then a field for a page's address with a Read page button beside it (below it on narrow screens), then an ask that names who gets what before anything is sent (a `bg-background` block with Send and a quiet No; for a page it names the address, Firecrawl, the usual credit and the provider), a status pill with Stop while Firecrawl or the provider reads, then a peach banner saying what was added and that each value must be checked, and the Firecrawl credits a page read used. A save bar floats at the bottom: the save state in words, then the button | None | Save profile |
 | Settings, Data and backup | Two columns of group cards | None | None. Changes save as they're made |
 
 ### The workspace (CV half, not built)

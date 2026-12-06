@@ -22,6 +22,8 @@ import type { Lead, LeadStatus, StatusChange } from '@/core/lead';
 import { cleanProfile, missingFields, type Profile } from '@/core/profile';
 import type { DocumentText } from '@/core/docx';
 import type { DraftResult } from '@/core/profile-draft';
+import type { PageDocument } from '@/core/page-text';
+import type { PortfolioRead } from './portfolio';
 import { classifyProviderError, isProviderId, loadModel, loadSdk, PROVIDER_IDS, PROVIDERS, type KeyId, type ProviderId } from '@/core/providers';
 import {
   markEmailed,
@@ -148,7 +150,13 @@ interface Actions {
    * cost is saved, toward the monthly cap: the draft goes back to the screen for
    * review, and nothing of it is stored before "Save profile" (FR-3.2).
    */
-  draftProfile: (document: DocumentText, signal: AbortSignal) => Promise<ProfileDraftOutcome>;
+  draftProfile: (document: DocumentText | PageDocument, signal: AbortSignal) => Promise<ProfileDraftOutcome>;
+  /**
+   * Reads a page the user named as their own through Firecrawl (FR-3.1, FRD D28), only after the screen asked.
+   * The cap is checked first against the largest draft a page can make, so no credit is spent on a page the cap
+   * would stop. The draft itself is `draftProfile`.
+   */
+  readPortfolio: (url: string, signal: AbortSignal) => Promise<PortfolioRead>;
   /** Runs the app in memory only, after the browser refused to store data. */
   continueWithoutSaving: () => void;
   /** Changes settings that save as they're made: the daily target, the display, the cap, the sources (FR-10.2, FR-10.5). */
@@ -1069,6 +1077,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
           void commit((current) => addExtraSpend(current, record));
         }
         return result;
+      },
+
+      readPortfolio: async (url, signal) => {
+        if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') return { kind: 'locked' };
+        const provider = latest.current.settings.provider;
+        if (!provider || !keys.current[provider]) return { kind: 'no-key' };
+        const key = keys.current.firecrawl;
+        if (!key) return { kind: 'no-reader' };
+        const today = localDate(new Date());
+        const budget = new Budget(PROVIDERS[provider].model, latest.current.settings.monthlyCap, spentThisMonth(spendRecords(latest.current), today).usd);
+        let loaded: [typeof import('@/core/firecrawl'), typeof import('@/core/page-text'), typeof import('@/core/profile-draft')];
+        try {
+          loaded = await Promise.all([import('@/core/firecrawl'), import('@/core/page-text'), import('@/core/profile-draft')]);
+        } catch {
+          // The code didn't load: nothing was asked of Firecrawl.
+          return signal.aborted ? { kind: 'cancelled', credits: 0 } : { kind: 'not-loaded' };
+        }
+        const [{ readPage }, { pageDocument }, { pageDraftBound }] = loaded;
+        if (!budget.allows(pageDraftBound(), NO_USAGE)) return { kind: 'cap-reached' };
+        // maxAge 0: the user may have just changed the page. A fresh read costs what a cached one does.
+        const read = await readPage({ key, url, maxAgeMs: 0, ownPage: true, fetch: window.fetch.bind(window), signal });
+        if (read.kind !== 'ok') return read;
+        return { kind: 'ok', document: pageDocument(read.page), credits: read.credits };
       },
 
       updateSettings: (change) => setData((current) => ({ ...current, settings: { ...current.settings, ...change } })),
