@@ -58,17 +58,56 @@ function unquote(value: string): string {
   return match ? (match[2] ?? '') : text;
 }
 
+/** A literal block's header: `|`, `|-` or `|+`, with an optional indentation digit before or after the sign. */
+const LITERAL_BLOCK = /^\|(?:([1-9])([+-])?|([+-])([1-9])?)?$/;
+
+/**
+ * The literal block that starts after line `start - 1` (`key: |`), or `null` when none starts there. Keys sit at
+ * column 0 in this reader, so the block is every following line that is blank or starts with a space; it ends at
+ * the first other line. Its indentation is the header's digit, or else the first non-blank line's leading spaces,
+ * and each line loses that many, or its own leading spaces when it has fewer. Chomping as YAML: `-` keeps no final
+ * line break, none keeps one, `+` keeps them all. A block whose first non-blank line is indented with a tab is no
+ * block here, and is left as before. A tab-led line later in a block ends it there, and the lines after it are
+ * dropped with no word: only YAML that is not valid has one, so it is not handled.
+ */
+function readLiteralBlock(lines: readonly string[], start: number, header: string): { value: string; next: number } | null {
+  const sign = LITERAL_BLOCK.exec(header);
+  if (!sign) return null;
+  const digit = sign[1] ?? sign[4];
+  const chomp = sign[2] ?? sign[3] ?? '';
+  let next = start;
+  while (next < lines.length && (/^\s*$/.test(lines[next] ?? '') || (lines[next] ?? '').startsWith(' '))) next += 1;
+  // The first line with text after the header, in the block or not: a tab before it means a block this reader leaves.
+  const after = lines.slice(start).find((line) => /\S/.test(line));
+  if (after !== undefined && /^[ \t]*\t/.test(after)) return null;
+  const block = lines.slice(start, next);
+  const first = block.find((line) => /\S/.test(line));
+  const indent = digit ? Number(digit) : (first?.match(/^ */)?.[0].length ?? 0);
+  const kept = block.map((line) => line.slice(Math.min(indent, line.match(/^ */)?.[0].length ?? 0)));
+  let last = kept.length;
+  while (last > 0 && !/\S/.test(kept[last - 1] ?? '')) last -= 1;
+  const content = kept.slice(0, last).join('\n');
+  const value =
+    chomp === '-' ? content : chomp === '+' ? (kept.length > 0 ? `${kept.join('\n')}\n` : '') : content ? `${content}\n` : '';
+  return { value, next };
+}
+
 /**
  * The small part of YAML frontmatter that write-ups use: `key: value`,
- * a quoted value, an inline list `[a, b]`, and a list of `- item` lines.
- * Anything else is left alone.
+ * a quoted value, an inline list `[a, b]`, a list of `- item` lines, and a
+ * literal block (`key: |`, `|-`, `|+`) whose indented lines are its text: a
+ * line in it that looks like a key or a list item is text, never a field. The
+ * folded forms (`>`), a block indented with tabs and a block inside a list are
+ * not read: their header stays the value, as before. Anything else is left alone.
  */
 export function readFrontmatter(text: string): { fields: Record<string, string | string[]>; body: string } {
   const match = /^﻿?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
   if (!match) return { fields: {}, body: text };
   const fields: Record<string, string | string[]> = {};
   let listKey: string | null = null;
-  for (const line of (match[1] ?? '').split(/\r?\n/)) {
+  const lines = (match[1] ?? '').split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? '';
     // A list item under a key, indented or not.
     const item = /^\s*-\s+(.*)$/.exec(line);
     if (item && listKey) {
@@ -94,11 +133,34 @@ export function readFrontmatter(text: string): { fields: Record<string, string |
         .filter((entry) => entry !== '');
       listKey = null;
     } else {
-      fields[key] = unquote(value);
+      const block = readLiteralBlock(lines, index + 1, value);
+      if (block) {
+        fields[key] = block.value;
+        index = block.next - 1;
+      } else fields[key] = unquote(value);
       listKey = null;
     }
   }
   return { fields, body: text.slice(match[0].length) };
+}
+
+/**
+ * The text a write-up's facts, dates and claims are read from: its body when the body holds any text, else its
+ * frontmatter `description` (a literal block or a plain value) when that holds any. Some sites keep the whole
+ * write-up there and render it as Markdown. A body with text always wins, so a one-line summary above a body is
+ * never read twice.
+ */
+export function writeUpText(file: WriteUpFile): {
+  fields: Record<string, string | string[]>;
+  text: string;
+  from: 'body' | 'description';
+} {
+  const { fields, body } = readFrontmatter(file.text);
+  const description = fields.description;
+  if (!/\S/.test(body) && typeof description === 'string' && /\S/.test(description)) {
+    return { fields, text: description, from: 'description' };
+  }
+  return { fields, text: body, from: 'body' };
 }
 
 // A month is one of the real names or their short forms, so "marketing" is not March and
@@ -164,9 +226,12 @@ const HEADING = /^#{1,6}\s+(.*?)\s*#*\s*$/;
 const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/;
 const FENCE = /^\s{0,3}(```|~~~)/;
 
-/** One write-up as a suggested entry. Its title falls back to the first heading, then to the file name. */
+/**
+ * One write-up as a suggested entry, read from `writeUpText`. Its title falls back to the body's first heading, then
+ * to the file name. A text from `description` gives no title: its headings name sections ("What I built"), not the work.
+ */
 export function readWriteUp(file: WriteUpFile): SuggestedEntry {
-  const { fields, body } = readFrontmatter(file.text);
+  const { fields, text: body, from } = writeUpText(file);
   const text = (key: string) => {
     const value = fields[key];
     return typeof value === 'string' ? value : '';
@@ -224,7 +289,7 @@ export function readWriteUp(file: WriteUpFile): SuggestedEntry {
   const fileName = file.name.split('/').pop() ?? file.name;
   return {
     file: file.name,
-    title: text('title') || firstHeading || fileName.replace(/\.md$/i, ''),
+    title: text('title') || (from === 'body' ? firstHeading : '') || fileName.replace(/\.md$/i, ''),
     link: text('link'),
     date: text('date'),
     stack,

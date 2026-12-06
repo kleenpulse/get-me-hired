@@ -47,7 +47,7 @@
 // gives no claim.
 
 import type { Claim } from './bank-conflicts';
-import { findDateRanges, readFrontmatter, type SuggestedDates, type WriteUpFile } from './write-ups';
+import { findDateRanges, writeUpText, type SuggestedDates, type WriteUpFile } from './write-ups';
 
 const FENCE = /^\s{0,3}(```|~~~)/;
 /** The word right before "at" must be one of these: a work verb or a role noun. */
@@ -82,7 +82,7 @@ export function employersAfterAt(sentence: string, range: SuggestedDates): strin
 
 /** Role-date claims from one write-up (see the top of this file). */
 export function writeUpClaims(file: WriteUpFile): Claim[] {
-  const { body } = readFrontmatter(file.text);
+  const { text: body } = writeUpText(file);
   const prose: string[] = [];
   let fence: string | null = null;
   for (const line of body.split(/\r?\n/)) {
