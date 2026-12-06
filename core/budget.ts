@@ -98,9 +98,16 @@ export const HUNT_ESTIMATE: Usage = { calls: 10, inputTokens: 40_000, outputToke
 export const FUNDING_ESTIMATE: Usage = { calls: 9, inputTokens: 40_000, outputTokens: 5_000, unreported: 0 };
 
 /**
- * What the fresh posts stage adds, when it runs. Not measured yet: worked out
- * from its most, 40 posts in batches of 10, so 4 calls of about 4,000 tokens in
- * and up to 2,000 out. To be checked against the first smoke test.
+ * At most this many fresh posts searches a hunt: 2 credits each when Firecrawl's price holds (FRD §19, the posts
+ * probe). Here, not in posts.ts, so the Settings screen can name it without loading the hunt.
+ */
+export const MAX_POST_SEARCHES = 6;
+
+/**
+ * What the fresh posts stage adds, when it runs: worked out from its most, 40
+ * posts in batches of 10, so 4 calls of about 4,000 tokens in and up to 2,000
+ * out. The smoke test of 2026-12-06 (FRD §19 finding 16) made 1 call, 504
+ * tokens in and 75 out, far below it, so it is kept as the bound.
  */
 export const POSTS_ESTIMATE: Usage = { calls: 4, inputTokens: 16_000, outputTokens: 8_000, unreported: 0 };
 

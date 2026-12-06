@@ -15,7 +15,7 @@ import { flushSync } from 'react-dom';
 import { sameEntry, type BlockEntry } from '@/core/block';
 import { Budget, spentThisMonth } from '@/core/budget';
 import { localDate } from '@/core/dates';
-import { waitingSteps, type HuntProgress, type HuntResult, type HuntRunner, type HuntStep } from '@/core/hunt';
+import { waitingSteps, type HuntProgress, type HuntResult, type HuntRunner } from '@/core/hunt';
 import { NO_USAGE } from '@/core/prices';
 import type { Lead, LeadStatus, StatusChange } from '@/core/lead';
 import { cleanProfile, missingFields, type Profile } from '@/core/profile';
@@ -54,6 +54,7 @@ import { downloadBlob } from './download';
 import { addressesAt, deletePerson, deleteShownReports, longerLeft, personToFind, reportsNaming, type ShownReport } from './erase';
 import { capAllowsStart, capState, spendRecords, type CapState } from './cap';
 import { addFound, applyBlocks } from './found';
+import { readerProblemLines } from './run-report';
 import { browserLocks, HUNT_LOCK, withHuntLock } from './hunt-lock';
 import { settleInterrupted } from './interrupted';
 import { unsavedScreen } from './router';
@@ -62,7 +63,7 @@ import { useOnline } from './online';
 import { guardedSave, settled, type GuardedSettings, type SaveCheck } from './settled';
 import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
-import { anySourceOn, huntSources } from './sources';
+import { anySourceOn, huntSources, stepsWhenLoadFailed } from './sources';
 import { needsRekey, TabSync, type RecordOutcome, type WriteOutcome } from './tab-sync';
 import { applyInMemory, editInMemory } from './memory-records';
 import type { CvSaved, RecordRead, SaveKind } from './cv-store';
@@ -446,7 +447,7 @@ function huntMessage(result: HuntResult, added: number, provider: ProviderId | n
   const outcome = added === 0 ? strings.hunt.nothingNew : strings.hunt.finished(added);
   return [
     outcome,
-    result.readerProblem ? strings.hunt.readerFailed(result.readerProblem) : '',
+    ...readerProblemLines(result.readerProblems ?? []),
     result.failedSources?.length ? strings.hunt.failedSources(result.failedSources) : '',
     result.unread ? strings.hunt.unread(result.unread) : '',
   ]
@@ -789,9 +790,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 fetch: window.fetch.bind(window),
                 knownKeys: new Set(leads.map((lead) => lead.key)),
                 blockList: latest.current.doNotContact,
-                // The user's switches (FR-10.3). Funding news runs only with a Firecrawl key: it
-                // reads each page with its links, so every round is checked in code (FRD §19).
-                sources: huntSources(latest.current.settings, Boolean(readerKeyValue)),
+                // The user's own switches (FR-10.3). Funding news and fresh posts run only with a
+                // Firecrawl key (FRD §19, D26); without one, core says each needs it, not that it is off.
+                sources: { ...latest.current.settings.sources },
                 ...(readerKeyValue ? { pageReader: { key: readerKeyValue } } : {}),
                 // Checked before every model call. A free model has no cap to reach.
                 ...(cap && cap.kind === 'ok' ? { cap: { usd: cap.cap, spentUsd: cap.spent.usd } } : {}),
@@ -826,17 +827,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .catch((error: unknown) => {
           // The hunt couldn't even load (offline, say). It still gets a run and a report (AC-8.1).
           const problem = classifyProviderError(error);
-          // The same rule as real-hunt.ts: search steps and switched-off stages say so, the rest failed.
-          const on = huntSources(latest.current.settings, Boolean(readerKeyValue));
-          const steps = waitingSteps().map((step): HuntStep =>
-            step.id === 'posts' || step.id === 'freshness'
-              ? { ...step, state: 'skipped', skipReason: 'needs-search' }
-              : step.id === 'funding' && !readerKeyValue
-                ? { ...step, state: 'skipped', skipReason: 'needs-page-reader' }
-                : (step.id === 'funding' || step.id === 'community') && !on[step.id]
-                  ? { ...step, state: 'skipped', skipReason: 'switched-off' }
-                  : { ...step, state: 'failed' },
-          );
+          // The same rule as real-hunt.ts (stepsWhenLoadFailed).
+          const steps = stepsWhenLoadFailed(latest.current.settings.sources, Boolean(readerKeyValue));
           const saved = commit((current) => addFound(current, { status: 'failed', problem, leads: [], dropped: [], steps }, new Date(), sample, provider)).then(
             () => undefined,
           );
@@ -875,7 +867,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!sample && !anySourceOn(settings, Boolean(readerKeyValue))) return;
     // A real hunt that could go past this month's cap doesn't start (AC-4.13). Today says why.
     const today = localDate(new Date());
-    const cap = !sample && provider ? capState(latest.current, provider, today, huntSources(settings, Boolean(readerKeyValue)).funding) : null;
+    const running = huntSources(settings, Boolean(readerKeyValue));
+    const cap = !sample && provider ? capState(latest.current, provider, today, running.funding, running.posts) : null;
     if (cap && !capAllowsStart(cap)) return;
 
     // Taken now, so a second click while the lock is asked for does nothing either.

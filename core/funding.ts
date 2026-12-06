@@ -225,7 +225,7 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
 
   /** The page reader stopped (a wrong key, no credits): the rest of the hunt still runs. */
   const readerStopped = (problem: KeyProblem): StageEnd => {
-    context.setReaderProblem(problem);
+    context.setReaderProblem('funding', problem);
     set('funding', { state: 'failed', count: checked });
     return 'done';
   };

@@ -336,14 +336,14 @@ describe('the monthly cap in a backup (AC-4.13)', () => {
   });
 
   it('carries the source switches, and takes only a real true or false (FR-10.3)', async () => {
-    const data: AppData = { ...emptyData(), settings: { ...emptyData().settings, sources: { community: false, funding: false } } };
+    const data: AppData = { ...emptyData(), settings: { ...emptyData().settings, sources: { community: false, funding: false, posts: true } } };
     const result = await readBackup(backupZip(data, NOW), inflateRaw);
     if (!result.ok) throw new Error('backup unreadable');
-    expect(result.incoming.settings?.sources).toEqual({ community: false, funding: false });
-    // A backup from before the funding switch: funding comes in on, as in a fresh browser.
+    expect(result.incoming.settings?.sources).toEqual({ community: false, funding: false, posts: true });
+    // A backup from before the funding switch: funding comes in on, as in a fresh browser, and fresh posts too.
     const older = await read({ settings: { ...settings(5), sources: { community: false } } });
-    expect(older.settings?.sources).toEqual({ community: false, funding: true });
-    for (const bad of [{ community: 'false' }, 'off', null, {}, { community: true, funding: 'on' }]) {
+    expect(older.settings?.sources).toEqual({ community: false, funding: true, posts: true });
+    for (const bad of [{ community: 'false' }, 'off', null, {}, { community: true, funding: 'on' }, { community: true, posts: 'off' }]) {
       const incoming = await read({ settings: { ...settings(5), sources: bad } });
       expect(incoming.settings).not.toBeNull();
       expect(incoming.settings).not.toHaveProperty('sources');

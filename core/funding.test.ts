@@ -417,14 +417,14 @@ describe('when the Firecrawl key stops working', () => {
   it('fails the funding step, says why, and lets the rest of the hunt finish', async () => {
     const result = await hunt(standIn([], { listingStatus: 401 }));
     expect(result.status).toBe('completed');
-    expect(result.readerProblem).toBe('wrong-key');
+    expect(result.readerProblems).toEqual([{ step: 'funding', problem: 'wrong-key' }]);
     expect(result.steps.find((step) => step.id === 'funding')?.state).toBe('failed');
   });
 
   it('runs out of credits partway, and counts the rounds it could not read', async () => {
     const result = await hunt(standIn([], { articleStatus: 402 }));
     expect(result.status).toBe('completed');
-    expect(result.readerProblem).toBe('no-credit');
+    expect(result.readerProblems).toEqual([{ step: 'funding', problem: 'no-credit' }]);
     expect(result.leads).toEqual([]);
     expect(result.unread).toBe(4);
   });

@@ -147,9 +147,27 @@ describe('the run report (FR-8.1)', () => {
     expect(writeRunReport(INPUT)).not.toContain('left out:');
   });
 
-  it('says when Firecrawl stopped partway, under what it could not search', () => {
-    const report = writeRunReport({ ...INPUT, reader: { credits: 1, problem: 'no-credit' } });
-    expect(report).toContain("## Couldn't search today\n\n- Funding news stopped partway: your Firecrawl plan is out of credits.");
+  it('says when Firecrawl stopped early, under what it could not search, naming the stages that met it', () => {
+    const report = writeRunReport({ ...INPUT, reader: { credits: 1, problems: [{ step: 'funding', problem: 'no-credit' }] } });
+    expect(report).toContain("## Couldn't search today\n\n- Funding news stopped early: your Firecrawl plan is out of credits.");
+    // A wrong key met by the searches, which then failed funding without a call: one sentence for both.
+    const both = writeRunReport({
+      ...INPUT,
+      reader: { credits: 2, problems: [{ step: 'posts', problem: 'wrong-key' }, { step: 'funding', problem: 'wrong-key' }] },
+    });
+    expect(both).toContain('- Fresh posts and funding news stopped early: your Firecrawl key didn’t work. Check it in Settings.');
+    // A slow-down met by the searches, then funding out of credits: one sentence each, in the order met.
+    const two = writeRunReport({
+      ...INPUT,
+      reader: { credits: 3, problems: [{ step: 'posts', problem: 'rate-limited' }, { step: 'funding', problem: 'no-credit' }] },
+    });
+    const failed = two.split("## Couldn't search today\n\n")[1]?.split('\n\n')[0] ?? '';
+    expect(failed.split('\n')).toEqual([
+      '- Fresh posts stopped early: Firecrawl asked us to slow down. Try again in a few minutes.',
+      '- Funding news stopped early: your Firecrawl plan is out of credits.',
+    ]);
+    // Credits with no problem say nothing there.
+    expect(writeRunReport({ ...INPUT, reader: { credits: 4, problems: [] } })).not.toContain('stopped early');
   });
 
   it('says a free model costs nothing, and a sample hunt called nothing', () => {

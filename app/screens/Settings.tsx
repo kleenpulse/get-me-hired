@@ -23,7 +23,7 @@ import {
 } from '@/core/providers';
 import { FIRECRAWL_KEY_URL, FIRECRAWL_NAME, testFirecrawlKey } from '@/core/firecrawl';
 import { MAX_FUNDING_PAGES } from '@/core/funding-sources';
-import { spentThisMonth } from '@/core/budget';
+import { MAX_POST_SEARCHES, spentThisMonth } from '@/core/budget';
 import { PRICES_CHECKED_ON } from '@/core/prices';
 import {
   CLOSE_RANGE,
@@ -256,7 +256,7 @@ function KeyCard({ id }: { id: KeyId }) {
       ) : (
         <div className="flex flex-col gap-1.5">
           <p className="max-w-[68ch] type-body">{t.reader.caption}</p>
-          <p className="max-w-[68ch] text-ink-2 type-small">{t.reader.credits(MAX_FUNDING_PAGES)}</p>
+          <p className="max-w-[68ch] text-ink-2 type-small">{t.reader.credits(MAX_POST_SEARCHES, MAX_FUNDING_PAGES)}</p>
         </div>
       )}
 
@@ -890,7 +890,7 @@ function UnavailableSource({ name, tag, why }: { name: string; tag: string; why:
   );
 }
 
-/** FR-10.3: sources on or off. Funding news needs a Firecrawl key, and fresh posts can't run yet. */
+/** FR-10.3: sources on or off. Funding news and fresh posts need a Firecrawl key (FRD D26). */
 function SourcesCard() {
   const { data, readerKey, actions } = useApp();
   const s = t.sources;
@@ -929,7 +929,21 @@ function SourcesCard() {
       ) : (
         <UnavailableSource name={s.funding} tag={s.needsKey} why={s.fundingWhy} />
       )}
-      <UnavailableSource name={s.posts} tag={s.unavailable} why={s.postsWhy} />
+      {readerKey ? (
+        <div className="flex flex-col gap-1.5">
+          <ChoicePills
+            label={s.posts}
+            name="source-posts"
+            options={['off', 'on'] as const}
+            labels={s.choices}
+            value={sources.posts ? 'on' : 'off'}
+            onChange={(value) => actions.updateSettings({ sources: { ...sources, posts: value === 'on' } })}
+          />
+          <p className="max-w-[68ch] text-ink-2 type-small">{s.postsHelp}</p>
+        </div>
+      ) : (
+        <UnavailableSource name={s.posts} tag={s.needsKey} why={s.postsWhy} />
+      )}
     </Card>
   );
 }

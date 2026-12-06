@@ -19,6 +19,7 @@ import { applyBlockList, type BlockEntry } from './block';
 import { Budget, type CallBound } from './budget';
 import { readPage, searchWeb, type ReadOptions, type ReadResult, type SearchResult } from './firecrawl';
 import {
+  dropSource,
   waitingSteps,
   type DroppedLead,
   type FundingSkip,
@@ -30,9 +31,11 @@ import {
   type PostSearch,
   type PostSkip,
   type PostSkipCount,
+  type ReaderProblem,
 } from './hunt';
 import type { Lead } from './lead';
 import { checkPostAge } from './post-age';
+import { isPostHost } from './post-url';
 import type { Profile } from './profile';
 import { addUsage, NO_USAGE, type Usage } from './prices';
 import { classifyProviderError, loadModel, loadSdk, PROVIDERS, type KeyProblem, type ProviderId } from './providers';
@@ -98,8 +101,8 @@ export interface StageContext {
    * when `settings.pageReader` is set. `maxAgeMs` is the oldest cached copy allowed.
    */
   readPage: (url: string, maxAgeMs: number) => Promise<ReadResult>;
-  /** The page reader stopped working (a wrong key, no credits). Recorded for the message and the report. */
-  setReaderProblem: (problem: KeyProblem) => void;
+  /** The page reader stopped working for a stage (a wrong key, no credits). Recorded for the message and the report. */
+  setReaderProblem: (step: ReaderProblem['step'], problem: KeyProblem) => void;
   /** The time now, in milliseconds, read at the moment it's asked: a post's age is checked against it. */
   clock: () => number;
   /**
@@ -113,19 +116,7 @@ export interface StageContext {
   addPostSearch: (search: PostSearch) => void;
 }
 
-const POST_HOST = /^(?:(?:[a-z0-9-]+\.)*linkedin\.com|(?:www\.|mobile\.)?(?:x|twitter)\.com)$/i;
-
-/**
- * True when a web address is on LinkedIn or X itself. The post ID decoder reads
- * "linkedin.com/…" anywhere in an address, so an address on another site whose
- * path holds one must not be read as a post.
- */
-export function isPostHost(url: string): boolean {
-  const text = url.trim();
-  if (!URL.canParse(text)) return false;
-  const parsed = new URL(text);
-  return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && POST_HOST.test(parsed.hostname);
-}
+export { isPostHost } from './post-url';
 
 /**
  * Why a lead with a post source can't be kept, or `null` when it can (FRD §15,
@@ -170,7 +161,7 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
     let usage: Usage = NO_USAGE;
     let readerCredits = 0;
     let readsMade = false;
-    let readerProblem: KeyProblem | null = null;
+    const readerProblems: ReaderProblem[] = [];
     // Kept with or without a cap: it also works out what the run cost, with calls that
     // reported nothing at their bound, for the next hunt's monthly total (AC-4.13).
     const budget = new Budget(PROVIDERS[settings.provider].model, settings.cap?.usd ?? Infinity, settings.cap?.spentUsd ?? 0);
@@ -200,7 +191,7 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       usage,
       chargedUsd: budget.runCost(usage),
       ...(readsMade ? { readerCredits } : {}),
-      ...(readerProblem ? { readerProblem } : {}),
+      ...(readerProblems.length > 0 ? { readerProblems: readerProblems.map((entry) => ({ ...entry })) } : {}),
     });
 
     // Fresh posts run only when named (see `sources`), and search through the page reader.
@@ -229,6 +220,8 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       for (const id of ['funding', 'community'] as const) {
         set(id, on[id] ? { state: 'failed' } : { state: 'skipped', skipReason: 'switched-off' });
       }
+      // Funding with no Firecrawl key would never have run: it says why, as funding.ts does.
+      if (on.funding && !settings.pageReader) set('funding', { state: 'skipped', skipReason: 'needs-page-reader' });
       set('contacts', { state: 'failed' });
       return finish('failed', classifyProviderError(error));
     }
@@ -241,7 +234,8 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       model,
       set,
       keep: (found) => {
-        const sourceUrl = found.sources[0]?.url ?? '';
+        // A dropped post keeps no address: it may hold the poster's name (dropSource).
+        const sourceUrl = dropSource(found);
         // A post must still be under a day old now, by its own ID, not when the hunt began.
         const notFresh = postGuard(found, clock());
         // Blocked domains are dropped, and blocked people and addresses taken off (FR-5.7).
@@ -295,8 +289,8 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
         readerCredits += read.credits;
         return read;
       },
-      setReaderProblem: (problem) => {
-        readerProblem = problem;
+      setReaderProblem: (step, problem) => {
+        readerProblems.push({ step, problem });
       },
       clock,
       search: async (query, limit) => {
@@ -340,8 +334,10 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       if (signal.aborted) return finish('cancelled');
       // A wrong Firecrawl key or no credits, met by the searches, would fail every page read
       // too: funding is marked failed without asking again. Other problems may pass, so it tries.
-      if (id === 'funding' && settings.pageReader && (readerProblem === 'wrong-key' || readerProblem === 'no-credit')) {
+      const keyProblem = readerProblems.find((entry) => entry.problem === 'wrong-key' || entry.problem === 'no-credit');
+      if (id === 'funding' && settings.pageReader && keyProblem) {
         set('funding', { state: 'failed', count: 0 });
+        readerProblems.push({ step: 'funding', problem: keyProblem.problem });
         continue;
       }
       const end = await run();

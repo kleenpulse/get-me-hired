@@ -105,6 +105,25 @@ export interface PostSearch {
   fresh: number;
 }
 
+/** A page reader problem one stage met (FR-2.3). */
+export interface ReaderProblem {
+  step: 'posts' | 'funding';
+  problem: KeyProblem;
+}
+
+/**
+ * The address a dropped lead keeps: its first source's, or none when that source is a post. A LinkedIn post's
+ * address holds the poster's name (`/posts/<name>_…`), and a drop has no person for Delete a person to reach,
+ * so a dropped post keeps no address, in the report or the saved run (the owner's choice, FRD D26). Told by
+ * the source's kind, not the lead's type: a Hacker News opening is a lead of type `post` whose source is a
+ * `community` thread, and keeps its address. Sample leads keep their invented example addresses, and sample
+ * hunts build their own drops.
+ */
+export function dropSource(lead: Pick<Lead, 'sources' | 'sample'>): string {
+  const source = lead.sources[0];
+  return source?.kind === 'post' && !lead.sample ? '' : (source?.url ?? '');
+}
+
 export interface HuntProgress {
   steps: HuntStep[];
   kept: number;
@@ -157,8 +176,12 @@ export interface HuntResult {
    * Left out when no page was read through Firecrawl.
    */
   readerCredits?: number;
-  /** Why the page reader stopped partway: a wrong Firecrawl key, no credits left. The rest of the hunt still ran. */
-  readerProblem?: KeyProblem;
+  /**
+   * Why the page reader stopped early, for each stage that met a problem, in the order met: a wrong Firecrawl
+   * key, no credits left, a slow-down. The rest of the hunt still ran. Funding marked failed without a call,
+   * after the searches met a wrong key or no credit, is listed with that problem. Left out when there were none.
+   */
+  readerProblems?: ReaderProblem[];
   /**
    * What the run cost at the list price, in US dollars, with every call that
    * reported no tokens counted at the most it could have cost, never at $0.

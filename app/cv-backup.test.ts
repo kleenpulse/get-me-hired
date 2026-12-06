@@ -10,7 +10,7 @@ import { fakeIndexedDb } from '@/fixtures/idb';
 import { memFolder } from '@/fixtures/mem-folder';
 import { backupFiles, backupZip, cvFile, cvsNotInBackup, mergeBackup, readBackup, readBackupFiles, type Incoming } from './backup';
 import { storedCv } from './cv-store';
-import { emptyData, type AppApplication, type AppData } from './data';
+import { emptyData, FILE_FORMAT_VERSION, type AppApplication, type AppData } from './data';
 import { readFolder } from './folder';
 import { checkFirst, importDialogWords, importMessage, versionsMessage } from './folder-message';
 import { writeFolder } from './folder-write';
@@ -246,9 +246,9 @@ describe('reading a backup', () => {
     expect(read.incoming.postings.map((entry) => entry.folder)).toEqual([ACME, BIRCH]);
   });
 
-  it('a ZIP that says 8 is refused whole', async () => {
+  it('a ZIP that says a newer number than this app reads is refused whole', async () => {
     const files = zipFiles(stored(), [record(ACME, { cv: version() })]).map((file) =>
-      file.name === JSON_FILE ? { name: file.name, data: enc(dec(file.data).replace('"format_version": 7', '"format_version": 8')) } : file,
+      file.name === JSON_FILE ? { name: file.name, data: enc(dec(file.data).replace('"format_version": 7', `"format_version": ${FILE_FORMAT_VERSION + 1}`)) } : file,
     );
     expect(readBackupFiles(files)).toEqual({ ok: false, problem: 'newer' });
   });

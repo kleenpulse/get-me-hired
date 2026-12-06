@@ -2,7 +2,7 @@
 // about an 8th-grade level. Explain a term the first time it shows up. Keep the
 // primary button labels to 4 words or fewer: they are shown in capitals.
 
-import type { DropReason, FundingSkip, HuntStepId } from '@/core/hunt';
+import type { DropReason, FundingSkip, HuntStepId, PostSkip } from '@/core/hunt';
 import type { Attention, ContactLabel, LeadStatus, Signal, Tier } from '@/core/lead';
 import type { RemotePreference, RequiredField } from '@/core/profile';
 import type { DraftField } from '@/core/profile-draft';
@@ -25,6 +25,18 @@ const cutAt = (text: string, max: number) => {
 /** "a", "a and b", "a, b and c". */
 export const listWords = (items: readonly string[]) =>
   items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+
+/** The first letter in upper case: "fresh posts and funding news" starts a sentence. */
+const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** The sources a hunt can read, as a sentence names them, in the steps' order. */
+const SOURCE_ORDER = ['posts', 'funding', 'community'] as const;
+type HuntSource = (typeof SOURCE_ORDER)[number];
+const sourceNames: Record<HuntSource, string> = {
+  posts: 'fresh hiring posts',
+  funding: 'funding news',
+  community: 'the Hacker News hiring thread',
+};
+const readerStepNames: Record<'posts' | 'funding', string> = { posts: 'fresh posts', funding: 'funding news' };
 
 const fieldNames: Record<RequiredField, string> = {
   roles: 'the roles you want',
@@ -195,14 +207,15 @@ export const strings = {
       community: 'Hacker News “Who is hiring?” thread',
       choices: { off: 'Off', on: 'On' },
       communityHelp: 'Openings posted in this month’s thread, checked against your profile.',
-      unavailable: 'Not available yet',
       needsKey: 'Needs a Firecrawl key',
       funding: 'Funding news',
       fundingHelp:
         'Startups that just raised a seed or pre-seed round. Firecrawl reads each news page, and the app checks every round against the page and its own article.',
       fundingWhy: 'Add a Firecrawl key above to turn this on. Firecrawl reads the news pages, so the app can check each round itself.',
       posts: 'Fresh hiring posts',
-      postsWhy: 'Off until the app can use web search, which needs a billed key.',
+      postsHelp:
+        'Hiring posts on LinkedIn and X from the last 24 hours. Firecrawl searches for them, and the app reads only each search result’s short preview, so it can’t see the whole post or how many reactions it has.',
+      postsWhy: 'Add a Firecrawl key above to turn this on. Firecrawl searches for the posts.',
     },
     spend: {
       title: 'Spending',
@@ -252,9 +265,9 @@ export const strings = {
         } satisfies Record<CheckResult, string>,
         searchNote: {
           gemini:
-            "Gemini's free tier has no web search. Google says it needs billing turned on, with 5,000 searches a month free, then a charge. We haven't tested it with billing on yet. Without search, hunts still read Hacker News, and funding news with a Firecrawl key, but cannot find fresh LinkedIn or X posts.",
+            "Gemini's free tier has no web search. Google says it needs billing turned on, with 5,000 searches a month free, then a charge. We haven't tested it with billing on yet. Hunts don't use it yet: fresh LinkedIn and X posts and funding news come through a Firecrawl key.",
           openrouter:
-            'Each web search costs about 1 cent of OpenRouter credit. Without credit, hunts still read Hacker News, and funding news with a Firecrawl key, but cannot find fresh LinkedIn or X posts.',
+            'Each web search costs about 1 cent of OpenRouter credit. Hunts don’t use it yet: fresh LinkedIn and X posts and funding news come through a Firecrawl key.',
           anthropic: '',
           openai: '',
         } satisfies Record<ProviderId, string>,
@@ -318,14 +331,14 @@ export const strings = {
     /** The Firecrawl key (FR-2.3): the page reader that funding news needs. */
     reader: {
       caption:
-        'Firecrawl reads news pages for funding news, with each item’s own link, so the app can check every round itself. Without it, hunts read only the Hacker News thread.',
+        'Firecrawl searches the web for fresh hiring posts, and reads news pages for funding news with each item’s own link, so the app can check every round itself. Without it, hunts read only the Hacker News thread.',
       steps: [
         'Open Firecrawl and sign in. It has a free plan.',
         'Copy your API key.',
         'Paste it below and press Test key.',
       ],
-      credits: (pages: number) =>
-        `Each page read uses 1 Firecrawl credit. A hunt reads up to ${pages} pages: the news lists, then one article for each new round.`,
+      credits: (searches: number, pages: number) =>
+        `A search uses about 2 Firecrawl credits, and a page read 1. A hunt runs up to ${searches} searches for fresh posts, and reads up to ${pages} pages for funding news: the news lists, then one article for each new round. The searches carry your profile’s roles and skills.`,
       testNote: 'The test asks Firecrawl for your credit balance. It uses no credits. The key is saved only if it works.',
     },
   },
@@ -389,15 +402,23 @@ export const strings = {
     huntNeedsProfile: (fields: readonly RequiredField[]) =>
       `Before a hunt can run, add ${missingWords(fields)} to your profile.`,
     huntNeedsKey: 'To run a real hunt, add an AI key in Settings. Or run a sample hunt to see how it works.',
-    /** What a hunt will read, with the sources that are on. At least one is. */
-    huntReady: (community: boolean, funding: boolean, readerKey: boolean) =>
-      community && funding
-        ? 'This version reads the Hacker News hiring thread and funding news. Fresh posts come later.'
-        : funding
-          ? 'This version reads funding news. The Hacker News thread is off in Settings. Fresh posts come later.'
-          : `This version reads the Hacker News hiring thread and checks each opening against your profile. ${
-              readerKey ? 'Funding news is off in Settings.' : 'Funding news needs a Firecrawl key in Settings.'
-            } Fresh posts come later.`,
+    /**
+     * What a hunt will read: the sources that will run (at least one does), then those switched off, then those
+     * switched on that need a Firecrawl key.
+     */
+    huntReady: (running: Record<HuntSource, boolean>, switches: Record<HuntSource, boolean>, readerKey: boolean) => {
+      const reads = SOURCE_ORDER.filter((id) => running[id]).map((id) => sourceNames[id]);
+      const off = SOURCE_ORDER.filter((id) => !switches[id]).map((id) => sourceNames[id]);
+      const needKey = readerKey ? [] : SOURCE_ORDER.filter((id) => id !== 'community' && switches[id]).map((id) => sourceNames[id]);
+      return [
+        `This hunt reads ${listWords(reads)}.`,
+        // Said with no verb that must agree with a source's name ("fresh hiring posts" is plural).
+        off.length > 0 ? `Turned off in Settings: ${listWords(off)}.` : '',
+        needKey.length > 0 ? `To read ${listWords(needKey)}, add a Firecrawl key in Settings.` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+    },
     sampleHuntNote: 'A sample hunt searches nothing and sends nothing to any service.',
     sourcesOff: 'Every source is off. Turn one on in Settings.',
     offline: 'You’re offline. Hunts need a connection.',
@@ -493,9 +514,9 @@ export const strings = {
     yourProvider: 'your AI provider',
     seeReport: 'See the report',
     failedSources: (hosts: readonly string[]) => `We couldn't search ${listWords(hosts)} today.`,
-    /** Why Firecrawl stopped reading funding news partway. The rest of the hunt still ran. */
-    readerFailed: (problem: KeyProblem) =>
-      `Funding news stopped partway: ${
+    /** Why Firecrawl stopped, for the stages that met the same problem. The rest of the hunt still ran. */
+    readerFailed: (steps: readonly ('posts' | 'funding')[], problem: KeyProblem) =>
+      `${capitalised(listWords(steps.map((step) => readerStepNames[step])))} stopped early: ${
         problem === 'wrong-key'
           ? 'your Firecrawl key didn’t work. Check it in Settings.'
           : problem === 'no-credit'
@@ -626,6 +647,8 @@ export const strings = {
       ],
       // Shown after the first line above, only when some application holds notes (FR-19.7).
       applicationNotes: 'Your notes on applications are kept as you wrote them too.',
+      // Shown after the first line above, when the lead's post link names an account: it stays, and may hold a name (FRD D26).
+      postLink: 'The link to the post is kept on this lead and in your saved reports, so you can still open it. The link may hold the poster’s name.',
       // Shown after those, when this browser holds an application: no CV version is changed (FRD D24).
       savedCvs: 'CVs you saved for applications are kept as they are too. A line you wrote yourself in one may still mention this person.',
       cancel: 'Cancel',
@@ -694,6 +717,8 @@ export const strings = {
     sourceKinds: { post: 'Hiring post', funding: 'Funding news', community: 'Community thread' },
     readBy: (provider: string) =>
       `The round, its date and the headline were read by ${provider} from the linked page. Not checked by the app.`,
+    /** A lead built from a search result's preview (FRD D26): never shown as checked against the post. */
+    previewRead: 'Read from a search preview, not the post itself.',
     details: 'Details',
     close: 'Close',
     history: 'History',
@@ -956,6 +981,7 @@ export const strings = {
     post: (url: string) => `- Post: ${url}`,
     round: (company: string, round: string, date: string, url: string) => `### ${company}: ${round} (${date}, ${url})`,
     readBy: (provider: string) => `- Read by ${provider} from the linked page. Not checked by the app.`,
+    previewRead: "- Read from the search result's preview. The post itself wasn't opened.",
     fit: (fit: string) => `- Fit: ${fit}`,
     contact: (name: string, role: string, email: string, label: string, evidence: string) =>
       `- Contact: ${name} (${role}). ${email} (${label}, ${evidence})`,
@@ -971,11 +997,27 @@ export const strings = {
       community: 'Hacker News hiring thread: nothing new fit your profile.',
     },
     dropped: (company: string, reason: string, url: string) => `- ${company}: ${reason}. ${url}`,
+    /** A drop that keeps no address: a post, whose address may hold the poster's name (FRD D26). */
+    droppedNoLink: (company: string, reason: string) => `- ${company}: ${reason}.`,
+    /** Stands for the company of a dropped post that named none the app could find. */
+    noCompany: 'A post that named no company',
     unread: (count: number) => `- ${plural(count, 'possible lead', 'possible leads')} couldn't be checked this time.`,
     notSearched: (step: string, reason: string) => `- ${step}: ${reason}.`,
     /** One listing's rounds that were left out, with each cause already counted. */
     fundingSkips: (host: string, total: number, causes: readonly string[]) =>
       `- Funding news, ${host}: ${plural(total, 'round', 'rounds')} left out: ${causes.join(', ')}.`,
+    /** The search results the fresh posts stage left out, with each cause already counted. */
+    postSkips: (total: number, causes: readonly string[]) =>
+      `- Fresh posts: ${plural(total, 'search result', 'search results')} left out: ${causes.join(', ')}.`,
+    postSkip: {
+      stale: 'older than a day',
+      'no-post-id': 'no post ID in the link',
+      'bad-post-id': 'a post ID with an impossible date',
+      'listed-twice': 'listed twice',
+    } satisfies Record<PostSkip, string>,
+    /** A fresh posts search that found nothing under a day old. The query holds the profile's own words. */
+    dryPostSearch: (query: string, hits: number) =>
+      `- Fresh posts search “${query}”: ${plural(hits, 'result', 'results')}, none under a day old.`,
     fundingSkip: {
       'company-not-in-text': 'company not in the page',
       'link-not-on-page': 'link not on the page',

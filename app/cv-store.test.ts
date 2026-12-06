@@ -468,8 +468,9 @@ describe('a version goes with its application', () => {
 
 describe('the ceilings (FRD §11.4)', () => {
   it('stored data may say 7, and so may a file, in a backup or in the linked folder', () => {
-    expect(FORMAT_VERSION).toBe(7);
-    expect(FILE_FORMAT_VERSION).toBe(7);
+    // 8 is fresh posts switched off or a lead read from a search preview (app/posts-format.test.ts).
+    expect(FORMAT_VERSION).toBe(8);
+    expect(FILE_FORMAT_VERSION).toBe(8);
     expect(formatVersionFor({ ...emptyData(), cvFolders: [ACME] })).toBe(7);
     expect(formatVersionFor({ ...emptyData(), cvFolders: [ACME], removedApplications: [BIRCH] })).toBe(7);
     expect(formatVersionFor({ ...emptyData(), cvFolders: [] })).toBe(1);
