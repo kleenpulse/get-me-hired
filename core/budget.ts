@@ -11,6 +11,7 @@
 // page itself (Gemini's url_context) is billed for the page too, which the app
 // never sees, so it has no bound: it runs only when input costs nothing.
 
+import { MAX_CONFIRMS } from './funding-sources';
 import { PRICES, paidCost, type Usage } from './prices';
 
 /** What one model call could cost at most, in tokens. `inputTokens: null` means it can't be known. */
@@ -91,11 +92,31 @@ export function spentThisMonth(runs: readonly SpendRecord[], today: string): Mon
 export const HUNT_ESTIMATE: Usage = { calls: 10, inputTokens: 40_000, outputTokens: 15_000, unreported: 0 };
 
 /**
- * What the funding stage adds, when it runs (FRD D23). Measured on 2026-11-29 on
- * `gemini-3.1-flash-lite`: 3 listings and 3 articles, 6 calls, about 31,000 tokens
- * in and 3,000 out. Rounded up to its most: 3 listings and 6 articles.
+ * What one funding listing page adds, when the stage runs (FRD D23, D27): one model call over the page.
+ * Listings are the heavy calls. Measured on `gemini-3.1-flash-lite` (FRD §19 finding 12): one finsmes.com
+ * listing and 6 articles in 7 calls took 23,840 and 25,240 tokens in and up to 1,568 out; 3 listings and 6
+ * articles took 38,412 in and 3,343 out. Rounded up past every measured run of today's listings.
  */
-export const FUNDING_ESTIMATE: Usage = { calls: 9, inputTokens: 40_000, outputTokens: 5_000, unreported: 0 };
+export const FUNDING_LISTING_ESTIMATE: Usage = { calls: 1, inputTokens: 10_000, outputTokens: 1_200, unreported: 0 };
+
+/** What one article's second read adds: one model call over the article. See FUNDING_LISTING_ESTIMATE. */
+export const FUNDING_ARTICLE_ESTIMATE: Usage = { calls: 1, inputTokens: 3_000, outputTokens: 300, unreported: 0 };
+
+/**
+ * What the funding stage adds at its most, for this many listing pages: each listing, then the cap of
+ * second reads (MAX_CONFIRMS). None with no listing, since the stage then reads nothing.
+ */
+export function fundingEstimate(listings: number): Usage {
+  if (listings <= 0) return { calls: 0, inputTokens: 0, outputTokens: 0, unreported: 0 };
+  const listing = FUNDING_LISTING_ESTIMATE;
+  const article = FUNDING_ARTICLE_ESTIMATE;
+  return {
+    calls: listings * listing.calls + MAX_CONFIRMS * article.calls,
+    inputTokens: listings * listing.inputTokens + MAX_CONFIRMS * article.inputTokens,
+    outputTokens: listings * listing.outputTokens + MAX_CONFIRMS * article.outputTokens,
+    unreported: 0,
+  };
+}
 
 /**
  * At most this many fresh posts searches a hunt: 2 credits each when Firecrawl's price holds (FRD §19, the posts
@@ -113,25 +134,26 @@ export const POSTS_ESTIMATE: Usage = { calls: 4, inputTokens: 16_000, outputToke
 
 /**
  * The rough cost of one hunt at the list price, or `null` for a model with no
- * known price. `funding`, `posts`: those stages will run too.
+ * known price. `fundingListings`: the funding listing pages that will be read
+ * (0 when funding won't run). `posts`: fresh posts will run too.
  */
-export function huntEstimate(model: string, funding = false, posts = false): number | null {
+export function huntEstimate(model: string, fundingListings = 0, posts = false): number | null {
   const hn = paidCost(model, HUNT_ESTIMATE);
-  const extras = [funding ? paidCost(model, FUNDING_ESTIMATE) : 0, posts ? paidCost(model, POSTS_ESTIMATE) : 0];
+  const extras = [fundingListings > 0 ? paidCost(model, fundingEstimate(fundingListings)) : 0, posts ? paidCost(model, POSTS_ESTIMATE) : 0];
   if (hn === null || extras.includes(null)) return null;
   return extras.reduce<number>((total, extra) => total + (extra ?? 0), hn);
 }
 
-/** Why a hunt can't start, or `null` when it can. `funding`, `posts`: those stages will run too. */
+/** Why a hunt can't start, or `null` when it can. `fundingListings`, `posts`: as in `huntEstimate`. */
 export function capBlocksStart(
   model: string,
   spent: MonthSpend,
   capUsd: number,
-  funding = false,
+  fundingListings = 0,
   posts = false,
 ): 'cap-reached' | 'over-cap' | 'no-price' | null {
   if (isFreeModel(model)) return null;
-  const estimate = huntEstimate(model, funding, posts);
+  const estimate = huntEstimate(model, fundingListings, posts);
   if (estimate === null) return 'no-price';
   if (spent.usd >= capUsd) return 'cap-reached';
   return spent.usd + estimate > capUsd ? 'over-cap' : null;

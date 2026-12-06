@@ -6,7 +6,7 @@ import { missingFields } from '@/core/profile';
 import type { KeyId } from '@/core/providers';
 import { capAllowsStart, capState } from './cap';
 import type { AppData } from './data';
-import { anySourceOn, huntSources } from './sources';
+import { anySourceOn, huntListings, huntSources } from './sources';
 
 /**
  * True when opening the app should start today's hunt: the setting is on, a
@@ -34,5 +34,5 @@ export function shouldRunOnOpen(
   // A hunt that stopped partway waits for the user to choose what to do with it (FR-4.15).
   if (data.huntInProgress) return false;
   const running = huntSources(settings, readerKey);
-  return capAllowsStart(capState(data, provider, today, running.funding, running.posts));
+  return capAllowsStart(capState(data, provider, today, huntListings(settings, readerKey), running.posts));
 }

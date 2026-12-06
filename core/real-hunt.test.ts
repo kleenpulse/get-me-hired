@@ -56,6 +56,29 @@ describe('a real hunt that cannot start', () => {
     expect(calls).toEqual([]);
   });
 
+  it('says no region is on for funding, never failed, and only after "switched off" and "needs a key" (FR-10.3)', async () => {
+    const fetcher = (async () => {
+      throw new TypeError('should not be called');
+    }) as typeof fetch;
+    const funding = async (change: { sources?: { funding?: boolean }; pageReader?: { key: string } }) => {
+      const result = await createRealHunt({
+        provider: 'anthropic',
+        key: 'test-key-not-real-0000',
+        profile: emptyProfile(),
+        fetch: fetcher,
+        knownKeys: new Set(),
+        fundingListings: [],
+        ...change,
+      })({ now: new Date('2026-11-15T12:00:00Z'), signal: new AbortController().signal, onProgress: () => {} });
+      const step = result.steps.find((one) => one.id === 'funding');
+      return [step?.state, step?.skipReason];
+    };
+    const reader = { key: 'fc-test-key-not-real-0000' };
+    expect(await funding({ pageReader: reader })).toEqual(['skipped', 'no-region']);
+    expect(await funding({})).toEqual(['skipped', 'needs-page-reader']);
+    expect(await funding({ sources: { funding: false }, pageReader: reader })).toEqual(['skipped', 'switched-off']);
+  });
+
   it('shows a switched-off stage as off, not as failed', async () => {
     const fetcher = (async () => {
       throw new TypeError('should not be called');

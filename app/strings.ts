@@ -216,6 +216,15 @@ export const strings = {
       postsHelp:
         'Hiring posts on LinkedIn and X from the last 24 hours. Firecrawl searches for them, and the app reads only each search result’s short preview, so it can’t see the whole post or how many reactions it has.',
       postsWhy: 'Add a Firecrawl key above to turn this on. Firecrawl searches for the posts.',
+      regions: 'Regions',
+      regionsHelp: 'Which news pages funding news reads. Each page is 1 more Firecrawl credit a hunt.',
+      regionNames: { worldwide: 'Worldwide', uk: 'UK', france: 'France' },
+      regionPages: {
+        worldwide: 'thesaasnews.com and finsmes.com’s front page. They list rounds from every country, the UK and France included.',
+        uk: 'finsmes.com’s UK page.',
+        france: 'finsmes.com’s France page.',
+      },
+      noRegion: 'No region is on, so a hunt reads no funding news.',
     },
     spend: {
       title: 'Spending',
@@ -338,7 +347,9 @@ export const strings = {
         'Paste it below and press Test key.',
       ],
       credits: (searches: number, pages: number) =>
-        `A search uses about 2 Firecrawl credits, and a page read 1. A hunt runs up to ${searches} searches for fresh posts, and reads up to ${pages} pages for funding news: the news lists, then one article for each new round. The searches carry your profile’s roles and skills.`,
+        pages > 0
+          ? `A search uses about 2 Firecrawl credits, and a page read 1. A hunt runs up to ${searches} searches for fresh posts, and reads up to ${pages} pages for funding news: the news lists, then one article for each new round. The searches carry your profile’s roles and skills.`
+          : `A search uses about 2 Firecrawl credits, and a page read 1. A hunt runs up to ${searches} searches for fresh posts. It reads no pages for funding news while funding news is off or no region is on. The searches carry your profile’s roles and skills.`,
       testNote: 'The test asks Firecrawl for your credit balance. It uses no credits. The key is saved only if it works.',
     },
   },
@@ -410,17 +421,25 @@ export const strings = {
       const reads = SOURCE_ORDER.filter((id) => running[id]).map((id) => sourceNames[id]);
       const off = SOURCE_ORDER.filter((id) => !switches[id]).map((id) => sourceNames[id]);
       const needKey = readerKey ? [] : SOURCE_ORDER.filter((id) => id !== 'community' && switches[id]).map((id) => sourceNames[id]);
+      // Switched on with a key, yet not running: every funding region is off (FR-10.3).
+      const noRegion = readerKey && switches.funding && !running.funding;
       return [
         `This hunt reads ${listWords(reads)}.`,
         // Said with no verb that must agree with a source's name ("fresh hiring posts" is plural).
         off.length > 0 ? `Turned off in Settings: ${listWords(off)}.` : '',
         needKey.length > 0 ? `To read ${listWords(needKey)}, add a Firecrawl key in Settings.` : '',
+        noRegion ? 'Funding news: no region is on in Settings.' : '',
       ]
         .filter(Boolean)
         .join(' ');
     },
     sampleHuntNote: 'A sample hunt searches nothing and sends nothing to any service.',
-    sourcesOff: 'Every source is off. Turn one on in Settings.',
+    /**
+     * Every source is off for this hunt. `noRegion`: funding news is switched on with a key, but no region is on
+     * (FR-10.3), so the switch that shows On is named, never only "every source is off".
+     */
+    sourcesOff: (noRegion: boolean) =>
+      noRegion ? 'Funding news has no region on, and the other sources are off. Turn one on in Settings.' : 'Every source is off. Turn one on in Settings.',
     offline: 'You’re offline. Hunts need a connection.',
     interrupted: {
       body: (found: number, cost: string | null) =>
@@ -504,6 +523,7 @@ export const strings = {
       'needs-page-reader': 'Needs a Firecrawl key',
       'switched-off': 'Off for now',
       'no-cost-bound': "Its cost can't be kept under your cap",
+      'no-region': 'No region on',
     },
     tally: (kept: number, dropped: number) => `Kept ${kept} · Dropped ${dropped}`,
     cancel: 'Cancel',

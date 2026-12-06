@@ -88,8 +88,8 @@ describe('run on open (FR-4.2)', () => {
 
   it("counts fresh posts' model calls in the cap's estimate when they will run (FRD D26)", () => {
     const model = PROVIDERS.gemini.model;
-    const without = huntEstimate(model, false, false) ?? 0;
-    const withPosts = huntEstimate(model, false, true) ?? 0;
+    const without = huntEstimate(model, 0, false) ?? 0;
+    const withPosts = huntEstimate(model, 0, true) ?? 0;
     expect(withPosts).toBeGreaterThan(without);
     // A cap the Hacker News thread alone fits under, and fresh posts would pass.
     const monthlyCap = (without + withPosts) / 2;

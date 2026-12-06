@@ -40,6 +40,17 @@ import type { Profile } from './profile';
 import { addUsage, NO_USAGE, type Usage } from './prices';
 import { classifyProviderError, loadModel, loadSdk, PROVIDERS, type KeyProblem, type ProviderId } from './providers';
 
+/**
+ * Why the funding stage won't run, or `null` when it will. One order everywhere (and in the app's
+ * `stepsWhenLoadFailed`): switched off, then no Firecrawl key, then no region on.
+ */
+export function fundingSkipReason(settings: Pick<RealHuntSettings, 'sources' | 'pageReader' | 'fundingListings'>): 'switched-off' | 'needs-page-reader' | 'no-region' | null {
+  if (settings.sources?.funding === false) return 'switched-off';
+  if (!settings.pageReader) return 'needs-page-reader';
+  if (settings.fundingListings !== undefined && settings.fundingListings.length === 0) return 'no-region';
+  return null;
+}
+
 export interface RealHuntSettings {
   provider: ProviderId;
   key: string;
@@ -56,7 +67,10 @@ export interface RealHuntSettings {
   sources?: { funding?: boolean; community?: boolean; posts?: boolean };
   /** The time now, in milliseconds, read each time a post's age is checked. `Date.now` unless a test sets it. */
   clock?: () => number;
-  /** The funding listing pages to read. Defaults to FUNDING_LISTINGS in funding.ts. */
+  /**
+   * The funding listing pages to read, from the regions switched on (FR-10.3). Defaults to FUNDING_LISTINGS
+   * in funding-sources.ts. Empty: every region is off, and the funding step says so (`no-region`).
+   */
   fundingListings?: readonly string[];
   /**
    * The page reader: a Firecrawl key (FR-2.3). Without one the funding stage is
@@ -216,12 +230,10 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
         set('posts', { state: 'failed' });
         set('freshness', { state: 'failed' });
       }
-      const on = { funding: settings.sources?.funding !== false, community: settings.sources?.community !== false };
-      for (const id of ['funding', 'community'] as const) {
-        set(id, on[id] ? { state: 'failed' } : { state: 'skipped', skipReason: 'switched-off' });
-      }
-      // Funding with no Firecrawl key would never have run: it says why, as funding.ts does.
-      if (on.funding && !settings.pageReader) set('funding', { state: 'skipped', skipReason: 'needs-page-reader' });
+      // Funding that would never have run says why, as funding.ts does.
+      const fundingWhy = fundingSkipReason(settings);
+      set('funding', fundingWhy ? { state: 'skipped', skipReason: fundingWhy } : { state: 'failed' });
+      set('community', settings.sources?.community !== false ? { state: 'failed' } : { state: 'skipped', skipReason: 'switched-off' });
       set('contacts', { state: 'failed' });
       return finish('failed', classifyProviderError(error));
     }
@@ -321,7 +333,7 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
     // Fresh posts come first, as in the steps' order (FRD §12). They run only when named.
     const stages: [HuntStepId, boolean, () => Promise<StageEnd>][] = [
       ['posts', postsRun, async () => (await import('./posts')).runPostsStage(context)],
-      ['funding', settings.sources?.funding !== false, async () => (await import('./funding')).runFundingStage(context)],
+      ['funding', true, async () => (await import('./funding')).runFundingStage(context)],
       ['community', settings.sources?.community !== false, async () => (await import('./hn-hunt')).runHnStage(context)],
     ];
     for (const [id, on, run] of stages) {
@@ -329,6 +341,12 @@ export function createRealHunt(settings: RealHuntSettings): HuntRunner {
       if (id === 'posts' && !on) continue;
       if (!on) {
         set(id, { state: 'skipped', skipReason: 'switched-off' });
+        continue;
+      }
+      // Funding that can't run says why, before anything else is tried for it.
+      const fundingWhy = id === 'funding' ? fundingSkipReason(settings) : null;
+      if (fundingWhy) {
+        set('funding', { state: 'skipped', skipReason: fundingWhy });
         continue;
       }
       if (signal.aborted) return finish('cancelled');

@@ -21,7 +21,7 @@ export interface HuntStep {
    * Why a `skipped` step didn't run. `needs-page-reader`: funding news needs a
    * Firecrawl key (FR-2.3). `no-cost-bound` is only in runs saved before Firecrawl.
    */
-  skipReason?: 'needs-search' | 'needs-page-reader' | 'switched-off' | 'not-built' | 'no-cost-bound';
+  skipReason?: 'needs-search' | 'needs-page-reader' | 'switched-off' | 'not-built' | 'no-cost-bound' | 'no-region';
 }
 
 /** Why a lead was dropped (FRD §9.1). Every dropped lead has exactly one. */

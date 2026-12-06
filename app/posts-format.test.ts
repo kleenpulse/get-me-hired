@@ -55,8 +55,9 @@ const jsonOf = (files: readonly { name: string; data: Uint8Array }[]) =>
 
 describe('the rule (needsPostsFormat)', () => {
   it('is 8 for fresh posts switched off, or a lead holding the preview mark, saved or in a stopped hunt', () => {
-    expect(FORMAT_VERSION).toBe(8);
-    expect(FILE_FORMAT_VERSION).toBe(8);
+    // The ceilings are 9 now: a funding region off (app/regions-format.test.ts). Posts alone still say 8.
+    expect(FORMAT_VERSION).toBe(9);
+    expect(FILE_FORMAT_VERSION).toBe(9);
     expect(needsPostsFormat(emptyData())).toBe(false);
     expect(needsPostsFormat(postsOff())).toBe(true);
     expect(needsPostsFormat({ ...emptyData(), leads: [postLead(true)] })).toBe(true);

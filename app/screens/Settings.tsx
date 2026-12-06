@@ -22,7 +22,7 @@ import {
   type ProviderId,
 } from '@/core/providers';
 import { FIRECRAWL_KEY_URL, FIRECRAWL_NAME, testFirecrawlKey } from '@/core/firecrawl';
-import { MAX_FUNDING_PAGES } from '@/core/funding-sources';
+import { REGION_ORDER, noRegionOn, type FundingRegion } from '@/core/funding-sources';
 import { MAX_POST_SEARCHES, spentThisMonth } from '@/core/budget';
 import { PRICES_CHECKED_ON } from '@/core/prices';
 import {
@@ -44,6 +44,7 @@ import { askConfirm } from '../confirm';
 import { askThenSave, closesSentence, dayStatus, passphraseStatus, passphraseWork, retentionSentence, retentionStatus } from '../settings-confirm';
 import { spendRecords } from '../cap';
 import type { AppData } from '../data';
+import { fundingPagesAtMost } from '../sources';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -137,7 +138,7 @@ function keyInfo(id: KeyId) {
 }
 
 function KeyCard({ id }: { id: KeyId }) {
-  const { keyProviders, readerKey, keyLock, savingOff, actions } = useApp();
+  const { data, keyProviders, readerKey, keyLock, savingOff, actions } = useApp();
   const info = keyInfo(id);
   const provider = isProviderId(id) ? PROVIDERS[id] : null;
   const k = t.key;
@@ -256,7 +257,7 @@ function KeyCard({ id }: { id: KeyId }) {
       ) : (
         <div className="flex flex-col gap-1.5">
           <p className="max-w-[68ch] type-body">{t.reader.caption}</p>
-          <p className="max-w-[68ch] text-ink-2 type-small">{t.reader.credits(MAX_POST_SEARCHES, MAX_FUNDING_PAGES)}</p>
+          <p className="max-w-[68ch] text-ink-2 type-small">{t.reader.credits(MAX_POST_SEARCHES, fundingPagesAtMost(data.settings))}</p>
         </div>
       )}
 
@@ -925,6 +926,8 @@ function SourcesCard() {
             onChange={(value) => actions.updateSettings({ sources: { ...sources, funding: value === 'on' } })}
           />
           <p className="max-w-[68ch] text-ink-2 type-small">{s.fundingHelp}</p>
+          {/* The regions only while funding news is on: never a switch that does nothing (FR-10.3). */}
+          {sources.funding && <RegionSwitches />}
         </div>
       ) : (
         <UnavailableSource name={s.funding} tag={s.needsKey} why={s.fundingWhy} />
@@ -945,6 +948,37 @@ function SourcesCard() {
         <UnavailableSource name={s.posts} tag={s.needsKey} why={s.postsWhy} />
       )}
     </Card>
+  );
+}
+
+/** FR-10.3: which regions funding news reads (FRD D27). Saves as the user chooses, as the sources do. */
+function RegionSwitches() {
+  const { data, actions } = useApp();
+  const s = t.sources;
+  const regions = data.settings.fundingRegions;
+  return (
+    <section aria-labelledby="regions-title" className="mt-3 flex flex-col gap-4 rounded-card bg-background p-card">
+      <div className="flex flex-col gap-1">
+        <h3 id="regions-title" className="type-body-strong">
+          {s.regions}
+        </h3>
+        <p className="max-w-[68ch] text-ink-2 type-small">{s.regionsHelp}</p>
+      </div>
+      {REGION_ORDER.map((region: FundingRegion) => (
+        <div key={region} className="flex flex-col gap-1.5">
+          <ChoicePills
+            label={s.regionNames[region]}
+            name={`region-${region}`}
+            options={['off', 'on'] as const}
+            labels={s.choices}
+            value={regions[region] ? 'on' : 'off'}
+            onChange={(value) => actions.updateSettings({ fundingRegions: { ...regions, [region]: value === 'on' } })}
+          />
+          <p className="max-w-[68ch] text-ink-2 type-small">{s.regionPages[region]}</p>
+        </div>
+      ))}
+      {noRegionOn(regions) && <p className="max-w-[68ch] type-body">{s.noRegion}</p>}
+    </section>
   );
 }
 

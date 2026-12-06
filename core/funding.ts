@@ -198,10 +198,40 @@ function publishedOn(page: ReadPage): string | null {
   return match ? isoDate(Number(match[1]), Number(match[2]), Number(match[3])) : null;
 }
 
+/**
+ * The order of second reads, in place. Rounds the listing calls seed or pre-seed come first, then those it
+ * names no stage for, which more often turn out to be later rounds. Inside each, the listings take turns:
+ * every listing's newest round, then every listing's second newest, and so on, listings in the order read.
+ * So the cap of second reads (MAX_CONFIRMS) is shared, and a listing whose rounds are older than another's
+ * still gets its turn. Each listing counts on its own: the two Worldwide pages hold two turns.
+ */
+export function secondReadOrder<T extends { date: string; stage: RoundStage; listing: number }>(candidates: T[]): T[] {
+  const tier = (candidate: T) => Number(candidate.stage === 'unknown');
+  candidates.sort((a, b) => tier(a) - tier(b) || b.date.localeCompare(a.date) || a.listing - b.listing);
+  // Each round's place among its own listing's rounds in its tier: 0 for the newest.
+  const seen = new Map<string, number>();
+  const turn = new Map<T, number>();
+  for (const candidate of candidates) {
+    const key = `${tier(candidate)}:${candidate.listing}`;
+    const place = seen.get(key) ?? 0;
+    turn.set(candidate, place);
+    seen.set(key, place + 1);
+  }
+  return candidates.sort(
+    (a, b) => tier(a) - tier(b) || (turn.get(a) ?? 0) - (turn.get(b) ?? 0) || b.date.localeCompare(a.date) || a.listing - b.listing,
+  );
+}
+
 export async function runFundingStage(context: StageContext): Promise<StageEnd> {
   const { settings, now, set } = context;
   if (!settings.pageReader) {
     set('funding', { state: 'skipped', skipReason: 'needs-page-reader' });
+    return 'done';
+  }
+  const listings = settings.fundingListings ?? FUNDING_LISTINGS;
+  // Every region switched off: nothing to read, and no request is made.
+  if (listings.length === 0) {
+    set('funding', { state: 'skipped', skipReason: 'no-region' });
     return 'done';
   }
   set('funding', { state: 'running', count: 0 });
@@ -219,8 +249,8 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
   });
 
   const today = localDate(now);
-  /** `host` is the listing's, for the skip counts. */
-  const candidates: { round: ListedRound; date: string; stage: RoundStage; host: string }[] = [];
+  /** `host` is the listing's, for the skip counts; `listing` its place in the list read, for the order of second reads. */
+  const candidates: { round: ListedRound; date: string; stage: RoundStage; host: string; listing: number }[] = [];
   let checked = 0;
 
   /** The page reader stopped (a wrong key, no credits): the rest of the hunt still runs. */
@@ -230,7 +260,7 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
     return 'done';
   };
 
-  for (const listing of settings.fundingListings ?? FUNDING_LISTINGS) {
+  for (const [listingIndex, listing] of listings.entries()) {
     const host = new URL(listing).host.replace(/^www\./, '');
     const read = await context.readPage(listing, LISTING_MAX_AGE_MS);
     if (read.kind === 'cancelled') return 'cancelled';
@@ -296,14 +326,12 @@ export async function runFundingStage(context: StageContext): Promise<StageEnd> 
       }
       // The same round listed twice (on one page or two) is read only once.
       else if (candidates.some((known) => normaliseUrl(known.round.url) === normaliseUrl(url))) skip('listed-twice');
-      else candidates.push({ round, date, stage, host });
+      else candidates.push({ round, date, stage, host, listing: listingIndex });
     }
     set('funding', { count: checked });
   }
 
-  // Rounds the listing calls seed or pre-seed get their second read first, then those it
-  // names no stage for, which more often turn out to be later rounds. The newest first in each.
-  candidates.sort((a, b) => Number(a.stage === 'unknown') - Number(b.stage === 'unknown') || b.date.localeCompare(a.date));
+  secondReadOrder(candidates);
   for (const [index, { round, date, stage, host }] of candidates.entries()) {
     const company = round.company.trim();
     const url = round.url.trim();

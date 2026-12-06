@@ -15,6 +15,7 @@ import { flushSync } from 'react-dom';
 import { sameEntry, type BlockEntry } from '@/core/block';
 import { Budget, spentThisMonth } from '@/core/budget';
 import { localDate } from '@/core/dates';
+import { fundingListings } from '@/core/funding-sources';
 import { waitingSteps, type HuntProgress, type HuntResult, type HuntRunner } from '@/core/hunt';
 import { NO_USAGE } from '@/core/prices';
 import type { Lead, LeadStatus, StatusChange } from '@/core/lead';
@@ -63,7 +64,7 @@ import { useOnline } from './online';
 import { guardedSave, settled, type GuardedSettings, type SaveCheck } from './settled';
 import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
-import { anySourceOn, huntSources, stepsWhenLoadFailed } from './sources';
+import { anySourceOn, huntListings, huntSources, stepsWhenLoadFailed } from './sources';
 import { needsRekey, TabSync, type RecordOutcome, type WriteOutcome } from './tab-sync';
 import { applyInMemory, editInMemory } from './memory-records';
 import type { CvSaved, RecordRead, SaveKind } from './cv-store';
@@ -151,7 +152,7 @@ interface Actions {
   /** Runs the app in memory only, after the browser refused to store data. */
   continueWithoutSaving: () => void;
   /** Changes settings that save as they're made: the daily target, the display, the cap, the sources (FR-10.2, FR-10.5). */
-  updateSettings: (change: Partial<Pick<Settings, 'dailyTarget' | 'display' | 'monthlyCap' | 'runOnOpen' | 'sources'>>) => void;
+  updateSettings: (change: Partial<Pick<Settings, 'dailyTarget' | 'display' | 'monthlyCap' | 'runOnOpen' | 'sources' | 'fundingRegions'>>) => void;
   /**
    * Saves the follow-up rules or the retention period, which change data at once, only if `keep` agrees on the
    * newest data (app/settled.ts). One update: the check, the save and the leads it closes or details it clears all
@@ -793,6 +794,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 // The user's own switches (FR-10.3). Funding news and fresh posts run only with a
                 // Firecrawl key (FRD §19, D26); without one, core says each needs it, not that it is off.
                 sources: { ...latest.current.settings.sources },
+                // The listings of the regions switched on (FR-10.3). None: core says no region is on.
+                fundingListings: fundingListings(latest.current.settings.fundingRegions),
                 ...(readerKeyValue ? { pageReader: { key: readerKeyValue } } : {}),
                 // Checked before every model call. A free model has no cap to reach.
                 ...(cap && cap.kind === 'ok' ? { cap: { usd: cap.cap, spentUsd: cap.spent.usd } } : {}),
@@ -828,7 +831,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // The hunt couldn't even load (offline, say). It still gets a run and a report (AC-8.1).
           const problem = classifyProviderError(error);
           // The same rule as real-hunt.ts (stepsWhenLoadFailed).
-          const steps = stepsWhenLoadFailed(latest.current.settings.sources, Boolean(readerKeyValue));
+          const steps = stepsWhenLoadFailed(latest.current.settings.sources, Boolean(readerKeyValue), latest.current.settings.fundingRegions);
           const saved = commit((current) => addFound(current, { status: 'failed', problem, leads: [], dropped: [], steps }, new Date(), sample, provider)).then(
             () => undefined,
           );
@@ -868,7 +871,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // A real hunt that could go past this month's cap doesn't start (AC-4.13). Today says why.
     const today = localDate(new Date());
     const running = huntSources(settings, Boolean(readerKeyValue));
-    const cap = !sample && provider ? capState(latest.current, provider, today, running.funding, running.posts) : null;
+    const cap = !sample && provider ? capState(latest.current, provider, today, huntListings(settings, Boolean(readerKeyValue)), running.posts) : null;
     if (cap && !capAllowsStart(cap)) return;
 
     // Taken now, so a second click while the lock is asked for does nothing either.

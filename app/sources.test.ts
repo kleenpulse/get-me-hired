@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyData, withDefaults } from './data';
+import { DEFAULT_REGIONS } from '@/core/funding-sources';
 import { createRealHunt } from '@/core/real-hunt';
 import { emptyProfile } from '@/core/profile';
 import { anySourceOn, DEFAULT_SOURCES, huntSources, isSourceSwitches, readSources, sourcesForFile, stepsWhenLoadFailed, type SourceSwitches } from './sources';
@@ -57,7 +58,8 @@ describe('sources (FR-10.3)', () => {
 });
 
 describe('what a hunt that could not load says about each step', () => {
-  const rows = (switches: SourceSwitches, readerKey: boolean) => stepsWhenLoadFailed(switches, readerKey).map((step) => [step.id, step.state, step.skipReason]);
+  const rows = (switches: SourceSwitches, readerKey: boolean, regions = DEFAULT_REGIONS) =>
+    stepsWhenLoadFailed(switches, readerKey, regions).map((step) => [step.id, step.state, step.skipReason]);
 
   it('says funding and fresh posts need a Firecrawl key when there is none, not that they are off', () => {
     expect(rows(DEFAULT_SOURCES, false)).toEqual([
@@ -129,7 +131,7 @@ describe("the app's path to a real hunt: core gets the user's own switches", () 
 
   it('the cap and "any source on" still count only what will run', () => {
     expect(huntSources(emptyData().settings, false)).toEqual({ funding: false, community: true, posts: false });
-    expect(anySourceOn({ sources: { community: false, funding: true, posts: true } }, false)).toBe(false);
+    expect(anySourceOn({ sources: { community: false, funding: true, posts: true }, fundingRegions: DEFAULT_REGIONS }, false)).toBe(false);
   });
 
   it('is what state.tsx passes: the switches themselves, not huntSources', async () => {
@@ -142,8 +144,10 @@ describe("the app's path to a real hunt: core gets the user's own switches", () 
   it("is what the cap's callers pass: the stages that will run, fresh posts included", async () => {
     const { readFileSync } = await import('node:fs');
     const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-    expect(read('./state.tsx')).toContain('capState(latest.current, provider, today, running.funding, running.posts)');
-    expect(read('./screens/Today.tsx')).toContain('capState(data, provider, today, running.funding, running.posts)');
-    expect(read('./run-on-open.ts')).toContain('capState(data, provider, today, running.funding, running.posts)');
+    expect(read('./state.tsx')).toContain('capState(latest.current, provider, today, huntListings(settings, Boolean(readerKeyValue)), running.posts)');
+    expect(read('./screens/Today.tsx')).toContain('capState(data, provider, today, huntListings(data.settings, readerKey), running.posts)');
+    expect(read('./run-on-open.ts')).toContain('capState(data, provider, today, huntListings(settings, readerKey), running.posts)');
+    // Every caller reads the listings from the one helper, never from the regions alone.
+    for (const path of ['./state.tsx', './screens/Today.tsx', './run-on-open.ts']) expect(read(path)).not.toMatch(/capState\([^)]*fundingListings\(/);
   });
 });

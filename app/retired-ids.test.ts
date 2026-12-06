@@ -33,8 +33,9 @@ describe('the stored format (FRD D24)', () => {
     // 4 is a run whose report the user deleted (app/delete-reports.test.ts); 5 is an application that holds notes
     // (app/application-notes.test.ts); 6 is a list of removed applications (app/application-remove.test.ts); 7 is a
     // record that holds a CV version (app/cv-store.test.ts); 8 is fresh posts switched off or a lead read from a
-    // search preview (app/posts-format.test.ts).
-    expect(FORMAT_VERSION).toBe(8);
+    // search preview (app/posts-format.test.ts); 9 is a funding region switched away from its default
+    // (app/regions-format.test.ts).
+    expect(FORMAT_VERSION).toBe(9);
     expect(formatVersionFor(withBank(null))).toBe(1);
     expect(formatVersionFor(withBank(sampleBank()))).toBe(2);
     expect(formatVersionFor(withBank(once('Kettle')))).toBe(3);
