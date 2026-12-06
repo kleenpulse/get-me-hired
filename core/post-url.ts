@@ -36,3 +36,18 @@ export function postAccountPart(url: string): { platform: 'linkedin' | 'x'; acco
   const handle = /^\/([A-Za-z0-9_]{1,15})\/status/i.exec(parsed.pathname)?.[1];
   return handle && handle.toLowerCase() !== 'i' ? { platform: 'x', account: handle } : null;
 }
+
+const LINKEDIN_HOST = /^(?:(?:[a-z0-9-]+\.)*linkedin\.com|(?:www\.)?lnkd\.in)$/i;
+
+/**
+ * True when a web address is on LinkedIn, or is one of its short links (lnkd.in),
+ * which lead there. Firecrawl can't read a LinkedIn page (FRD §19 finding 16), so
+ * the portfolio read refuses one before any request (FRD D28).
+ */
+export function isLinkedInHost(url: string): boolean {
+  const text = url.trim();
+  if (!URL.canParse(text)) return false;
+  const parsed = new URL(text);
+  // "linkedin.com." is the same host as "linkedin.com".
+  return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && LINKEDIN_HOST.test(parsed.hostname.replace(/\.$/, ''));
+}

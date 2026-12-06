@@ -242,3 +242,51 @@ describe('searching the web for past-day posts', () => {
     expect((await search(answering(json(429, {})).fetch, { wait: async () => false })).kind).toBe('cancelled');
   });
 });
+
+describe('reading a page the user names as their own (FRD D28)', () => {
+  const OWN = 'https://ada.example/';
+  const body = (requests: { init: RequestInit | undefined }[]) => JSON.parse(String(requests[0]?.init?.body));
+
+  it("leaves funding's request exactly as it was", async () => {
+    const { fetch, requests } = answering(page({ markdown: 'Text', metadata: { statusCode: 200 } }));
+    await readPage(options(fetch));
+    expect(body(requests)).toEqual({ url: PAGE, formats: ['markdown', 'links'], onlyMainContent: true, maxAge: 3_600_000, timeout: 40_000 });
+  });
+
+  it('reads the whole page with PDF parsing off, so a PDF costs a flat 1 credit', async () => {
+    const { fetch, requests } = answering(page({ markdown: 'Text', metadata: { statusCode: 200, contentType: 'text/html; charset=utf-8' } }));
+    const read = await readPage(options(fetch, { url: OWN, maxAgeMs: 0, ownPage: true }));
+    expect(body(requests)).toEqual({ url: OWN, formats: ['markdown', 'links'], onlyMainContent: false, parsers: [], maxAge: 0, timeout: 40_000 });
+    expect(read).toEqual({ kind: 'ok', credits: 1, page: { markdown: 'Text', links: [] } });
+  });
+
+  it('takes a page with no content type, HTML, XHTML or plain text, and fails anything else with its credits', async () => {
+    for (const contentType of [undefined, 'text/html', 'application/xhtml+xml', 'TEXT/PLAIN; charset=utf-8']) {
+      const read = await readPage(options(answering(page({ markdown: 'Text', metadata: { contentType } })).fetch, { ownPage: true }));
+      expect(read.kind).toBe('ok');
+    }
+    for (const contentType of ['application/pdf', 'image/png', ['text/html']]) {
+      const read = await readPage(options(answering(page({ markdown: 'JVBERi0xLjQK', metadata: { contentType, creditsUsed: 1 } })).fetch, { ownPage: true }));
+      expect(read).toEqual({ kind: 'failed', credits: 1, why: 'not-a-page' });
+    }
+  });
+
+  it('fails a page that ended on LinkedIn, so nothing of it is sent on', async () => {
+    for (const metadata of [{ url: 'https://www.linkedin.com/in/someone' }, { sourceURL: 'https://lnkd.in/abc' }]) {
+      const read = await readPage(options(answering(page({ markdown: 'Text', metadata: { ...metadata, creditsUsed: 1 } })).fetch, { ownPage: true }));
+      expect(read).toEqual({ kind: 'failed', credits: 1, why: 'linkedin' });
+    }
+  });
+
+  it("counts the credits of a site's own error page, as Firecrawl charges for it", async () => {
+    const read = await readPage(options(answering(page({ markdown: '404', metadata: { statusCode: 404, creditsUsed: 1 } })).fetch, { ownPage: true }));
+    expect(read).toEqual({ kind: 'failed', credits: 1 });
+  });
+
+  it('marks a page cut at MAX_PAGE_CHARS', async () => {
+    const read = await readPage(options(answering(page({ markdown: 'x'.repeat(MAX_PAGE_CHARS + 1) })).fetch, { ownPage: true }));
+    expect(read.kind === 'ok' && read.page.cut).toBe(true);
+    const whole = await readPage(options(answering(page({ markdown: 'x'.repeat(MAX_PAGE_CHARS) })).fetch, { ownPage: true }));
+    expect(whole.kind === 'ok' && 'cut' in whole.page).toBe(false);
+  });
+});

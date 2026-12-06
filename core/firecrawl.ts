@@ -8,6 +8,7 @@
 // Nothing here reads browser globals. The caller passes `fetch` in (NFR-12).
 
 import { isWebUrl } from './evidence';
+import { isLinkedInHost } from './post-url';
 import type { KeyProblem, KeyTestResult } from './providers';
 
 export const FIRECRAWL_API = 'https://api.firecrawl.dev/v2';
@@ -29,6 +30,8 @@ export interface ReadPage {
   links: string[];
   /** The page's own publish time, from its page data (`article:published_time`), when it states one. */
   published?: string;
+  /** Set when the Markdown was longer than MAX_PAGE_CHARS, so only its first part is here. */
+  cut?: true;
 }
 
 /** Where Firecrawl's page data may carry a publish time, from the page's own meta tags. */
@@ -51,7 +54,8 @@ function publishedOf(metadata: Json): string | undefined {
  */
 export type ReadResult =
   | { kind: 'ok'; page: ReadPage; credits: number }
-  | { kind: 'failed'; credits: number }
+  /** `why` is set only for an `ownPage` read: a file that isn't a web page, or a page that ended on LinkedIn. */
+  | { kind: 'failed'; credits: number; why?: 'not-a-page' | 'linkedin' }
   | { kind: 'cancelled'; credits: number }
   | { kind: 'stop'; problem: KeyProblem; credits: number };
 
@@ -64,6 +68,33 @@ export interface ReadOptions {
   signal: AbortSignal;
   /** Waits before a retry. Passed in so tests don't wait. Resolves `false` when cancelled. */
   wait?: (ms: number, signal: AbortSignal) => Promise<boolean>;
+  /**
+   * A page the user names as their own, such as a portfolio (FRD D28): the whole
+   * page is read, header and footer too, since a portfolio's links often sit
+   * there; PDF parsing is off, so a PDF costs a flat 1 credit and never one a
+   * page; and only a web page that didn't end on LinkedIn is returned. Off for
+   * funding news, whose request and answer stay as they were.
+   */
+  ownPage?: boolean;
+}
+
+/** What an `ownPage` read takes as a web page. A PDF read with parsing off comes back as base64, never as text. */
+const PAGE_TYPES = new Set(['text/html', 'application/xhtml+xml', 'text/plain']);
+
+/** Why an `ownPage` answer is not a page to send on, or `null` when it is one. */
+function ownPageProblem(metadata: Json): 'not-a-page' | 'linkedin' | null {
+  const type = metadata.contentType;
+  if (type !== undefined) {
+    if (typeof type !== 'string') return 'not-a-page';
+    const mime = type.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!PAGE_TYPES.has(mime)) return 'not-a-page';
+  }
+  // Where the page ended, after any redirect.
+  for (const field of ['url', 'sourceURL']) {
+    const value = metadata[field];
+    if (typeof value === 'string' && isLinkedInHost(value)) return 'linkedin';
+  }
+  return null;
 }
 
 /** Waits `ms`, and ends early with `false` when the signal aborts. */
@@ -181,7 +212,8 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
     {
       url: options.url,
       formats: ['markdown', 'links'],
-      onlyMainContent: true,
+      onlyMainContent: !options.ownPage,
+      ...(options.ownPage ? { parsers: [] } : {}),
       maxAge: options.maxAgeMs,
       timeout: SCRAPE_TIMEOUT_MS - 5_000,
     },
@@ -199,10 +231,18 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
   // The site itself answered with an error page: nothing on it is the item.
   const siteStatus = typeof metadata.statusCode === 'number' ? metadata.statusCode : 200;
   const markdown = data && typeof data.markdown === 'string' ? data.markdown : '';
+  if (options.ownPage && data) {
+    const why = ownPageProblem(metadata);
+    if (why) return { kind: 'failed', credits, why };
+  }
   if (!data || siteStatus >= 400 || !markdown.trim()) return { kind: 'failed', credits };
   const cut = markdown.slice(0, MAX_PAGE_CHARS);
   const published = publishedOf(metadata);
-  return { kind: 'ok', page: { markdown: cut, links: linksOf(data, cut), ...(published ? { published } : {}) }, credits };
+  return {
+    kind: 'ok',
+    page: { markdown: cut, links: linksOf(data, cut), ...(published ? { published } : {}), ...(markdown.length > MAX_PAGE_CHARS ? { cut: true as const } : {}) },
+    credits,
+  };
 }
 
 /** A search that takes longer than this is given up. One took about 10 s (FRD §19, the posts probe). */

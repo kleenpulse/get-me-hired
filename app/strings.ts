@@ -337,10 +337,10 @@ export const strings = {
       optional: 'Optional',
       shared: 'On a shared computer, anyone who uses this browser can use your key. Remove it when you are done.',
     },
-    /** The Firecrawl key (FR-2.3): the page reader that funding news needs. */
+    /** The Firecrawl key (FR-2.3): the page reader that funding news, fresh posts and a portfolio page need. */
     reader: {
       caption:
-        'Firecrawl searches the web for fresh hiring posts, and reads news pages for funding news with each item’s own link, so the app can check every round itself. Without it, hunts read only the Hacker News thread.',
+        'Firecrawl searches the web for fresh hiring posts, and reads news pages for funding news with each item’s own link, so the app can check every round itself. Without it, hunts read only the Hacker News thread. On your profile, it can also read your portfolio page to fill in the form.',
       steps: [
         'Open Firecrawl and sign in. It has a free plan.',
         'Copy your API key.',
@@ -348,8 +348,8 @@ export const strings = {
       ],
       credits: (searches: number, pages: number) =>
         pages > 0
-          ? `A search uses about 2 Firecrawl credits, and a page read 1. A hunt runs up to ${searches} searches for fresh posts, and reads up to ${pages} pages for funding news: the news lists, then one article for each new round. The searches carry your profile’s roles and skills.`
-          : `A search uses about 2 Firecrawl credits, and a page read 1. A hunt runs up to ${searches} searches for fresh posts. It reads no pages for funding news while funding news is off or no region is on. The searches carry your profile’s roles and skills.`,
+          ? `A search uses about 2 Firecrawl credits, and a page read 1. A hunt runs up to ${searches} searches for fresh posts, and reads up to ${pages} pages for funding news: the news lists, then one article for each new round. The searches carry your profile’s roles and skills. Reading your portfolio page usually uses 1 credit.`
+          : `A search uses about 2 Firecrawl credits, and a page read 1. A hunt runs up to ${searches} searches for fresh posts. It reads no pages for funding news while funding news is off or no region is on. The searches carry your profile’s roles and skills. Reading your portfolio page usually uses 1 credit.`,
       testNote: 'The test asks Firecrawl for your credit balance. It uses no credits. The key is saved only if it works.',
     },
   },
@@ -909,7 +909,7 @@ export const strings = {
     fixFirst: 'Fix the proof links marked below, then save.',
     leave: 'Your profile has changes that are not saved. Leave without saving?',
     fromCv: {
-      title: 'Fill in from your CV',
+      title: 'Fill in from your CV or portfolio',
       body: 'Pick your CV as a Word file (.docx). Your AI reads its text and adds the roles, skills, place, links and facts it finds. Nothing you typed is changed, and you check every field before you save.',
       pdfLater: 'PDF files can’t be read yet. Save your CV as a Word file, or fill in the form yourself.',
       choose: 'Choose a Word file',
@@ -917,7 +917,7 @@ export const strings = {
       noKey: 'This needs an AI key. Add one in Settings, or fill in the form yourself.',
       addKey: 'Add a key',
       locked: 'Your keys are locked. Enter your passphrase in Settings to use them here.',
-      offline: 'You’re offline. Filling in from a CV needs a connection.',
+      offline: 'You’re offline. Filling in from a CV or a page needs a connection.',
       askTitle: (provider: string) => `Send your CV to ${provider}?`,
       askBody: (file: string, provider: string) =>
         `To fill in the form, the app sends the text of ${file} to ${provider}, using your key. Nothing else is sent with it. Nothing is saved until you press Save profile.`,
@@ -945,6 +945,53 @@ export const strings = {
       truncated: 'Your CV is long, so only its first part was read.',
       wishes: 'Your pay floor, what you prefer and what to skip aren’t in a CV. Fill those in yourself.',
       noText: 'We couldn’t read text from this file. It may be a scan. Fill in the five questions below instead.',
+      /** A portfolio page (FR-3.1, FRD D28): Firecrawl reads it, then the AI drafts from its text and links. */
+      page: {
+        body: 'Or give the address of a page about you, such as your portfolio or personal site. Firecrawl reads the page, then your AI reads its text and links in the same way.',
+        label: 'Your portfolio page',
+        help: 'A web page about you. LinkedIn pages and PDF files can’t be read.',
+        read: 'Read page',
+        needsReader: 'Reading a page needs a Firecrawl key. Add one in Settings.',
+        addReaderKey: 'Add a Firecrawl key',
+        notWeb: 'This isn’t a web address. Check it, such as https://yourname.example.',
+        linkedIn: 'LinkedIn pages can’t be read. Use your CV, or fill in the form yourself.',
+        pdf: 'This is a PDF file, and PDFs can’t be read yet. Give the address of a web page, or fill in the form yourself.',
+        askTitle: (provider: string) => `Read this page and send it to ${provider}?`,
+        askBody: (address: string, provider: string) =>
+          `Firecrawl reads ${address}, using your Firecrawl key. That usually uses 1 credit, and a page that can’t be read may still use one. Then the app sends all of the page’s text and its links to ${provider}, using your key. Nothing else is sent with them. Nothing is saved until you press Save profile.`,
+        send: (provider: string) => `Read and send to ${provider}`,
+        reading: 'Firecrawl is reading the page…',
+        working: (provider: string) => `${provider} is reading the page…`,
+        stoppedReading: 'Stopped. Nothing was added to the form. Firecrawl may still count the read.',
+        failed: 'Firecrawl couldn’t read this page. Check the address, or fill in the form yourself.',
+        notPage: 'This address gives a file, not a web page, so nothing was sent to your AI.',
+        endedOnLinkedIn: 'This address leads to LinkedIn, which can’t be read, so nothing was sent to your AI.',
+        noText: 'This page has too little text to read, so nothing was sent to your AI.',
+        capReached: 'This could take you past your monthly spending cap, so the page wasn’t read. Raise the cap in Settings, or fill in the form yourself.',
+        notLoaded: 'Part of the app didn’t load, so the page wasn’t read. Check your connection, reload the page, and try again.',
+        creditsUsed: (count: number) => `Used ${plural(count, 'Firecrawl credit', 'Firecrawl credits')}.`,
+        added: (parts: readonly string[]) =>
+          `Added from the page: ${listWords(parts)}. Each one is printed on the page, but check that it’s right, then press Save profile.`,
+        nothingNew: 'The page held nothing the form doesn’t have already.',
+        leftOut: (count: number) =>
+          count === 1
+            ? 'The AI gave 1 thing that isn’t on the page, so it was left out.'
+            : `The AI gave ${count} things that aren’t on the page, so they were left out.`,
+        truncated: 'The page is long, so only its first part was read.',
+        wishes: 'Your pay floor, what you prefer and what to skip are yours to say. Fill those in yourself.',
+        draftUnknown: (name: string) => `Reading the page with ${name} failed, and we couldn’t tell why. Try again.`,
+        /** Why Firecrawl stopped. */
+        reader: {
+          'wrong-key': 'Your Firecrawl key didn’t work. Check it in Settings.',
+          'no-credit': 'Your Firecrawl plan is out of credits.',
+          'rate-limited': 'Firecrawl asked us to slow down. Wait a minute, then try again.',
+          'provider-down': 'Firecrawl isn’t answering right now. Try again in a few minutes.',
+          'missing-capability': 'Firecrawl can’t do this with your key.',
+          'no-connection': 'We couldn’t reach Firecrawl. Check your internet connection.',
+          timeout: 'Firecrawl took too long to answer. Try again.',
+          unknown: 'Something went wrong with Firecrawl. Try again later.',
+        } satisfies Record<KeyProblem, string>,
+      },
       tooBig: 'This file is bigger than 10 MB. Pick a smaller one.',
       notWord: 'This file can’t be read as a Word file (.docx).',
       problems: {
