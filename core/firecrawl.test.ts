@@ -2,7 +2,7 @@
 // (FRD §19 question 1). No request leaves the machine.
 
 import { describe, expect, it } from 'vitest';
-import { abortableWait, MAX_PAGE_CHARS, readPage, testFirecrawlKey, type ReadOptions } from './firecrawl';
+import { abortableWait, MAX_HIT_CHARS, MAX_PAGE_CHARS, readPage, searchWeb, testFirecrawlKey, type ReadOptions, type SearchOptions } from './firecrawl';
 
 const KEY = 'fc-test-key-not-real-0000';
 const PAGE = 'https://news.example/funding/';
@@ -156,5 +156,89 @@ describe('testing a Firecrawl key (AC-2.4)', () => {
 
   it('takes "slow down" as a working key', async () => {
     expect(await test(json(429, {}))).toEqual({ ok: true });
+  });
+});
+
+describe('searching the web for past-day posts', () => {
+  const QUERY = 'site:linkedin.com/posts "we\'re hiring" "Frontend engineer"';
+  const search = (fetcher: typeof fetch, change: Partial<SearchOptions> = {}) =>
+    searchWeb({ key: KEY, query: QUERY, limit: 10, fetch: fetcher, signal: new AbortController().signal, wait: async () => true, ...change });
+  const found = (web: unknown, more: Record<string, unknown> = {}) => json(200, { success: true, data: { web }, creditsUsed: 2, ...more });
+
+  it('asks for the past day only, sends the key only in a header, and keeps each result as address, title and preview', async () => {
+    const { fetch, requests } = answering(
+      found([
+        { url: 'https://www.linkedin.com/posts/a-activity-1', title: 'A post', description: 'We are hiring.', position: 1, extra: 'ignored' },
+        { url: 'mailto:jobs@acme.example', title: 'Not a page', description: '' },
+        { url: '/relative/path', title: 'Relative', description: '' },
+        { url: 42, title: 'No address', description: '' },
+        { url: ' https://x.com/a/status/1 ', title: 7, description: null },
+      ]),
+    );
+    const result = await search(fetch, { key: ` ${KEY} ` });
+    expect(result).toEqual({
+      kind: 'ok',
+      credits: 2,
+      results: [
+        { url: 'https://www.linkedin.com/posts/a-activity-1', title: 'A post', description: 'We are hiring.' },
+        { url: 'https://x.com/a/status/1', title: '', description: '' },
+      ],
+    });
+    expect(requests[0]?.url).toBe('https://api.firecrawl.dev/v2/search');
+    expect(requests[0]?.init?.method).toBe('POST');
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({ query: QUERY, limit: 10, tbs: 'qdr:d' });
+    expect(new Headers(requests[0]?.init?.headers).get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(`${requests[0]?.url} ${String(requests[0]?.init?.body)}`).not.toContain(KEY);
+  });
+
+  it('cuts a long title or preview, and marks the cut so its last word is never trusted', async () => {
+    const long = 'word '.repeat(200);
+    const result = await search(answering(found([{ url: 'https://x.com/a/status/1', title: long, description: long }])).fetch);
+    const hit = result.kind === 'ok' ? result.results[0] : undefined;
+    expect(hit?.title).toBe(`${long.slice(0, MAX_HIT_CHARS)}…`);
+    expect(hit?.description).toBe(`${long.slice(0, MAX_HIT_CHARS)}…`);
+    const short = await search(answering(found([{ url: 'https://x.com/a/status/1', title: 'x'.repeat(MAX_HIT_CHARS), description: '' }])).fetch);
+    expect(short.kind === 'ok' && short.results[0]?.title).toBe('x'.repeat(MAX_HIT_CHARS));
+  });
+
+  it('counts the credits Firecrawl names, or 2 when it names none it can use', async () => {
+    expect((await search(answering(found([], { creditsUsed: 4 })).fetch)).credits).toBe(4);
+    expect((await search(answering(found([], { creditsUsed: undefined })).fetch)).credits).toBe(2);
+    expect((await search(answering(found([], { creditsUsed: -1 })).fetch)).credits).toBe(2);
+    expect((await search(answering(found([], { creditsUsed: '3' })).fetch)).credits).toBe(2);
+  });
+
+  it('fails this search when the answer holds no list of results', async () => {
+    expect(await search(answering(json(200, { success: true, data: [], creditsUsed: 2 })).fetch)).toEqual({ kind: 'failed', credits: 2 });
+    expect(await search(answering(json(200, { success: false })).fetch)).toEqual({ kind: 'failed', credits: 2 });
+  });
+
+  it('follows the page reads\' rules for a wrong key, no credits, an error, a slow or missing connection', async () => {
+    expect(await search(answering(json(401, {})).fetch)).toEqual({ kind: 'stop', problem: 'wrong-key', credits: 0 });
+    expect(await search(answering(json(402, {})).fetch)).toEqual({ kind: 'stop', problem: 'no-credit', credits: 0 });
+    expect(await search(answering(json(500, {})).fetch)).toEqual({ kind: 'failed', credits: 0 });
+    expect(await search(answering(new DOMException('slow', 'TimeoutError')).fetch)).toEqual({ kind: 'failed', credits: 0 });
+    expect(await search(answering(new TypeError('Failed to fetch')).fetch)).toEqual({ kind: 'stop', problem: 'no-connection', credits: 0 });
+  });
+
+  it('waits and asks again when told to slow down, then gives up', async () => {
+    const waits: number[] = [];
+    const wait = async (ms: number) => (waits.push(ms), true);
+    const once = await search(answering(json(429, {}), found([])).fetch, { wait });
+    expect(once).toEqual({ kind: 'ok', results: [], credits: 2 });
+    expect(waits).toEqual([10_000]);
+    waits.length = 0;
+    const limited = () => json(429, {});
+    expect(await search(answering(limited(), limited(), limited()).fetch, { wait })).toEqual({ kind: 'stop', problem: 'rate-limited', credits: 0 });
+    expect(waits).toEqual([10_000, 20_000]);
+  });
+
+  it('never sends a request once cancelled, and ends at once when cancelled during a wait', async () => {
+    const control = new AbortController();
+    control.abort();
+    const { fetch, requests } = answering();
+    expect((await search(fetch, { signal: control.signal })).kind).toBe('cancelled');
+    expect(requests).toHaveLength(0);
+    expect((await search(answering(json(429, {})).fetch, { wait: async () => false })).kind).toBe('cancelled');
   });
 });

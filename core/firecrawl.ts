@@ -7,6 +7,7 @@
 //
 // Nothing here reads browser globals. The caller passes `fetch` in (NFR-12).
 
+import { isWebUrl } from './evidence';
 import type { KeyProblem, KeyTestResult } from './providers';
 
 export const FIRECRAWL_API = 'https://api.firecrawl.dev/v2';
@@ -109,34 +110,40 @@ function linksOf(data: Json, markdown: string): string[] {
   return [...new Set([...listed, ...inline])].filter((link) => /^https?:\/\//i.test(link) && URL.canParse(link));
 }
 
+/** How one request to Firecrawl ended, before its answer is read. Only an `answer` is a 2xx. */
+type Posted =
+  | { kind: 'answer'; body: unknown }
+  | { kind: 'failed' }
+  | { kind: 'cancelled' }
+  | { kind: 'stop'; problem: KeyProblem };
+
 /**
- * Reads one page through Firecrawl's scrape (`formats: markdown, links`). The key
- * goes only in the Authorization header, never in the address. Costs 1 credit a
- * page on the free plan, cached copies included.
+ * Posts one request, and asks again on "slow down" (up to twice, waiting longer
+ * each time). The key goes only in the Authorization header, never in the
+ * address or the body. Shared by the page read and the search, so both follow
+ * the same status rules.
  */
-export async function readPage(options: ReadOptions): Promise<ReadResult> {
+async function post(
+  path: string,
+  payload: Json,
+  timeoutMs: number,
+  options: { key: string; fetch: typeof globalThis.fetch; signal: AbortSignal; wait?: ReadOptions['wait'] },
+): Promise<Posted> {
   const wait = options.wait ?? abortableWait;
-  let credits = 0;
   for (let attempt = 0; ; attempt += 1) {
-    if (options.signal.aborted) return { kind: 'cancelled', credits };
+    if (options.signal.aborted) return { kind: 'cancelled' };
     let response: Response;
     try {
-      response = await options.fetch(`${FIRECRAWL_API}/scrape`, {
+      response = await options.fetch(`${FIRECRAWL_API}${path}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${options.key.trim()}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: options.url,
-          formats: ['markdown', 'links'],
-          onlyMainContent: true,
-          maxAge: options.maxAgeMs,
-          timeout: SCRAPE_TIMEOUT_MS - 5_000,
-        }),
-        signal: AbortSignal.any([options.signal, AbortSignal.timeout(SCRAPE_TIMEOUT_MS)]),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]),
       });
     } catch (error) {
-      if (options.signal.aborted) return { kind: 'cancelled', credits };
-      // Too slow is about this page. No answer at all is the connection, for every page.
-      return isTimeout(error) ? { kind: 'failed', credits } : { kind: 'stop', problem: 'no-connection', credits };
+      if (options.signal.aborted) return { kind: 'cancelled' };
+      // Too slow is about this request. No answer at all is the connection, for every request.
+      return isTimeout(error) ? { kind: 'failed' } : { kind: 'stop', problem: 'no-connection' };
     }
 
     let body: unknown = null;
@@ -145,30 +152,115 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
     } catch {
       // Not JSON: judged by the status alone.
     }
-    const data = isObject(body) && isObject(body.data) ? body.data : null;
-    const metadata = data && isObject(data.metadata) ? data.metadata : {};
-    // A page that was read costs what Firecrawl says, or 1 when it doesn't say.
-    if (response.ok) credits += typeof metadata.creditsUsed === 'number' ? metadata.creditsUsed : 1;
+    if (response.ok) return { kind: 'answer', body };
 
-    if (!response.ok) {
-      const problem = statusProblem(response.status);
-      if (problem === 'rate-limited') {
-        if (attempt >= RATE_LIMIT_RETRIES) return { kind: 'stop', problem, credits };
-        if (!(await wait(RATE_LIMIT_WAIT_MS * (attempt + 1), options.signal))) return { kind: 'cancelled', credits };
-        continue;
-      }
-      if (problem === 'page') return { kind: 'failed', credits };
-      return { kind: 'stop', problem, credits };
+    const problem = statusProblem(response.status);
+    if (problem === 'rate-limited') {
+      if (attempt >= RATE_LIMIT_RETRIES) return { kind: 'stop', problem };
+      if (!(await wait(RATE_LIMIT_WAIT_MS * (attempt + 1), options.signal))) return { kind: 'cancelled' };
+      continue;
     }
-
-    // The site itself answered with an error page: nothing on it is the item.
-    const siteStatus = typeof metadata.statusCode === 'number' ? metadata.statusCode : 200;
-    const markdown = data && typeof data.markdown === 'string' ? data.markdown : '';
-    if (!data || siteStatus >= 400 || !markdown.trim()) return { kind: 'failed', credits };
-    const cut = markdown.slice(0, MAX_PAGE_CHARS);
-    const published = publishedOf(metadata);
-    return { kind: 'ok', page: { markdown: cut, links: linksOf(data, cut), ...(published ? { published } : {}) }, credits };
+    if (problem === 'page') return { kind: 'failed' };
+    return { kind: 'stop', problem };
   }
+}
+
+/** A request that got no 2xx answer used no credits. */
+function unanswered(posted: Exclude<Posted, { kind: 'answer' }>): Exclude<ReadResult, { kind: 'ok' }> {
+  return posted.kind === 'stop' ? { kind: 'stop', problem: posted.problem, credits: 0 } : { kind: posted.kind, credits: 0 };
+}
+
+/**
+ * Reads one page through Firecrawl's scrape (`formats: markdown, links`). The key
+ * goes only in the Authorization header, never in the address. Costs 1 credit a
+ * page on the free plan, cached copies included.
+ */
+export async function readPage(options: ReadOptions): Promise<ReadResult> {
+  const posted = await post(
+    '/scrape',
+    {
+      url: options.url,
+      formats: ['markdown', 'links'],
+      onlyMainContent: true,
+      maxAge: options.maxAgeMs,
+      timeout: SCRAPE_TIMEOUT_MS - 5_000,
+    },
+    SCRAPE_TIMEOUT_MS,
+    options,
+  );
+  if (posted.kind !== 'answer') return unanswered(posted);
+
+  const body = posted.body;
+  const data = isObject(body) && isObject(body.data) ? body.data : null;
+  const metadata = data && isObject(data.metadata) ? data.metadata : {};
+  // A page that was read costs what Firecrawl says, or 1 when it doesn't say.
+  const credits = typeof metadata.creditsUsed === 'number' ? metadata.creditsUsed : 1;
+
+  // The site itself answered with an error page: nothing on it is the item.
+  const siteStatus = typeof metadata.statusCode === 'number' ? metadata.statusCode : 200;
+  const markdown = data && typeof data.markdown === 'string' ? data.markdown : '';
+  if (!data || siteStatus >= 400 || !markdown.trim()) return { kind: 'failed', credits };
+  const cut = markdown.slice(0, MAX_PAGE_CHARS);
+  const published = publishedOf(metadata);
+  return { kind: 'ok', page: { markdown: cut, links: linksOf(data, cut), ...(published ? { published } : {}) }, credits };
+}
+
+/** A search that takes longer than this is given up. One took about 10 s (FRD §19, the posts probe). */
+const SEARCH_TIMEOUT_MS = 60_000;
+/** A title or preview longer than this is cut, and marked cut with "…" so its last word is never trusted. */
+export const MAX_HIT_CHARS = 500;
+/** Credits for a search answer that doesn't say. The posts probe measured 2 for 5 results. */
+const SEARCH_CREDITS_UNSAID = 2;
+
+/** One search result: its address and the search engine's preview of the page. Nothing else from it is kept. */
+export interface SearchHit {
+  url: string;
+  title: string;
+  /** A short preview of the page's text, often cut with "...". */
+  description: string;
+}
+
+export type SearchResult =
+  | { kind: 'ok'; results: SearchHit[]; credits: number }
+  | { kind: 'failed'; credits: number }
+  | { kind: 'cancelled'; credits: number }
+  | { kind: 'stop'; problem: KeyProblem; credits: number };
+
+export interface SearchOptions {
+  key: string;
+  query: string;
+  /** How many results to ask for. */
+  limit: number;
+  fetch: typeof globalThis.fetch;
+  signal: AbortSignal;
+  /** Waits before a retry. Passed in so tests don't wait. Resolves `false` when cancelled. */
+  wait?: (ms: number, signal: AbortSignal) => Promise<boolean>;
+}
+
+function cutHitText(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.length > MAX_HIT_CHARS ? `${value.slice(0, MAX_HIT_CHARS)}…` : value;
+}
+
+/**
+ * Searches the web through Firecrawl for pages from the past day (`tbs: qdr:d`).
+ * Only the results' addresses, titles and previews come back: no page is read.
+ * Only web addresses are kept. Costs credits by the number of results.
+ */
+export async function searchWeb(options: SearchOptions): Promise<SearchResult> {
+  const posted = await post('/search', { query: options.query, limit: options.limit, tbs: 'qdr:d' }, SEARCH_TIMEOUT_MS, options);
+  if (posted.kind !== 'answer') return unanswered(posted);
+
+  const body = posted.body;
+  const used = isObject(body) ? body.creditsUsed : undefined;
+  const credits = typeof used === 'number' && Number.isFinite(used) && used >= 0 ? used : SEARCH_CREDITS_UNSAID;
+  const data = isObject(body) && isObject(body.data) ? body.data : null;
+  if (!data || !Array.isArray(data.web)) return { kind: 'failed', credits };
+  const results = data.web.flatMap((hit): SearchHit[] => {
+    if (!isObject(hit) || typeof hit.url !== 'string' || !isWebUrl(hit.url.trim())) return [];
+    return [{ url: hit.url.trim(), title: cutHitText(hit.title), description: cutHitText(hit.description) }];
+  });
+  return { kind: 'ok', results, credits };
 }
 
 /**

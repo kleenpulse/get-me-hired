@@ -45,6 +45,13 @@ export interface LeadSource {
    * the AI is never shown as checked (principle 2).
    */
   readBy?: ProviderId;
+  /**
+   * Set when the lead was built from a search result's preview, not the page
+   * itself (fresh posts: Firecrawl can't open a LinkedIn post). Every fact on
+   * the lead was checked against the preview's words only, so it is never shown
+   * as checked against the post (principle 2).
+   */
+  readFrom?: 'search-preview';
 }
 
 /** A checkable fact the user can mention in their own email (FR-4.20). Never email text. */
