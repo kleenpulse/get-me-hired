@@ -269,6 +269,17 @@ describe('the funding stage (FR-4.6)', () => {
   });
 });
 
+describe('funding regions (FR-10.3)', () => {
+  it('reads nothing with every region off, says so, and makes no request', async () => {
+    const calls: Call[] = [];
+    const result = await hunt(standIn(calls), { fundingListings: [] });
+    expect(result.steps.find((step) => step.id === 'funding')).toMatchObject({ state: 'skipped', skipReason: 'no-region' });
+    expect(calls).toHaveLength(0);
+    expect(result.readerCredits).toBeUndefined();
+    expect(result.status).toBe('completed');
+  });
+});
+
 describe('counting the rounds left out', () => {
   const counts = (result: HuntResult) =>
     Object.fromEntries((result.fundingSkips ?? []).map((skip) => [`${skip.host} ${skip.reason}`, skip.count]));

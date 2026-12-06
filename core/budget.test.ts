@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  fundingEstimate,
+  FUNDING_ARTICLE_ESTIMATE,
+  FUNDING_LISTING_ESTIMATE,
   boundCost,
   Budget,
   capBlocksStart,
@@ -10,6 +13,7 @@ import {
   PROMPT_OVERHEAD_TOKENS,
   spentThisMonth,
 } from './budget';
+import { MAX_CONFIRMS } from './funding-sources';
 import { NO_USAGE, PRICES } from './prices';
 import { PROVIDER_IDS, PROVIDERS } from './providers';
 
@@ -80,26 +84,46 @@ describe('starting a hunt under the cap', () => {
     expect(estimate).toBeLessThan(0.1);
   });
 
-  it('counts the funding stage only when it will run, measured on 2026-11-29 (FRD D23)', () => {
-    const withFunding = huntEstimate(GEMINI, true) ?? 0;
-    expect(withFunding).toBeCloseTo(estimate + (0.25 * 40_000 + 1.5 * 5_000) / 1_000_000);
+  it('counts the funding stage only when it will run, by its listings (FRD D23, D27)', () => {
+    const withFunding = huntEstimate(GEMINI, 4) ?? 0;
+    // 4 listings and 6 articles: 58,000 tokens in and 6,600 out at the list price.
+    expect(withFunding).toBeCloseTo(estimate + (0.25 * 58_000 + 1.5 * 6_600) / 1_000_000);
+    expect(huntEstimate(GEMINI, 0)).toBe(estimate);
     // Just under the cap for a Hacker News hunt, but not with funding on too.
     const spent = { usd: 2 - estimate - 0.001, partial: false };
     expect(capBlocksStart(GEMINI, spent, 2)).toBeNull();
-    expect(capBlocksStart(GEMINI, spent, 2, true)).toBe('over-cap');
+    expect(capBlocksStart(GEMINI, spent, 2, 1)).toBe('over-cap');
+  });
+
+  it('never estimates funding below the old flat figure for 3 listings, and grows by a listing and an article', () => {
+    const three = fundingEstimate(3);
+    expect(three.calls).toBe(9);
+    expect(three.inputTokens).toBeGreaterThanOrEqual(40_000);
+    expect(three.outputTokens).toBeGreaterThanOrEqual(5_000);
+    expect(fundingEstimate(4)).toEqual({ calls: 10, inputTokens: 58_000, outputTokens: 6_600, unreported: 0 });
+    expect(fundingEstimate(1)).toEqual({
+      calls: 1 + MAX_CONFIRMS,
+      inputTokens: FUNDING_LISTING_ESTIMATE.inputTokens + MAX_CONFIRMS * FUNDING_ARTICLE_ESTIMATE.inputTokens,
+      outputTokens: FUNDING_LISTING_ESTIMATE.outputTokens + MAX_CONFIRMS * FUNDING_ARTICLE_ESTIMATE.outputTokens,
+      unreported: 0,
+    });
+    // Above every measured run of today's listings (FRD §19 finding 12).
+    expect(fundingEstimate(1).inputTokens).toBeGreaterThan(25_240);
+    expect(fundingEstimate(3).inputTokens).toBeGreaterThan(38_412);
+    expect(fundingEstimate(0)).toEqual({ calls: 0, inputTokens: 0, outputTokens: 0, unreported: 0 });
   });
 
   it('counts the fresh posts stage only when it will run, on top of funding', () => {
     const posts = (0.25 * 16_000 + 1.5 * 8_000) / 1_000_000;
-    const withFunding = huntEstimate(GEMINI, true) ?? 0;
-    expect(huntEstimate(GEMINI, false, true)).toBeCloseTo(estimate + posts);
-    expect(huntEstimate(GEMINI, true, true)).toBeCloseTo(withFunding + posts);
-    expect(huntEstimate(GEMINI, true, false)).toBe(withFunding);
-    expect(huntEstimate('no-such-model', false, true)).toBeNull();
+    const withFunding = huntEstimate(GEMINI, 4) ?? 0;
+    expect(huntEstimate(GEMINI, 0, true)).toBeCloseTo(estimate + posts);
+    expect(huntEstimate(GEMINI, 4, true)).toBeCloseTo(withFunding + posts);
+    expect(huntEstimate(GEMINI, 4, false)).toBe(withFunding);
+    expect(huntEstimate('no-such-model', 0, true)).toBeNull();
     const spent = { usd: 2 - estimate - 0.001, partial: false };
-    expect(capBlocksStart(GEMINI, spent, 2, false, false)).toBeNull();
-    expect(capBlocksStart(GEMINI, spent, 2, false, true)).toBe('over-cap');
-    expect(capBlocksStart(FREE, { usd: 100, partial: false }, 1, true, true)).toBeNull();
+    expect(capBlocksStart(GEMINI, spent, 2, 0, false)).toBeNull();
+    expect(capBlocksStart(GEMINI, spent, 2, 0, true)).toBe('over-cap');
+    expect(capBlocksStart(FREE, { usd: 100, partial: false }, 1, 4, true)).toBeNull();
   });
 
   it("doesn't start once the cap is reached, or when the hunt could go past it", () => {

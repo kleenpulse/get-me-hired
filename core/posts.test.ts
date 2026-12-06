@@ -587,6 +587,17 @@ describe('the fresh posts stage, end to end', () => {
     expect(result.status).toBe('completed');
   });
 
+  it('says no region is on for funding after a wrong Firecrawl key in a search, never failed (FR-10.3)', async () => {
+    const calls: Call[] = [];
+    const result = await hunt(standIn(calls, { searches: { ...DEFAULT_SEARCHES, [QUERIES[1] ?? '']: 401 } }), {
+      sources: { posts: true, funding: true, community: false },
+      fundingListings: [],
+    });
+    expect(step(result, 'funding')).toMatchObject({ state: 'skipped', skipReason: 'no-region' });
+    expect(result.readerProblems).toEqual([{ step: 'posts', problem: 'wrong-key' }]);
+    expect(calls.filter((call) => call.url === 'https://api.firecrawl.dev/v2/scrape')).toHaveLength(0);
+  });
+
   it('fails funding without a page read when the credits ran out, but lets it try after a slow-down or no connection', async () => {
     const noCredit: Call[] = [];
     await hunt(standIn(noCredit, { searches: { [QUERIES[0] ?? '']: 402 } }), { sources: { posts: true, funding: true, community: false } });

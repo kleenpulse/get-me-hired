@@ -39,7 +39,8 @@ import { storedCv } from './cv-store';
 import { bankRepair, repairedRecord } from './evidence-repair';
 import { FILE_FORMAT_VERSION, needsPostsFormat, REPORT_FILE_NAME, type AppApplication, type AppData, type RunRecord } from './data';
 import type { ApplicationRecord, RecordChange } from './storage';
-import { readSources, sourcesForFile, type SourceSwitches } from './sources';
+import { readRegions, type RegionSwitches } from '@/core/funding-sources';
+import { readSources, regionsForFile, sourcesForFile, type SourceSwitches } from './sources';
 
 export const APP_VERSION = '0.1.0';
 
@@ -116,7 +117,16 @@ interface RunExtras {
 interface Extras {
   format_version: number;
   app_version: string;
-  settings: { daily_target: number; cadence: Cadence; monthly_cap: number; run_on_open: boolean; sources: ReturnType<typeof sourcesForFile>; retention_days: number };
+  settings: {
+    daily_target: number;
+    cadence: Cadence;
+    monthly_cap: number;
+    run_on_open: boolean;
+    sources: ReturnType<typeof sourcesForFile>;
+    retention_days: number;
+    /** Only when a region differs from its default (FRD §11.3, D27); then the file says 9. */
+    funding_regions?: RegionSwitches;
+  };
   leads: Record<string, LeadExtras>;
   runs: RunExtras[];
   do_not_contact: string[];
@@ -190,15 +200,26 @@ export function backupFiles(data: AppData, records: readonly ApplicationRecord[]
   const runs = data.runs.filter((run) => !run.sample);
   const notes = notesByFolder(applications);
   const removed = folderNames(data.removedApplications);
+  // Written only when a region differs from its default, so a file with default settings keeps its bytes.
+  const regions = readRegions(data.settings.fundingRegions);
+  const fileRegions = regions ? regionsForFile(regions) : undefined;
   const extras: Extras = {
     // Never 3 or 4: bank.json carries its own version, so an app that reads 2 refuses only the bank (FRD §11.4).
     // 5 with notes, so an app that reads only 4 refuses the file and never writes over it without them.
     // 6 with removed applications, so an app that reads only 5 never brings one back or writes the file without the list.
     // 7 with a cv.json, so an app that reads only 6 never brings the rest in with the CVs left out.
     // 8 with fresh posts off or a lead read from a search preview, so an app that reads only 7 never saves either away.
-    format_version: needsPostsFormat({ settings: data.settings, leads }) ? 8 : cvTexts.size > 0 ? 7 : removed.length > 0 ? 6 : notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
+    format_version: fileRegions ? 9 : needsPostsFormat({ settings: data.settings, leads }) ? 8 : cvTexts.size > 0 ? 7 : removed.length > 0 ? 6 : notes.length > 0 ? 5 : holdsCvData ? 2 : 1,
     app_version: APP_VERSION,
-    settings: { daily_target: data.settings.dailyTarget, cadence: data.settings.cadence, monthly_cap: data.settings.monthlyCap, run_on_open: data.settings.runOnOpen, sources: sourcesForFile(data.settings.sources), retention_days: data.settings.retentionDays },
+    settings: {
+      daily_target: data.settings.dailyTarget,
+      cadence: data.settings.cadence,
+      monthly_cap: data.settings.monthlyCap,
+      run_on_open: data.settings.runOnOpen,
+      sources: sourcesForFile(data.settings.sources),
+      retention_days: data.settings.retentionDays,
+      ...(fileRegions ? { funding_regions: fileRegions } : {}),
+    },
     leads: Object.fromEntries(
       leads.map((lead) => [
         lead.key,
@@ -330,7 +351,7 @@ export interface Incoming {
   profile: Profile | null;
   leads: Lead[];
   runs: RunRecord[];
-  settings: { dailyTarget: number; cadence: Cadence; monthlyCap?: number; runOnOpen?: boolean; sources?: SourceSwitches; retentionDays?: number } | null;
+  settings: { dailyTarget: number; cadence: Cadence; monthlyCap?: number; runOnOpen?: boolean; sources?: SourceSwitches; fundingRegions?: RegionSwitches; retentionDays?: number } | null;
   /** Rows the lenient reader marked "Needs review". */
   needsReview: number;
   /** The backup's do-not-contact list, each line checked (FR-5.7). */
@@ -493,6 +514,8 @@ function readRun(value: unknown, reports: Map<string, string>): RunRecord | null
 function readSettings(value: unknown): Incoming['settings'] {
   if (!isObject(value) || !isValidDailyTarget(value.daily_target) || !isValidCadence(value.cadence)) return null;
   const sources = readSources(value.sources);
+  // All or nothing, as the switches: a bad value leaves the regions here as they are.
+  const regions = readRegions(value.funding_regions);
   return {
     dailyTarget: value.daily_target,
     cadence: { followupDelays: [...value.cadence.followupDelays], closeAfter: value.cadence.closeAfter },
@@ -503,6 +526,7 @@ function readSettings(value: unknown): Incoming['settings'] {
     // Each switch only as a real true or false. Anything else leaves the switches here as they are.
     // An older backup has no funding switch: it comes in on, as in a fresh browser.
     ...(sources ? { sources } : {}),
+    ...(regions ? { fundingRegions: regions } : {}),
     ...(isValidRetentionDays(value.retention_days) ? { retentionDays: value.retention_days } : {}),
   };
 }

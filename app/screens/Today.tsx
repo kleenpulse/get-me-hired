@@ -27,7 +27,7 @@ import { focusAfterLeave, outcomeForToday, type FocusedCard } from '../card-leav
 import { Banner, Button, Card, cx, EmptyState, SignalDot, StatusPill, type Icon } from '@/components/ui';
 import { capAllowsStart, capState, type CapState } from '../cap';
 import { clockTime, usd } from '../format';
-import { anySourceOn, huntSources } from '../sources';
+import { anySourceOn, huntListings, huntSources } from '../sources';
 import { useOnline } from '../online';
 import { Link } from '../router';
 import { useApp, type HuntState } from '../state';
@@ -252,7 +252,7 @@ export function Today() {
   const offline = !sampleMode && !online;
   const canHunt = sampleMode || (missing.length === 0 && hasKey && !sourcesOff && !keysLocked);
   // The estimate before every real hunt, and the monthly cap (FR-4.13, AC-4.13).
-  const cap = !sampleMode && provider && hasKey && missing.length === 0 && !sourcesOff && !keysLocked ? capState(data, provider, today, running.funding, running.posts) : null;
+  const cap = !sampleMode && provider && hasKey && missing.length === 0 && !sourcesOff && !keysLocked ? capState(data, provider, today, huntListings(data.settings, readerKey), running.posts) : null;
   const capOk = cap === null || capAllowsStart(cap);
 
   const empty =
@@ -326,7 +326,7 @@ export function Today() {
                     : offline
                       ? t.offline
                       : sourcesOff
-                    ? t.sourcesOff
+                    ? t.sourcesOff(readerKey && data.settings.sources.funding && !running.funding)
                     : t.huntReady(running, data.settings.sources, readerKey)}
           </p>
           {cap && (

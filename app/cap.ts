@@ -28,18 +28,18 @@ export function capState(
   data: Pick<AppData, 'runs' | 'settings' | 'huntInProgress' | 'extraSpend'>,
   provider: ProviderId,
   today: string,
-  /** The funding stage will run too, so the estimate counts its model calls. */
-  funding = false,
+  /** The funding listing pages that will be read (`huntListings`), so the estimate counts their model calls. 0: funding won't run. */
+  fundingListings = 0,
   /** The fresh posts stage will run too, so the estimate counts its model calls. */
   posts = false,
 ): CapState {
   const model = PROVIDERS[provider].model;
   if (isFreeModel(model)) return { kind: 'free' };
-  const estimate = huntEstimate(model, funding, posts);
+  const estimate = huntEstimate(model, fundingListings, posts);
   if (estimate === null) return { kind: 'no-price' };
   const spent = spentThisMonth(spendRecords(data), today);
   const cap = data.settings.monthlyCap;
-  const blocked = capBlocksStart(model, spent, cap, funding, posts);
+  const blocked = capBlocksStart(model, spent, cap, fundingListings, posts);
   return { kind: blocked === 'cap-reached' || blocked === 'over-cap' ? blocked : 'ok', estimate, spent, cap };
 }
 

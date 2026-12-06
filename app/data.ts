@@ -12,6 +12,7 @@ import { DEFAULT_CADENCE, type Cadence } from '@/core/lifecycle';
 import { emptyProfile, type Profile } from '@/core/profile';
 import type { ProviderId } from '@/core/providers';
 import { DEFAULT_RETENTION_DAYS, isValidMonthlyCap, isValidRetentionDays } from '@/core/settings-bounds';
+import { DEFAULT_REGIONS, readRegions, regionsChanged, type RegionSwitches } from '@/core/funding-sources';
 import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
 
 /**
@@ -35,9 +36,14 @@ import { DEFAULT_SOURCES, readSources, type SourceSwitches } from './sources';
  *      `needsPostsFormat`. An app that reads only 7 would save the switch away (its readSources drops
  *      `posts`), turning the searches back on, and would show a preview-read lead with no mark, as if
  *      checked against the post (principle 2).
+ *   9: a funding region switched away from its default (FR-10.3, FRD D27), or a stopped hunt whose steps
+ *      say no region was on, told by `needsRegionsFormat`. An app that reads only 8 keeps the stored
+ *      `fundingRegions` (its reader spreads the saved settings) but never reads it: it would read every
+ *      listing, a region the user turned off included, and spend the credit. It has no words for the
+ *      `no-region` step either.
  * This is the ceiling for stored data only. Files have their own, FILE_FORMAT_VERSION, below.
  */
-export const FORMAT_VERSION = 8;
+export const FORMAT_VERSION = 9;
 /**
  * The newest get-me-hired.json this app reads in a backup (FRD §11.4). A file's
  * format_version is 1 or 2, or 5 when it holds application notes, or 6 when it holds the list of removed
@@ -52,8 +58,12 @@ export const FORMAT_VERSION = 8;
  *
  * Or 8 by `needsPostsFormat`: fresh posts switched off (`settings.sources.posts: false`) or a lead whose
  * source carries `readFrom` (FRD D26). An app that reads only 7 would drop both on its next Save.
+ *
+ * Or 9 by `needsRegionsFormat`: a funding region switched away from its default, written as
+ * `settings.funding_regions` (FRD D27). An app that reads only 8 builds the settings field by field, so it
+ * would drop the key on its next Save and turn every region back on.
  */
-export const FILE_FORMAT_VERSION = 8;
+export const FILE_FORMAT_VERSION = 9;
 /** A report's file name in `runs/`: `YYYY-MM-DD.md`, or `-2`, `-3` for later hunts that day (FRD §11.1). */
 export const REPORT_FILE_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?\.md$/;
 export const DEFAULT_DAILY_TARGET = 20;
@@ -78,6 +88,8 @@ export interface Settings {
   retentionDays: number;
   /** Sources switched on or off (FR-10.3). Funding news and fresh posts run only with a Firecrawl key. */
   sources: SourceSwitches;
+  /** The regions funding news reads (FR-10.3, FRD D27). Funding reads nothing with every region off. */
+  fundingRegions: RegionSwitches;
   /** The local date of the last backup download, for the 7-day reminder (FR-9.2). */
   lastBackupOn: string | null;
   /** Theme and text size (FR-10.5). */
@@ -241,6 +253,18 @@ export function needsPostsFormat(data: { settings?: Pick<Settings, 'sources'>; l
 }
 
 /**
+ * True when the data needs format 9 (FRD D27): a funding region switched away from its default, or a stopped
+ * hunt whose steps say no region was on (an app that reads only 8 has no words for that step). Runs inside
+ * the save's transaction, so odd stored data must not throw. Used by `formatVersionFor` for stored data and
+ * by backupFiles for get-me-hired.json.
+ */
+export function needsRegionsFormat(data: { settings?: Pick<Settings, 'fundingRegions'>; huntInProgress?: HuntCheckpoint | null }): boolean {
+  const regions = readRegions(data.settings?.fundingRegions);
+  const steps = data.huntInProgress?.steps;
+  return (regions !== null && regionsChanged(regions)) || (Array.isArray(steps) && steps.some((step) => step?.skipReason === 'no-region'));
+}
+
+/**
  * The format version data must be stamped with: 2 once it holds CV data (a
  * bank, an application row, or an application record: `hasRecords`, counted
  * inside the save), else 1 (FRD D24). An app that reads only version 1 then
@@ -250,7 +274,8 @@ export function needsPostsFormat(data: { settings?: Pick<Settings, 'sources'>; l
  * cleared, the data needs it no longer. And for 6: when the last removed
  * application is allowed again, the list is empty and nothing needs 6. And
  * for 7: when the last CV version is cleared, or goes with its application,
- * storage leaves `cvFolders` out. And for 8: when posts are on again and no lead holds the mark.
+ * storage leaves `cvFolders` out. And for 8: when posts are on again and no lead holds the mark. And for 9:
+ * when every region is back at its default and no stopped hunt says no region was on.
  * `allowedAgain` is no part of this: it never leaves the browser.
  */
 export function formatVersionFor(
@@ -258,12 +283,14 @@ export function formatVersionFor(
     runs?: readonly RunRecord[];
     removedApplications?: readonly string[];
     cvFolders?: readonly string[];
-    settings?: Pick<Settings, 'sources'>;
+    settings?: Pick<Settings, 'sources' | 'fundingRegions'>;
     leads?: readonly Lead[];
     huntInProgress?: HuntCheckpoint | null;
   },
   hasRecords = false,
 ): number {
+  // An app that reads only 8 would read every funding region, one the user turned off included.
+  if (needsRegionsFormat(data)) return 9;
   // An app that reads only 7 would save the posts switch away, and show a preview-read lead as checked.
   if (needsPostsFormat(data)) return 8;
   // An app that reads only 6 writes a record again without its CV version (an import's "use the backup's").
@@ -292,6 +319,7 @@ export function emptyData(): AppData {
       runOnOpen: false,
       retentionDays: DEFAULT_RETENTION_DAYS,
       sources: DEFAULT_SOURCES,
+      fundingRegions: DEFAULT_REGIONS,
       cadence: DEFAULT_CADENCE,
       provider: null,
       lastBackupOn: null,
@@ -346,6 +374,8 @@ export function withDefaults(saved: AppData): AppData {
       runOnOpen: saved.settings?.runOnOpen === true,
       retentionDays: isValidRetentionDays(saved.settings?.retentionDays) ? saved.settings.retentionDays : DEFAULT_RETENTION_DAYS,
       sources: readSources(saved.settings?.sources) ?? DEFAULT_SOURCES,
+      // After the spread, so a bad stored value never passes through: it reads as the default.
+      fundingRegions: readRegions(saved.settings?.fundingRegions) ?? DEFAULT_REGIONS,
     },
   };
 }
