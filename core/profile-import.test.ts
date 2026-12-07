@@ -35,7 +35,7 @@ describe('what the profile suggests for the bank (FR-11.5, part 2b)', () => {
 
   it('gives the place and time zone on one line, and empty when the profile has none', () => {
     expect(profileSuggestions(profile({ location: ' Abuja,\n Nigeria ', timeZone: 'UTC+1' }))).toMatchObject({ place: 'Abuja, Nigeria', timeZone: 'UTC+1' });
-    expect(profileSuggestions(emptyProfile())).toEqual({ skills: [], links: [], place: '', timeZone: '', tooLong: { skills: 0, links: 0 } });
+    expect(profileSuggestions(emptyProfile())).toEqual({ skills: [], links: [], place: '', timeZone: '', tooLong: { skills: 0, links: 0, place: false, timeZone: false } });
   });
 
   it('leaves out and counts a skill or link longer than a bank field', () => {
@@ -43,13 +43,20 @@ describe('what the profile suggests for the bank (FR-11.5, part 2b)', () => {
     const found = profileSuggestions(profile({ skills: ['x'.repeat(601), 'Go'], proofLinks: [{ url: long, line: '' }] }));
     expect(found.skills.map((skill) => skill.name)).toEqual(['Go']);
     expect(found.links).toEqual([]);
-    expect(found.tooLong).toEqual({ skills: 1, links: 1 });
+    expect(found.tooLong).toEqual({ skills: 1, links: 1, place: false, timeZone: false });
+  });
+
+  it('leaves out and flags a place or time zone longer than a bank field, and keeps one exactly that long', () => {
+    const over = profileSuggestions(profile({ location: 'p'.repeat(601), timeZone: `UTC+1 ${'z'.repeat(600)}` }));
+    expect([over.place, over.timeZone, over.tooLong]).toEqual(['', '', { skills: 0, links: 0, place: true, timeZone: true }]);
+    const atLimit = profileSuggestions(profile({ location: ` ${'p'.repeat(600)} `, timeZone: 'UTC+1' }));
+    expect([atLimit.place.length, atLimit.timeZone, atLimit.tooLong]).toEqual([600, 'UTC+1', { skills: 0, links: 0, place: false, timeZone: false }]);
   });
 
   it('reads no roles, background or wishes', () => {
     const found = profileSuggestions(
       profile({ roles: ['Backend engineer'], background: ['Built a payments API at Tidewell'], floor: '$60k', domains: ['fintech'], visa: 'Needs sponsorship' }),
     );
-    expect(found).toEqual({ skills: [], links: [], place: '', timeZone: '', tooLong: { skills: 0, links: 0 } });
+    expect(found).toEqual({ skills: [], links: [], place: '', timeZone: '', tooLong: { skills: 0, links: 0, place: false, timeZone: false } });
   });
 });

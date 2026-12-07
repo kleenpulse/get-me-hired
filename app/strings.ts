@@ -2238,6 +2238,8 @@ export const strings = {
           count === 1 ? '1 skill in your profile is too long to be a skill name, so it was left out.' : `${count} skills in your profile are too long to be skill names, so they were left out.`,
         tooLongLinks: (count: number) =>
           count === 1 ? '1 proof link in your profile is too long to keep as a link, so it was left out.' : `${count} proof links in your profile are too long to keep as links, so they were left out.`,
+        tooLongDetail: (field: 'place' | 'timeZone') =>
+          `Your profile’s ${field === 'place' ? 'place' : 'time zone'} is too long to keep in your bank, so it was left out.`,
         skillsTitle: 'Skills in your profile',
         skillsBody: 'These are the skills you typed in your profile. A skill added here has no facts yet, so it shows as Listed, no proof.',
         linksTitle: 'Links in your profile',

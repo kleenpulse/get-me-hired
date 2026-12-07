@@ -142,7 +142,7 @@ export function Bank() {
     // A CV whose jobs are still waiting keeps the text its cards were made from, so the cards and the conflicts read
     // the same words, and its cards keep the choices made on them. The user is told, so an edited copy isn't lost.
     if (now.pending.some((item) => item.entry.from === 'cv' && item.entry.file === cv.name) || now.extras.some((item) => item.source.kind === 'cv' && item.source.file === cv.name)) {
-      setRead({ files: 0, skipped: [im.cvWaiting(cv.name)], overLimit: 0 });
+      setRead({ files: 0, skipped: [], overLimit: 0, banner: im.cvWaiting(cv.name) });
       setStatus(null);
       return;
     }
@@ -161,7 +161,7 @@ export function Bank() {
     const now = latest.current;
     if (!now.profile) return;
     if (now.extras.some((item) => item.source.kind === 'profile')) {
-      setRead({ files: 0, skipped: [im.profile.waiting], overLimit: 0 });
+      setRead({ files: 0, skipped: [], overLimit: 0, banner: im.profile.waiting });
       setStatus(null);
       return;
     }
@@ -171,6 +171,8 @@ export function Bank() {
       ...(found.allHeld ? [im.profile.allHeld] : []),
       ...(found.tooLong.skills > 0 ? [im.profile.tooLongSkills(found.tooLong.skills)] : []),
       ...(found.tooLong.links > 0 ? [im.profile.tooLongLinks(found.tooLong.links)] : []),
+      ...(found.tooLong.place ? [im.profile.tooLongDetail('place')] : []),
+      ...(found.tooLong.timeZone ? [im.profile.tooLongDetail('timeZone')] : []),
     ];
     setRead({ files: 0, skipped: [], overLimit: 0, notes, from: 'profile' });
     setStatus(null);
@@ -274,27 +276,32 @@ export function Bank() {
                 );
                 announce(message, saved);
               };
-              const change = (part: 'skills' | 'links' | 'details') => (rows: ImportExtras['skills'] | ImportExtras['links'] | ImportExtras['details']) =>
-                setExtras((current) => current.map((known) => (known.id === item.id ? { ...known, [part]: rows } : known)));
+              // Skills and links change by an update of the rows held then, so a choice made while an add waits stays.
+              const changeSkills = (update: (rows: ImportExtras['skills']) => ImportExtras['skills']) =>
+                setExtras((current) => current.map((known) => (known.id === item.id ? { ...known, skills: update(known.skills) } : known)));
+              const changeLinks = (update: (rows: ImportExtras['links']) => ImportExtras['links']) =>
+                setExtras((current) => current.map((known) => (known.id === item.id ? { ...known, links: update(known.links) } : known)));
+              const changeDetails = (rows: ImportExtras['details']) =>
+                setExtras((current) => current.map((known) => (known.id === item.id ? { ...known, details: rows } : known)));
               const cards: ReactNode[] = [];
               if (item.skills.some((row) => !row.held)) {
                 cards.push(
                   <li key={`${item.id}-skills`}>
-                    <CvSkillsCard extras={item} onChange={change('skills')} onDone={done('skills')} />
+                    <CvSkillsCard extras={item} onChange={changeSkills} onDone={done('skills')} />
                   </li>,
                 );
               }
               if (item.links.some((row) => !row.held)) {
                 cards.push(
                   <li key={`${item.id}-links`}>
-                    <CvLinksCard extras={item} onChange={change('links')} onDone={done('links')} />
+                    <CvLinksCard extras={item} onChange={changeLinks} onDone={done('links')} />
                   </li>,
                 );
               }
               if (item.details.length > 0) {
                 cards.push(
                   <li key={`${item.id}-details`}>
-                    <ProfileDetailsCard extras={item} onChange={change('details')} onDone={done('details')} />
+                    <ProfileDetailsCard extras={item} onChange={changeDetails} onDone={done('details')} />
                   </li>,
                 );
               }
@@ -513,14 +520,15 @@ function ProfileIntro({ onRead }: { onRead: () => void }) {
 
 /**
  * What the last pick read: how many files (or the saved profile), a sentence for each one skipped, and plain notes on
- * what was read.
+ * what was read. `banner`, when set, is said in place of the count (and wins over `from` and `files`): a CV or the
+ * profile not read again while its suggestions wait.
  */
-type ReadState = { files: number; skipped: string[]; overLimit: number; notes?: string[]; from?: 'files' | 'profile' };
+type ReadState = { files: number; skipped: string[]; overLimit: number; notes?: string[]; from?: 'files' | 'profile'; banner?: string };
 
 function ReadSummary({ read, waiting }: { read: ReadState; waiting: number }) {
   return (
     <div className="flex flex-col gap-2">
-      <Banner icon={FileText}>{read.from === 'profile' ? im.profile.readDone : im.read(read.files, waiting)}</Banner>
+      <Banner icon={FileText}>{read.banner ?? (read.from === 'profile' ? im.profile.readDone : im.read(read.files, waiting))}</Banner>
       {(read.notes ?? []).map((note, index) => (
         <p key={index} className="flex items-start gap-1.5 px-2 type-small">
           <Info size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />

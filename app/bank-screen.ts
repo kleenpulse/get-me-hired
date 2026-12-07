@@ -13,7 +13,7 @@ import { acceptSuggestion, type Acceptance, type AcceptResult, type FactDecision
 import { cvClaims, writeUpClaims } from '@/core/claims';
 import { cvEntries, cvLinks, cvSkills, linkHeld, skillHeld, type SuggestedLink, type SuggestedSkill } from '@/core/cv-import';
 import type { Profile } from '@/core/profile';
-import { profileSuggestions } from '@/core/profile-import';
+import { profileSuggestions, type ProfileSuggestions } from '@/core/profile-import';
 import { docxText } from '@/core/docx';
 import { htmlToText } from '@/core/html-text';
 import { webAddress } from '@/core/web-address';
@@ -176,7 +176,7 @@ export function detailRows(suggested: { place: string; timeZone: string }, bank:
  * nothing is left to decide (`allHeld`: the profile gave something, and the bank holds it all). `tooLong` counts what
  * was left out for its length.
  */
-export function profileExtras(id: string, profile: Profile, bank: Bank | null): { extras: ImportExtras | null; allHeld: boolean; tooLong: { skills: number; links: number } } {
+export function profileExtras(id: string, profile: Profile, bank: Bank | null): { extras: ImportExtras | null; allHeld: boolean; tooLong: ProfileSuggestions['tooLong'] } {
   const held = bank ?? emptyBank();
   const suggested = profileSuggestions(profile);
   const extras: ImportExtras = {
@@ -203,6 +203,50 @@ export function remark<Row extends SkillRow | LinkRow>(rows: readonly Row[], ban
     const held = 'name' in row ? skillHeld(bank, row.name) : linkHeld(bank, row.url);
     return held && !row.held ? { ...row, held: true, decision: null } : row;
   });
+}
+
+/**
+ * An add of skills or links on the newest bank, for the Import tab's cards. When it is refused because a row is taken
+ * now (`skill-taken`, `link-taken`), the rows are marked held against that bank and the user is told; with none left
+ * to decide, the card closes and says so. `run` is useEdit's, which says any other refusal itself.
+ *
+ * The rows are marked through an update of the rows held when the add ends, never the click's: a choice made while
+ * the add waited is kept. Whether all are held now is read from the click's rows, since it depends only on each row's
+ * name or address and the bank, and nothing changes those while an add waits.
+ */
+export async function addOrRemark<Row extends SkillRow | LinkRow>({
+  run,
+  rows,
+  change,
+  taken,
+  onChange,
+  onDone,
+  refuse,
+}: {
+  run: (change: (bank: Bank) => EditResult) => Promise<EditResult | null>;
+  rows: readonly Row[];
+  change: (bank: Bank) => EditResult;
+  taken: 'skill-taken' | 'link-taken';
+  onChange: (update: (rows: Row[]) => Row[]) => void;
+  onDone: (message: string, saved: boolean) => void;
+  refuse: (text: string) => void;
+}): Promise<EditResult | null> {
+  let newest = null as Bank | null;
+  const result = await run((current) => {
+    const applied = change(current);
+    newest = applied.kind === 'invalid' && applied.code === taken ? current : null;
+    return applied;
+  });
+  const bank = newest as Bank | null;
+  if (result === null && bank) {
+    if (remark(rows, bank).every((row) => row.held)) {
+      onDone(strings.bank.import.heldNow, false);
+      return null;
+    }
+    onChange((current) => remark(current, bank));
+    refuse(strings.bank.import.remarked);
+  }
+  return result;
 }
 
 /** Detail rows made again from the newest bank after a save was refused as `moved`: decisions cleared. */
