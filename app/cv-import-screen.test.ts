@@ -5,7 +5,7 @@ import type { Bank } from '@/core/bank';
 import { cvEntries } from '@/core/cv-import';
 import type { WriteUpFile } from '@/core/write-ups';
 import { writeZip } from '@/core/zip';
-import { cvExtras, existingChoices, heldHere, importView, linksToAdd, MAX_CV_TEXT_BYTES, newSuggestion, readCvImport, skillsToAdd, startingTarget, type CvExtras, type CvFile } from './bank-screen';
+import { cvExtras, existingChoices, heldHere, importView, linksToAdd, MAX_CV_TEXT_BYTES, newSuggestion, readCvImport, skillsToAdd, startingTarget, type CvFile, type ImportExtras } from './bank-screen';
 import { MAX_CV_BYTES } from './cv-file';
 import { strings } from './strings';
 
@@ -210,6 +210,7 @@ describe('a CV’s skills and links as rows (FR-11.5, part 2a)', () => {
   it('gives the fixture’s skills and links, nothing decided, none held against an empty bank (AC-11.6)', () => {
     const { extras, allHeld } = cvExtras('x0', kofi, null);
     expect(allHeld).toBe(false);
+    expect(extras && { id: extras.id, source: extras.source, details: extras.details }).toEqual({ id: 'x0', source: { kind: 'cv', file: kofi.name }, details: [] });
     expect(extras?.skills.map((row) => [row.name, row.group, row.held, row.decision])).toEqual([
       ['Go', 'language', false, null],
       ['PostgreSQL', null, false, null],
@@ -244,7 +245,7 @@ describe('a CV’s skills and links as rows (FR-11.5, part 2a)', () => {
 });
 
 describe('what a skills or links card adds (FR-11.5, FR-11.6)', () => {
-  const rows = () => cvExtras('x0', kofi, null).extras as CvExtras;
+  const rows = () => cvExtras('x0', kofi, null).extras as ImportExtras;
 
   it('adds nothing until every row not held is decided; held rows are never counted', () => {
     const skills = rows().skills.map((row, at) => (at === 0 ? { ...row, held: true } : at === 1 ? row : { ...row, decision: 'drop' as const }));

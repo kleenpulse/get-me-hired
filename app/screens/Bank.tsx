@@ -8,7 +8,7 @@
 // screen holds the suggestions and the choices; the bank itself is always the
 // newest one in the data, so another tab's change is built on (FRD D24).
 
-import { Check, CircleDashed, Copy, FileText, Info, Link2, Plus, X } from 'lucide-react';
+import { Check, CircleDashed, Copy, FileText, Info, Link2, Plus, UserRound, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChipField, ChoicePills, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
@@ -24,10 +24,13 @@ import {
   canSettle,
   cvExtras,
   existingChoices,
+  extrasOpen,
   heldHere,
   holdsTyping,
   importView,
   newSuggestion,
+  profileExtras,
+  profileHasAny,
   settledKey,
   readCvImport,
   readMonth,
@@ -35,13 +38,13 @@ import {
   tabSwitch,
   targetOf,
   targetProblems,
-  type CvExtras,
   type CvFile,
+  type ImportExtras,
   type Suggestion,
   type TargetForm,
 } from '../bank-screen';
 import { setLeaveGuard } from '../router';
-import { CvLinksCard, CvSkillsCard } from './BankCvExtras';
+import { CvLinksCard, CvSkillsCard, ProfileDetailsCard } from './BankCvExtras';
 import { EditableEntries, PersonForm, useTyping } from './BankEdit';
 import { PartsPanel } from './BankParts';
 import { SkillsPanel } from './BankSkills';
@@ -59,15 +62,16 @@ type Decision = FactDecision['kind'];
 export function Bank() {
   const { data } = useApp();
   const bank = data.bank ?? null;
+  const profile = data.profile ?? null;
   const [tab, setTab] = useState<Tab>('entries');
   const [files, setFiles] = useState<WriteUpFile[]>([]);
   const [cvs, setCvs] = useState<CvFile[]>([]);
   const [pending, setPending] = useState<Suggestion[]>([]);
   // A CV's skills and links, one entry per CV with any the bank doesn't hold (FR-11.5, part 2a).
-  const [extras, setExtras] = useState<CvExtras[]>([]);
-  // The newest cards and bank, for a step that resumes after an await (a file being read).
-  const latest = useRef({ pending, extras, bank });
-  latest.current = { pending, extras, bank };
+  const [extras, setExtras] = useState<ImportExtras[]>([]);
+  // The newest cards, bank and profile, for a step that resumes after an await (a file being read).
+  const latest = useRef({ pending, extras, bank, profile });
+  latest.current = { pending, extras, bank, profile };
   const waiting = pending.length + extras.length;
   const [read, setRead] = useState<ReadState | null>(null);
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
@@ -137,7 +141,7 @@ export function Bank() {
     const now = latest.current;
     // A CV whose jobs are still waiting keeps the text its cards were made from, so the cards and the conflicts read
     // the same words, and its cards keep the choices made on them. The user is told, so an edited copy isn't lost.
-    if (now.pending.some((item) => item.entry.from === 'cv' && item.entry.file === cv.name) || now.extras.some((item) => item.file === cv.name)) {
+    if (now.pending.some((item) => item.entry.from === 'cv' && item.entry.file === cv.name) || now.extras.some((item) => item.source.kind === 'cv' && item.source.file === cv.name)) {
       setRead({ files: 0, skipped: [im.cvWaiting(cv.name)], overLimit: 0 });
       setStatus(null);
       return;
@@ -146,8 +150,29 @@ export function Bank() {
     const entries = importView(null, [], [cv]).entries;
     setPending((current) => [...current, ...entries.map((entry) => newSuggestion(`s${nextId.current++}`, entry, now.bank))]);
     const found = cvExtras(`x${nextId.current++}`, cv, now.bank);
-    if (found.extras) setExtras((current) => [...current, found.extras as CvExtras]);
+    if (found.extras) setExtras((current) => [...current, found.extras as ImportExtras]);
     setRead({ files: 1, skipped: [], overLimit: 0, notes: found.allHeld ? [im.cvAllHeld(cv.name)] : [] });
+    setStatus(null);
+  };
+
+  // The saved profile, read once at the click (FR-11.5, part 2b): the newest one this tab holds. While its cards wait
+  // it is not read again, so the choices made on them stay; the user is told.
+  const onProfile = () => {
+    const now = latest.current;
+    if (!now.profile) return;
+    if (now.extras.some((item) => item.source.kind === 'profile')) {
+      setRead({ files: 0, skipped: [im.profile.waiting], overLimit: 0 });
+      setStatus(null);
+      return;
+    }
+    const found = profileExtras(`x${nextId.current++}`, now.profile, now.bank);
+    if (found.extras) setExtras((current) => [...current, found.extras as ImportExtras]);
+    const notes = [
+      ...(found.allHeld ? [im.profile.allHeld] : []),
+      ...(found.tooLong.skills > 0 ? [im.profile.tooLongSkills(found.tooLong.skills)] : []),
+      ...(found.tooLong.links > 0 ? [im.profile.tooLongLinks(found.tooLong.links)] : []),
+    ];
+    setRead({ files: 0, skipped: [], overLimit: 0, notes, from: 'profile' });
     setStatus(null);
   };
 
@@ -183,6 +208,7 @@ export function Bank() {
     import: (
       <div className="flex flex-col gap-gutter">
         <CvIntro waiting={waiting > 0} onFile={onCv} />
+        {profileHasAny(profile) && <ProfileIntro onRead={onProfile} />}
         <ImportIntro others={pending.some((item) => item.entry.from !== 'cv')} onFiles={onFiles} />
         {read && <ReadSummary read={read} waiting={pending.length} />}
         {status && (
@@ -237,18 +263,18 @@ export function Bank() {
         {extras.length > 0 && (
           <ol className="flex flex-col gap-gutter">
             {extras.flatMap((item) => {
-              // A card goes once its rows are added or skipped; the CV's entry goes with its last card.
-              const done = (part: 'skills' | 'links') => (message: string, saved: boolean) => {
+              // A card goes once its rows are added or skipped; the source's entry goes with its last card.
+              const done = (part: 'skills' | 'links' | 'details') => (message: string, saved: boolean) => {
                 setExtras((current) =>
                   current.flatMap((known) => {
                     if (known.id !== item.id) return [known];
                     const next = { ...known, [part]: [] };
-                    return [...next.skills, ...next.links].some((row) => !row.held) ? [next] : [];
+                    return extrasOpen(next) ? [next] : [];
                   }),
                 );
                 announce(message, saved);
               };
-              const change = (part: 'skills' | 'links') => (rows: CvExtras['skills'] | CvExtras['links']) =>
+              const change = (part: 'skills' | 'links' | 'details') => (rows: ImportExtras['skills'] | ImportExtras['links'] | ImportExtras['details']) =>
                 setExtras((current) => current.map((known) => (known.id === item.id ? { ...known, [part]: rows } : known)));
               const cards: ReactNode[] = [];
               if (item.skills.some((row) => !row.held)) {
@@ -262,6 +288,13 @@ export function Bank() {
                 cards.push(
                   <li key={`${item.id}-links`}>
                     <CvLinksCard extras={item} onChange={change('links')} onDone={done('links')} />
+                  </li>,
+                );
+              }
+              if (item.details.length > 0) {
+                cards.push(
+                  <li key={`${item.id}-details`}>
+                    <ProfileDetailsCard extras={item} onChange={change('details')} onDone={done('details')} />
                   </li>,
                 );
               }
@@ -462,13 +495,32 @@ function CvIntro({ waiting, onFile }: { waiting: boolean; onFile: (file: File) =
   );
 }
 
-/** What the last pick read: how many files, a sentence for each one skipped, and plain notes on what was read. */
-type ReadState = { files: number; skipped: string[]; overLimit: number; notes?: string[] };
+/** The saved profile as a source (FR-11.5, part 2b): shown only while it holds something the bank can take. */
+function ProfileIntro({ onRead }: { onRead: () => void }) {
+  return (
+    <Card className="flex flex-col gap-3">
+      <h2 className="type-card-title">{im.profile.title}</h2>
+      <p className="max-w-[68ch] text-ink-2 type-body">{im.profile.body}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        {/* Never the main action: the CV card's button is, until there are suggestions. */}
+        <Button variant="secondary" icon={UserRound} onClick={onRead}>
+          {im.profile.read}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * What the last pick read: how many files (or the saved profile), a sentence for each one skipped, and plain notes on
+ * what was read.
+ */
+type ReadState = { files: number; skipped: string[]; overLimit: number; notes?: string[]; from?: 'files' | 'profile' };
 
 function ReadSummary({ read, waiting }: { read: ReadState; waiting: number }) {
   return (
     <div className="flex flex-col gap-2">
-      <Banner icon={FileText}>{im.read(read.files, waiting)}</Banner>
+      <Banner icon={FileText}>{read.from === 'profile' ? im.profile.readDone : im.read(read.files, waiting)}</Banner>
       {(read.notes ?? []).map((note, index) => (
         <p key={index} className="flex items-start gap-1.5 px-2 type-small">
           <Info size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />

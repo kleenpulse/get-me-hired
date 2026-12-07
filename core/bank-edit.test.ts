@@ -4,6 +4,7 @@ import { emptyBank, idHash, liveIds, readBank, writeBank, type Bank } from './ba
 import {
   addAlias,
   addPersonLinks,
+  setPersonDetails,
   addAvoid,
   addAward,
   addEducation,
@@ -204,6 +205,25 @@ describe('the person (FR-11.1)', () => {
     expect(addPersonLinks(bank, [{ label: '', url: ' ', show: '' }])).toMatchObject({ code: 'empty' });
     expect(addPersonLinks(bank, [{ label: 'x'.repeat(601), url: 'https://kofi.example', show: '' }])).toMatchObject({ code: 'too-long' });
     expect(addPersonLinks(bank, [])).toMatchObject({ code: 'empty' });
+  });
+
+  it('sets the place and time zone only over the values shown, all or nothing (FR-11.5, part 2b)', () => {
+    // The bank holds a value the form would refuse: it never blocks a detail, and is kept as held (FRD D29).
+    const bank: Bank = { ...sampleBank(), person: { ...sampleBank().person, yearsOfExperience: 99 } };
+    const next = ok(setPersonDetails(bank, { place: { from: 'Kenya', to: ' Abuja,  Nigeria ' }, timeZone: { from: 'UTC+3', to: 'UTC+1' } }));
+    expect([next.person.place, next.person.timeZone, next.person.yearsOfExperience]).toEqual(['Abuja, Nigeria', 'UTC+1', 99]);
+    expect(setPersonDetails(bank, { place: { from: 'Kenya', to: 'Abuja' } })).toMatchObject({ count: 1 });
+    // Set where the bank had none.
+    const blank: Bank = { ...bank, person: { ...bank.person, place: '' } };
+    expect(ok(setPersonDetails(blank, { place: { from: '', to: 'Lagos' } })).person.place).toBe('Lagos');
+    // Over a value the user was not shown: refused, and the other field is not set either.
+    expect(setPersonDetails(bank, { timeZone: { from: 'UTC+3', to: 'UTC+1' }, place: { from: 'Lagos', to: 'Abuja' } })).toMatchObject({ code: 'moved' });
+    expect(setPersonDetails(bank, { place: { from: 'kenya', to: 'Abuja' } })).toMatchObject({ code: 'moved' });
+    expect(setPersonDetails(bank, { place: { from: 'Kenya', to: '  ' } })).toMatchObject({ code: 'empty' });
+    expect(setPersonDetails(bank, { place: { from: 'Kenya', to: 'x'.repeat(601) } })).toMatchObject({ code: 'too-long' });
+    expect(setPersonDetails(bank, {})).toMatchObject({ code: 'empty' });
+    // The bank passed in is never changed.
+    expect(bank.person.place).toBe('Kenya');
   });
 });
 
