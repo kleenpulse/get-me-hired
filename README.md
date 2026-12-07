@@ -1,5 +1,7 @@
 # Get Me Hired
 
+**Follow the build:** [the progress deck](https://out-of-the-pile.out-of-the-pile.workers.dev) shows what is done, what is waiting and what comes next. It updates after each merge.
+
 Find about 20 people worth emailing each day: the founders and hiring managers behind fresh "we're hiring" posts, and startups that just raised money.
 
 It is a free, open-source web app. There is no account and no server. You bring your own AI key, and your data stays in your browser.
