@@ -1,5 +1,6 @@
 // The fact bank (FRD §6.11, DESIGN.md "Bank"): every true thing a CV may say,
-// and the import that fills it from the user's write-ups (FR-11.4, FR-11.6),
+// and the import that fills it from the user's write-ups or CV (FR-11.4,
+// FR-11.5, FR-11.6),
 // with the conflicts between sources for the user to settle (FR-11.7).
 //
 // Nothing reaches the bank without the user's word: each suggested fact is
@@ -7,7 +8,7 @@
 // screen holds the suggestions and the choices; the bank itself is always the
 // newest one in the data, so another tab's change is built on (FRD D24).
 
-import { Check, CircleDashed, FileText, Info, Link2, Plus, X } from 'lucide-react';
+import { Check, CircleDashed, Copy, FileText, Info, Link2, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChipField, ChoicePills, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
@@ -17,20 +18,24 @@ import { emptyBank, ROLE_KINDS, type Bank as FactBank, type Fact, type RoleKind 
 import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
 import type { FactDecision } from '@/core/bank-import';
 import { webAddress } from '@/core/web-address';
-import type { SuggestedEntry, WriteUpFile } from '@/core/write-ups';
+import type { WriteUpFile } from '@/core/write-ups';
 import {
   bankCounts,
   canSettle,
+  existingChoices,
+  heldHere,
   holdsTyping,
   importView,
+  newSuggestion,
   settledKey,
+  readCvImport,
   readMonth,
   readWriteUpFiles,
-  startingTarget,
   tabSwitch,
   targetOf,
   targetProblems,
-  type SkippedFile,
+  type CvFile,
+  type Suggestion,
   type TargetForm,
 } from '../bank-screen';
 import { setLeaveGuard } from '../router';
@@ -48,36 +53,17 @@ const im = t.import;
 type Tab = 'entries' | 'person' | 'skills' | 'parts' | 'import';
 type Decision = FactDecision['kind'];
 
-interface Pending {
-  id: string;
-  entry: SuggestedEntry;
-  form: TargetForm;
-  decisions: (Decision | null)[];
-  edits: string[];
-  showErrors: boolean;
-  problem: string | null;
-  /** Counts tries that were refused, so each refusal is announced again, even with the same words. */
-  attempt: number;
-}
-
-const fresh = (id: string, entry: SuggestedEntry): Pending => ({
-  id,
-  entry,
-  form: startingTarget(entry),
-  decisions: entry.facts.map(() => null),
-  edits: entry.facts.map((fact) => fact.text),
-  showErrors: false,
-  problem: null,
-  attempt: 0,
-});
-
 export function Bank() {
   const { data } = useApp();
   const bank = data.bank ?? null;
   const [tab, setTab] = useState<Tab>('entries');
   const [files, setFiles] = useState<WriteUpFile[]>([]);
-  const [pending, setPending] = useState<Pending[]>([]);
-  const [read, setRead] = useState<{ files: number; skipped: SkippedFile[]; overLimit: number } | null>(null);
+  const [cvs, setCvs] = useState<CvFile[]>([]);
+  const [pending, setPending] = useState<Suggestion[]>([]);
+  // The newest cards and bank, for a step that resumes after an await (a file being read).
+  const latest = useRef({ pending, bank });
+  latest.current = { pending, bank };
+  const [read, setRead] = useState<ReadState | null>(null);
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   // Lime only for what reached the bank (DESIGN.md, Tints). A skip is plain news.
   const [status, setStatus] = useState<{ text: string; saved: boolean; at: number } | null>(null);
@@ -97,7 +83,7 @@ export function Bank() {
     };
   }, [pending.length]);
 
-  const view = useMemo(() => importView(bank, files), [bank, files]);
+  const view = useMemo(() => importView(bank, files, cvs), [bank, files, cvs]);
   const conflicts = view.conflicts.filter((conflict) => !settled.has(settledKey(conflict)));
 
   const announce = (text: string, saved: boolean) => setStatus({ text, saved, at: Date.now() });
@@ -126,10 +112,34 @@ export function Bank() {
     setPending((current) => {
       // A file already waiting keeps the choices made on it.
       const known = new Set(current.map((item) => item.entry.file));
-      const added = entries.filter((entry) => !known.has(entry.file)).map((entry) => fresh(`s${nextId.current++}`, entry));
+      const added = entries.filter((entry) => !known.has(entry.file)).map((entry) => newSuggestion(`s${nextId.current++}`, entry, bank));
       return [...current, ...added];
     });
-    setRead({ files: result.files.length, skipped: result.skipped, overLimit: result.overLimit });
+    setRead({ files: result.files.length, skipped: result.skipped.map(im.skipped), overLimit: result.overLimit });
+    setStatus(null);
+  };
+
+  const onCv = async (picked: File) => {
+    const result = await readCvImport(picked);
+    if (result.kind === 'skipped') {
+      setRead({ files: 0, skipped: [im.cvSkipped(result.name, result.reason)], overLimit: 0 });
+      setStatus(null);
+      return;
+    }
+    const cv = result.file;
+    // Read after the await: a card added or skipped while the file was read counts, and so does the bank as it is now.
+    const now = latest.current;
+    // A CV whose jobs are still waiting keeps the text its cards were made from, so the cards and the conflicts read
+    // the same words, and its cards keep the choices made on them. The user is told, so an edited copy isn't lost.
+    if (now.pending.some((item) => item.entry.from === 'cv' && item.entry.file === cv.name)) {
+      setRead({ files: 0, skipped: [im.cvWaiting(cv.name)], overLimit: 0 });
+      setStatus(null);
+      return;
+    }
+    setCvs((current) => [...current.filter((known) => known.name !== cv.name), cv]);
+    const entries = importView(null, [], [cv]).entries;
+    setPending((current) => [...current, ...entries.map((entry) => newSuggestion(`s${nextId.current++}`, entry, now.bank))]);
+    setRead({ files: 1, skipped: [], overLimit: 0 });
     setStatus(null);
   };
 
@@ -164,7 +174,8 @@ export function Bank() {
     ),
     import: (
       <div className="flex flex-col gap-gutter">
-        <ImportIntro waiting={pending.length > 0} onFiles={onFiles} />
+        <CvIntro waiting={pending.length > 0} onFile={onCv} />
+        <ImportIntro others={pending.some((item) => item.entry.from !== 'cv')} onFiles={onFiles} />
         {read && <ReadSummary read={read} waiting={pending.length} />}
         {status && (
           <p
@@ -336,7 +347,8 @@ function FactBody({ fact }: { fact: Fact }) {
   );
 }
 
-function ImportIntro({ waiting, onFiles }: { waiting: boolean; onFiles: (files: File[]) => Promise<void> }) {
+/** `others`: write-ups picked earlier still wait, so this pick is of other ones. */
+function ImportIntro({ others, onFiles }: { others: boolean; onFiles: (files: File[]) => Promise<void> }) {
   const input = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   return (
@@ -344,9 +356,9 @@ function ImportIntro({ waiting, onFiles }: { waiting: boolean; onFiles: (files: 
       <h2 className="type-card-title">{im.title}</h2>
       <p className="max-w-[68ch] text-ink-2 type-body">{im.body}</p>
       <div className="flex flex-wrap items-center gap-3">
-        {/* The main action until there are suggestions; then each card's own button leads. */}
-        <Button variant={waiting ? 'secondary' : 'primary'} icon={FileText} disabled={reading} onClick={() => input.current?.click()}>
-          {waiting ? im.chooseOthers : im.choose}
+        {/* Never the main action: the CV card's button is, until there are suggestions (FRD D30). */}
+        <Button variant="secondary" icon={FileText} disabled={reading} onClick={() => input.current?.click()}>
+          {others ? im.chooseOthers : im.choose}
         </Button>
         {reading && (
           <span role="status" className="text-ink-2 type-small">
@@ -372,16 +384,54 @@ function ImportIntro({ waiting, onFiles }: { waiting: boolean; onFiles: (files: 
   );
 }
 
-function ReadSummary({ read, waiting }: { read: { files: number; skipped: SkippedFile[]; overLimit: number }; waiting: number }) {
+function CvIntro({ waiting, onFile }: { waiting: boolean; onFile: (file: File) => Promise<void> }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [reading, setReading] = useState(false);
+  return (
+    <Card className="flex flex-col gap-3">
+      <h2 className="type-card-title">{im.cvTitle}</h2>
+      <p className="max-w-[68ch] text-ink-2 type-body">{im.cvBody}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        {/* The main action until there are suggestions; then each card's own button leads. */}
+        <Button variant={waiting ? 'secondary' : 'primary'} icon={FileText} disabled={reading} onClick={() => input.current?.click()}>
+          {im.cvChoose}
+        </Button>
+        {reading && (
+          <span role="status" className="text-ink-2 type-small">
+            {im.cvReading}
+          </span>
+        )}
+        <input
+          ref={input}
+          type="file"
+          accept=".docx,.html,.htm,.txt,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/html,text/plain"
+          hidden
+          onChange={(event) => {
+            const picked = event.target.files?.[0];
+            event.target.value = '';
+            if (!picked) return;
+            setReading(true);
+            void onFile(picked).finally(() => setReading(false));
+          }}
+        />
+      </div>
+    </Card>
+  );
+}
+
+/** What the last pick read: how many files, and a sentence for each one skipped. */
+type ReadState = { files: number; skipped: string[]; overLimit: number };
+
+function ReadSummary({ read, waiting }: { read: ReadState; waiting: number }) {
   return (
     <div className="flex flex-col gap-2">
       <Banner icon={FileText}>{im.read(read.files, waiting)}</Banner>
       {(read.skipped.length > 0 || read.overLimit > 0) && (
         <ul className="flex flex-col gap-1 px-2">
-          {read.skipped.map((file) => (
-            <li key={file.name} className="flex items-start gap-1.5 type-small">
+          {read.skipped.map((sentence, index) => (
+            <li key={index} className="flex items-start gap-1.5 type-small">
               <X size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
-              {im.skipped(file)}
+              {sentence}
             </li>
           ))}
           {read.overLimit > 0 && (
@@ -402,9 +452,9 @@ function SuggestionCard({
   onChange,
   onDone,
 }: {
-  item: Pending;
+  item: Suggestion;
   bank: FactBank | null;
-  onChange: (next: Pending) => void;
+  onChange: (next: Suggestion) => void;
   onDone: (message: string, saved: boolean) => void;
 }) {
   const { actions } = useApp();
@@ -449,17 +499,14 @@ function SuggestionCard({
         ? form.project.name.trim()
         : form.kind === 'role'
           ? `${form.role.title.trim()}, ${form.role.employer.trim()}`
-          : ([...(bank?.roles.map((role) => [role.id, `${role.title}, ${role.employer}`]) ?? []), ...(bank?.projects.map((project) => [project.id, project.name]) ?? [])].find(
-              ([known]) => known === form.existing,
-            )?.[1] ?? '');
+          : (labels.get(form.existing) ?? '');
     onDone(im.added(result.factIds.length, name), true);
   };
 
-  const existingOptions = [
-    { value: '', label: im.fields.existingPick },
-    ...(bank?.roles.map((role) => ({ value: role.id, label: `${role.title}, ${role.employer}` })) ?? []),
-    ...(bank?.projects.map((project) => ({ value: project.id, label: project.name })) ?? []),
-  ];
+  const choices = existingChoices(bank);
+  const labels = new Map(choices.map((choice) => [choice.value, choice.label]));
+  const existingOptions = [{ value: '', label: im.fields.existingPick }, ...choices];
+  const fromCv = entry.from === 'cv';
 
   return (
     <Card as="article" aria-labelledby={`${id}-title`} className="flex flex-col gap-5">
@@ -577,7 +624,7 @@ function SuggestionCard({
           )}
         </div>
         {entry.facts.length === 0 ? (
-          <p className="text-ink-2 type-body">{im.noFacts}</p>
+          <p className="text-ink-2 type-body">{fromCv ? im.cvNoFacts : im.noFacts}</p>
         ) : (
           <ol className="flex flex-col gap-3">
             {entry.facts.map((fact, index) => (
@@ -590,6 +637,13 @@ function SuggestionCard({
                   <p className={cx('type-body', decisions[index] === 'drop' && 'text-ink-2 line-through')}>
                     <FactText text={fact.text} numbers={fact.numbers.map((number) => number.value)} />
                   </p>
+                  {/* A hint, never a block: no tint, since nothing was checked and nothing is wrong (DESIGN.md, Bank). */}
+                  {heldHere(bank, form, fact.text) && (
+                    <p className="flex items-center gap-1.5 text-ink-2 type-small">
+                      <Copy size={14} strokeWidth={1.75} aria-hidden className="shrink-0" />
+                      {im.alreadyHere}
+                    </p>
+                  )}
                 </div>
                 <ChoicePills
                   label={im.decisionLabel(index + 1)}
@@ -621,8 +675,8 @@ function SuggestionCard({
         <Button icon={Plus} disabled={busy} onClick={() => void add()}>
           {im.add}
         </Button>
-        <Button variant="quiet" onClick={() => onDone(im.skippedFile(entry.file), false)}>
-          {im.skip}
+        <Button variant="quiet" onClick={() => onDone(fromCv ? im.skippedRole(entry.title) : im.skippedFile(entry.file), false)}>
+          {fromCv ? im.skipRole : im.skip}
         </Button>
       </div>
     </Card>

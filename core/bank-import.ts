@@ -4,7 +4,8 @@
 // title, kind and dates they give, or a role or project already in the bank).
 // Nothing here guesses:
 //   - A dropped fact leaves no trace in the bank (AC-11.4).
-//   - A fact keeps where it came from: `from` names the write-up's file.
+//   - A fact keeps where it came from: `from` names the write-up's file, or the
+//     CV's for an entry read from a CV (`entry.from`).
 //   - A fact's numbers are the counts in its kept text, and only ones the bank's
 //     check finds there as whole numbers, so a true fact is never refused for
 //     how code reads its numbers.
@@ -167,7 +168,7 @@ export function acceptSuggestion(bank: Bank, entry: SuggestedEntry, acceptance: 
       skills: names,
       numbers,
       // An edit that changes which numbers the fact holds makes it the user's own: it no longer says what the file says.
-      from: decision.kind === 'edit' && !sameNumbers(numbers, numbersIn(suggested.text)) ? { kind: 'self', ref: 'typed in the app' } : { kind: 'portfolio', ref: entry.file },
+      from: decision.kind === 'edit' && !sameNumbers(numbers, numbersIn(suggested.text)) ? { kind: 'self', ref: 'typed in the app' } : { kind: entry.from ?? 'portfolio', ref: entry.file },
       flags: {},
       order: order++,
     });
