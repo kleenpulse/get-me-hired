@@ -3,19 +3,23 @@ import { sampleBank } from '@/fixtures/bank';
 import { emptyBank, idHash, liveIds, readBank, writeBank, type Bank } from './bank';
 import {
   addAlias,
+  addAvoid,
   addAward,
   addEducation,
   addFact,
   addHeadline,
   addProject,
   addRole,
+  addSample,
   addSkill,
   addSummary,
+  charLimit,
   editAward,
   editEducation,
   editFact,
   editHeadline,
   editRole,
+  editSample,
   editSummary,
   entryReach,
   factReach,
@@ -27,20 +31,24 @@ import {
   moveHeadline,
   numbersOf,
   removeAlias,
+  removeAvoid,
   removeAward,
   removeEducation,
   removeEntry,
   removeFact,
   removeHeadline,
+  removeSample,
   removeSkill,
   removeSummary,
   renameSkill,
   roleTwice,
+  setCharLimit,
   setSkillGroup,
   skillReach,
   summaryNumbers,
   summaryProblems,
   updatePerson,
+  usableAvoid,
   usableSummaries,
   type EditResult,
 } from './bank-edit';
@@ -809,5 +817,123 @@ describe('CV parts by hand: headlines, summaries, education and awards (FR-11.1,
     expect(ok(addAward(bank, { text: ' Best  talk ', year: '' })).awards.at(-1)).toEqual({ text: 'Best talk', year: '' });
     expect(addAward(bank, { text: 'Best talk', year: '24' })).toMatchObject({ code: 'not-a-year' });
     expect(addAward(bank, { text: '', year: '2024' })).toMatchObject({ code: 'empty' });
+  });
+});
+
+describe('the voice by hand (FR-10.7, FR-11.8, FRD D29)', () => {
+  /** A bank whose voice a file wrote, with a field the app doesn't know inside it. */
+  const voiceBank = (voice: Record<string, unknown> = {}) => {
+    const json = JSON.parse(writeBank(sampleBank())) as Record<string, unknown>;
+    json.voice = { avoid: [], maxChars: 0, samples: [], tone: 'dry', ...voice };
+    const read = readBank(JSON.stringify(json));
+    if (read.kind !== 'ok') throw new Error('unreadable');
+    return read.bank;
+  };
+  const written = (bank: Bank) => (JSON.parse(writeBank(bank)) as { voice: Record<string, unknown> }).voice;
+
+  it('adds and removes words to avoid by place, keeping the field a file added', () => {
+    const bank = voiceBank();
+    const one = ok(addAvoid(bank, '  spear   headed '));
+    expect(one.voice.avoid).toEqual(['spear headed']);
+    const two = ok(addAvoid(one, 'Passionate'));
+    expect(written(two)).toEqual({ avoid: ['spear headed', 'Passionate'], maxChars: 0, samples: [], tone: 'dry' });
+    expect(ok(removeAvoid(two, 0, 'spear headed')).voice.avoid).toEqual(['Passionate']);
+    expect(written(ok(removeAvoid(two, 0, 'spear headed'))).tone).toBe('dry');
+    expect(removeAvoid(two, 0, 'Passionate')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    expect(removeAvoid(two, 7, 'Passionate')).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    // The bank passed in is never changed.
+    expect(bank.voice.avoid).toEqual([]);
+  });
+
+  it('refuses an empty, long or repeated word, and a list at 100', () => {
+    const bank = voiceBank({ avoid: ['Leveraged'] });
+    expect(addAvoid(bank, '   ')).toMatchObject({ code: 'empty' });
+    expect(addAvoid(bank, 'x'.repeat(61))).toMatchObject({ code: 'too-long' });
+    expect(addAvoid(bank, 'x'.repeat(60)).kind).toBe('ok');
+    expect(addAvoid(bank, ' leveraged ')).toMatchObject({ code: 'avoid-taken' });
+    const full = voiceBank({ avoid: Array.from({ length: 100 }, (_, at) => `word ${at}`) });
+    expect(addAvoid(full, 'one more')).toMatchObject({ code: 'too-many' });
+  });
+
+  it('shows a file\'s 101 words, a long one and a pair as held, and still removes them', () => {
+    const many = Array.from({ length: 101 }, (_, at) => `word ${at}`);
+    const bank = voiceBank({ avoid: [...many, 'y'.repeat(80), 'Led', 'Led'] });
+    expect(bank.voice.avoid).toHaveLength(104);
+    const fewer = ok(removeAvoid(bank, 101, 'y'.repeat(80)));
+    expect(fewer.voice.avoid).toHaveLength(103);
+    expect(ok(removeAvoid(fewer, 102, 'Led')).voice.avoid.slice(-1)).toEqual(['Led']);
+  });
+
+  it('gives the voice check each word with text once, in its first spelling (nit 2)', () => {
+    expect(usableAvoid({ avoid: ['', '  ', 'Led', 'led', ' Drove  growth '] })).toEqual(['Led', 'Drove growth']);
+    expect(usableAvoid({ avoid: [] })).toEqual([]);
+  });
+
+  it('sets the character limit over the value shown: 0 or a whole number from 40 to 600', () => {
+    const bank = voiceBank();
+    expect(written(ok(setCharLimit(bank, 0, 150)))).toMatchObject({ maxChars: 150, tone: 'dry' });
+    expect(ok(setCharLimit(ok(setCharLimit(bank, 0, 150)), 150, 0)).voice.maxChars).toBe(0);
+    expect(setCharLimit(bank, 0, 40).kind).toBe('ok');
+    expect(setCharLimit(bank, 0, 600).kind).toBe('ok');
+    for (const value of [39, 601, 150.5, -150, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(setCharLimit(bank, 0, value)).toMatchObject({ kind: 'invalid', code: 'char-limit' });
+    }
+    expect(setCharLimit(bank, 150, 200)).toMatchObject({ kind: 'invalid', code: 'not-found' });
+    // A file's value the app would never save is still the one shown, so it can be changed.
+    expect(ok(setCharLimit(voiceBank({ maxChars: 9.5 }), 9.5, 0)).voice.maxChars).toBe(0);
+  });
+
+  it('holds a line to one number, and says when a file\'s limit can\'t be used (nit 1)', () => {
+    const limit = (maxChars: number) => charLimit({ maxChars });
+    expect(limit(0)).toEqual({ chars: 200, kind: 'default' });
+    expect(limit(150)).toEqual({ chars: 150, kind: 'set' });
+    expect(limit(40)).toEqual({ chars: 40, kind: 'set' });
+    expect(limit(600)).toEqual({ chars: 600, kind: 'set' });
+    for (const odd of [-5, 9, 9.5, 5000]) expect(limit(odd)).toEqual({ chars: 200, kind: 'unusable' });
+  });
+
+  it('adds, edits and removes up to 3 sample lines by place', () => {
+    const bank = voiceBank();
+    const one = ok(addSample(bank, ' Built  the checkout. '));
+    expect(one.voice.samples).toEqual(['Built the checkout.']);
+    expect(addSample(one, 'built the CHECKOUT.')).toMatchObject({ code: 'sample-taken' });
+    expect(addSample(one, '')).toMatchObject({ code: 'empty' });
+    expect(addSample(one, 'z'.repeat(601))).toMatchObject({ code: 'too-long' });
+    const three = ok(addSample(ok(addSample(one, 'Cut the build to 4 minutes.')), 'Shipped a map.'));
+    expect(addSample(three, 'A fourth line.')).toMatchObject({ code: 'too-many' });
+    const edited = ok(editSample(three, 1, 'Cut the build to 4 minutes.', 'Cut the build to 3 minutes.'));
+    expect(edited.voice.samples).toEqual(['Built the checkout.', 'Cut the build to 3 minutes.', 'Shipped a map.']);
+    expect(written(edited).tone).toBe('dry');
+    expect(editSample(three, 1, 'Older words.', 'New')).toMatchObject({ code: 'not-found' });
+    expect(editSample(three, 1, 'Cut the build to 4 minutes.', 'shipped a map.')).toMatchObject({ code: 'sample-taken' });
+    expect(ok(removeSample(three, 0, 'Built the checkout.')).voice.samples).toEqual(['Cut the build to 4 minutes.', 'Shipped a map.']);
+    expect(written(ok(removeSample(three, 0, 'Built the checkout.'))).tone).toBe('dry');
+    expect(removeSample(three, 0, 'Shipped a map.')).toMatchObject({ code: 'not-found' });
+  });
+
+  it('edits and removes a file\'s 5 samples and a pair, never adds past 3; only new text is checked', () => {
+    const bank = voiceBank({ samples: ['One.', 'One.', 'Three.', 'Four.', 'w'.repeat(700)] });
+    expect(addSample(bank, 'Six.')).toMatchObject({ code: 'too-many' });
+    expect(ok(editSample(bank, 1, 'One.', 'one.')).voice.samples.slice(0, 2)).toEqual(['One.', 'one.']);
+    expect(ok(editSample(bank, 1, 'One.', 'Two.')).voice.samples.slice(0, 2)).toEqual(['One.', 'Two.']);
+    expect(ok(removeSample(bank, 4, 'w'.repeat(700))).voice.samples).toHaveLength(4);
+  });
+
+  it('round-trips every edit through bank.json, with the unknown field kept', () => {
+    let bank = voiceBank();
+    bank = ok(addAvoid(bank, 'Synergy'));
+    bank = ok(setCharLimit(bank, 0, 180));
+    bank = ok(addSample(bank, 'Wrote the parser.'));
+    const read = readBank(writeBank(bank));
+    expect(read.kind).toBe('ok');
+    if (read.kind !== 'ok') return;
+    expect(read.bank.voice).toEqual(bank.voice);
+    expect(written(read.bank)).toEqual({ avoid: ['Synergy'], maxChars: 180, samples: ['Wrote the parser.'], tone: 'dry' });
+  });
+
+  it('builds a voice on an empty bank as a person edit would', () => {
+    const next = ok(addAvoid(emptyBank(), 'Rockstar'));
+    expect(next.voice).toEqual({ avoid: ['Rockstar'], maxChars: 0, samples: [] });
+    expect(next.roles).toEqual([]);
   });
 });

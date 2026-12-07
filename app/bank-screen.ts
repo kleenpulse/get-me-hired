@@ -460,3 +460,16 @@ export async function beforeRowChange(
   if (dirty && !(await ask())) return 'stay';
   return 'close-and-go';
 }
+
+/**
+ * What the character limit field holds (FR-10.7, FRD D29): empty is 0, the default; otherwise ASCII digits only after
+ * a trim, so "1e2", "0x40", "150.0", "-150" and full-width digits are refused, never read as a number. A typed 0 is
+ * refused too: the field's help says to leave it empty for the default. The range is setCharLimit's to check.
+ */
+export function readLimitField(text: string): { kind: 'ok'; value: number } | { kind: 'zero' } | { kind: 'not-digits' } {
+  const typed = text.trim();
+  if (!typed) return { kind: 'ok', value: 0 };
+  if (!/^[0-9]+$/.test(typed)) return { kind: 'not-digits' };
+  const value = Number(typed);
+  return value === 0 ? { kind: 'zero' } : { kind: 'ok', value };
+}

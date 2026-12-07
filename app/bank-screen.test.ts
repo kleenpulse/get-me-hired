@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sampleBank } from '@/fixtures/bank';
 import { emptyBank, readBank, writeBank, type Bank } from '@/core/bank';
-import { addSummary, editFact, summaryProblems } from '@/core/bank-edit';
+import { addSummary, CHAR_LIMIT, DEFAULT_CHAR_LIMIT, editFact, MAX_AVOID_CHARS, MAX_SAMPLES, summaryProblems } from '@/core/bank-edit';
 import type { FactDecision } from '@/core/bank-import';
 import type { WriteUpFile } from '@/core/write-ups';
 import { strings } from './strings';
@@ -25,6 +25,7 @@ import {
   importView,
   MAX_WRITE_UP_BYTES,
   MAX_WRITE_UPS,
+  readLimitField,
   readMonth,
   readWriteUpFiles,
   settleInto,
@@ -367,5 +368,33 @@ describe('a summary year backed by a linked role\'s dates (the owner\'s call, 20
   it('shows no mark line for a year that passes, and one for a year that doesn\'t', () => {
     expect(summaryMarks(summaryProblems(sampleBank(), { text: 'Frontend engineer since 2024.', factIds: ['f_acme-checkout'] }))).toEqual([]);
     expect(summaryMarks(summaryProblems(sampleBank(), { text: 'Frontend engineer since 2023.', factIds: ['f_acme-checkout'] }))).toEqual([strings.bank.parts.unbacked('2023')]);
+  });
+});
+
+describe('the character limit field (FR-10.7, FRD D29, nit 3)', () => {
+  it('reads only digits after a trim, empty as the default, and refuses a typed 0', () => {
+    expect(readLimitField('')).toEqual({ kind: 'ok', value: 0 });
+    expect(readLimitField('   ')).toEqual({ kind: 'ok', value: 0 });
+    expect(readLimitField(' 150 ')).toEqual({ kind: 'ok', value: 150 });
+    expect(readLimitField('5000')).toEqual({ kind: 'ok', value: 5000 });
+    expect(readLimitField('0')).toEqual({ kind: 'zero' });
+    expect(readLimitField('000')).toEqual({ kind: 'zero' });
+    for (const typed of ['1e2', '0x40', '150.0', '-150', '+150', '1 50', '１５０', 'abc', '150px']) {
+      expect(readLimitField(typed)).toEqual({ kind: 'not-digits' });
+    }
+  });
+});
+
+describe('the voice\'s sentences name the limits core holds (FRD D29, the owner\'s limits)', () => {
+  it('fails when a limit moves on one side only', () => {
+    const v = strings.bank.parts.voice;
+    expect(v.avoidFieldHelp).toContain(`${MAX_AVOID_CHARS} characters`);
+    expect(v.limitFieldHelp).toContain(`from ${CHAR_LIMIT.min} to ${CHAR_LIMIT.max}`);
+    expect(v.limitFieldHelp).toContain(`use ${DEFAULT_CHAR_LIMIT}`);
+    expect(v.limitZero).toContain(`${DEFAULT_CHAR_LIMIT}`);
+    expect(v.limitUnusable(9.5)).toContain(`uses ${DEFAULT_CHAR_LIMIT}`);
+    expect(v.samplesHelp).toContain(`Up to ${MAX_SAMPLES} lines`);
+    expect(v.samplesFull(MAX_SAMPLES)).toBe(`You have ${MAX_SAMPLES} sample lines, the most you can add.`);
+    expect(v.samplesFull(MAX_SAMPLES + 1)).toContain(`fewer than ${MAX_SAMPLES}.`);
   });
 });

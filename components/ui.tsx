@@ -195,7 +195,7 @@ export function Banner({
  */
 export function Reason({ id, alert, children }: { id?: string; alert?: boolean; children: ReactNode }) {
   return (
-    <p id={id} role={alert ? 'alert' : undefined} className="flex items-start gap-1.5 type-small">
+    <p id={id} role={alert ? 'alert' : undefined} className="flex items-start gap-1.5 type-small wrap-anywhere">
       <X size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
       {children}
     </p>

@@ -14,27 +14,35 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { INPUT, TextField } from '@/components/fields';
 import { Button, Card, cx, IconButton, IconTile } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
-import type { Bank as FactBank, Education, Summary } from '@/core/bank';
+import { oneLine, type Bank as FactBank, type Education, type Summary } from '@/core/bank';
 import {
+  addAvoid,
   addAward,
   addEducation,
   addHeadline,
+  addSample,
   addSummary,
+  charLimit,
   editAward,
   editEducation,
   editHeadline,
+  editSample,
   editSummary,
+  MAX_SAMPLES,
   moveHeadline,
+  removeAvoid,
   removeAward,
   removeEducation,
   removeHeadline,
+  removeSample,
   removeSummary,
+  setCharLimit,
   summaryProblems,
   type AwardInput,
   type EditResult,
   type EducationInput,
 } from '@/core/bank-edit';
-import { beforeRowChange, linkableFacts, startingLinks, summaryMarks } from '../bank-screen';
+import { beforeRowChange, linkableFacts, readLimitField, startingLinks, summaryMarks } from '../bank-screen';
 import { askConfirm, askLeave } from '../confirm';
 import { strings } from '../strings';
 import { useEdit, useLeaveGuard } from './BankEdit';
@@ -42,15 +50,22 @@ import { useEdit, useLeaveGuard } from './BankEdit';
 const w = strings.bank.edit;
 const p = strings.bank.parts;
 
-type Section = 'headlines' | 'summaries' | 'education' | 'awards';
+const v = p.voice;
+
+/** The panel's lists that hold rows: each has a new form and a delete. */
+type ListSection = 'headlines' | 'summaries' | 'education' | 'awards' | 'samples';
+/** The character limit has only an edit form: there is never a new one. */
+type Section = ListSection | 'limit';
 
 /** The one form open on the panel: a new row, or a row as it was shown when its form opened. */
 type Open =
-  | { [S in Section]: { section: S; kind: 'new' } }[Section]
+  | { [S in ListSection]: { section: S; kind: 'new' } }[ListSection]
   | { section: 'headlines'; kind: 'edit'; index: number; expected: string }
   | { section: 'summaries'; kind: 'edit'; summary: Summary }
   | { section: 'education'; kind: 'edit'; index: number; expected: EducationInput }
-  | { section: 'awards'; kind: 'edit'; index: number; expected: AwardInput };
+  | { section: 'awards'; kind: 'edit'; index: number; expected: AwardInput }
+  | { section: 'samples'; kind: 'edit'; index: number; expected: string }
+  | { section: 'limit'; kind: 'edit'; expected: number };
 
 const educationInput = (row: Education): EducationInput => ({ school: row.school, field: row.field, degree: row.degree, start: row.start, end: row.end });
 const awardInput = (row: { text: string; year: string }): AwardInput => ({ text: row.text, year: row.year });
@@ -73,16 +88,20 @@ function CheckFirst({ lines }: { lines: readonly string[] }) {
   );
 }
 
-/** A form's frame: its title takes the focus when it opens, Cancel asks before dropping typed words. */
-function FormCard({ title, dirty, busy, reason, onSave, onCancel, children }: { title: string; dirty: boolean; busy: boolean; reason: ReactNode; onSave: () => void; onCancel: () => void; children: ReactNode }) {
+/**
+ * A form's frame: its title takes the focus when it opens, Cancel asks before dropping typed words. Its title is an
+ * h3 under a section's h2, and an h4 under one of the voice's h3 parts.
+ */
+function FormCard({ title, level = 'h3', dirty, busy, reason, onSave, onCancel, children }: { title: string; level?: 'h3' | 'h4'; dirty: boolean; busy: boolean; reason: ReactNode; onSave: () => void; onCancel: () => void; children: ReactNode }) {
   const id = useId();
+  const Title = level;
   useLeaveGuard(dirty);
   useEffect(() => document.getElementById(`${id}-title`)?.focus(), [id]);
   return (
     <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
-      <h3 id={`${id}-title`} tabIndex={-1} className="type-card-title">
+      <Title id={`${id}-title`} tabIndex={-1} className="type-card-title">
         {title}
-      </h3>
+      </Title>
       {children}
       {reason}
       <div className="flex flex-wrap gap-2">
@@ -250,11 +269,115 @@ function AwardForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extr
   );
 }
 
-/** The CV parts tab: four sections, one form open at a time, a status line for what was saved or deleted. */
+function SampleForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extract<Open, { section: 'samples' }> }) {
+  const editing = open.kind === 'edit' ? open : null;
+  const { run, busy, reason } = useEdit();
+  const draft = useDraft({ text: editing?.expected ?? '' }, onDirty);
+  const save = async () => {
+    const result = await run((current) => (editing ? editSample(current, editing.index, editing.expected, draft.value.text) : addSample(current, draft.value.text)));
+    if (result?.kind !== 'ok') return;
+    draft.clean();
+    onDone(editing ? p.saved.samples : p.added.samples);
+  };
+  return (
+    <FormCard title={editing ? v.editSample : v.addSample} level="h4" dirty={draft.dirty} busy={busy} reason={reason} onSave={() => void save()} onCancel={onCancel}>
+      <TextField label={v.sample} value={draft.value.text} onChange={(text) => draft.set({ text })} help={v.samplesHelp} />
+    </FormCard>
+  );
+}
+
+/** The character limit, saved over the value this form opened on: empty is the default (readLimitField). */
+function LimitForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extract<Open, { section: 'limit' }> }) {
+  const { run, busy, reason, refuse } = useEdit();
+  // A limit the app would never save (from a file) starts the field empty, so Save puts back the default.
+  const draft = useDraft({ text: charLimit({ maxChars: open.expected }).kind === 'set' ? String(open.expected) : '' }, onDirty);
+  const save = async () => {
+    const typed = readLimitField(draft.value.text);
+    if (typed.kind !== 'ok') {
+      refuse(typed.kind === 'zero' ? v.limitZero : v.limitNotDigits);
+      return;
+    }
+    const result = await run((current) => setCharLimit(current, open.expected, typed.value));
+    if (result?.kind !== 'ok') return;
+    draft.clean();
+    onDone(v.limitSaved);
+  };
+  return (
+    <FormCard title={v.editLimit} level="h4" dirty={draft.dirty} busy={busy} reason={reason} onSave={() => void save()} onCancel={onCancel}>
+      <TextField label={v.limitField} inputMode="numeric" value={draft.value.text} onChange={(text) => draft.set({ text })} help={v.limitFieldHelp} className="max-w-64" />
+    </FormCard>
+  );
+}
+
+/**
+ * The words to avoid: plain pills, each removed with one click of its X (a word is typed again in a moment, as a
+ * skill's other name is), and one field to add the next. The field's typed words are guarded like a form's.
+ */
+function AvoidWords({ bank, headingId, onNotice }: { bank: FactBank; headingId: string; onNotice: (text: string) => void }) {
+  const id = useId();
+  const { run, busy, reason } = useEdit();
+  const [word, setWord] = useState('');
+  useLeaveGuard(word.trim() !== '');
+  // After an add the Add button is disabled, and after a removal its X is gone: the focus goes to the field, where the
+  // next word is typed, as a skill's other names do. The status line is still said (role="status").
+  const focusField = () => requestAnimationFrame(() => document.getElementById(`${id}-add`)?.querySelector('input')?.focus());
+  const add = async () => {
+    const result = await run((current) => addAvoid(current, word));
+    if (result?.kind !== 'ok') return;
+    setWord('');
+    onNotice(v.avoidAdded(oneLine(word)));
+    focusField();
+  };
+  const remove = async (index: number, held: string) => {
+    const result = await run((current) => removeAvoid(current, index, held));
+    if (result?.kind !== 'ok') return;
+    onNotice(v.avoidRemoved(held));
+    focusField();
+  };
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+      <header className="px-2">
+        <h3 id={headingId} tabIndex={-1} className="type-card-title">
+          {v.avoid}
+        </h3>
+        <p className="mt-1 max-w-[68ch] text-ink-2 type-body">{v.avoidHelp}</p>
+      </header>
+      <Card className="flex flex-col gap-4">
+        {bank.voice.avoid.length === 0 ? (
+          <p className="text-ink-2 type-body">{v.noAvoid}</p>
+        ) : (
+          <ul className="flex flex-wrap gap-2">
+            {bank.voice.avoid.map((held, index) => (
+              <li key={`${index}-${held}`} className="inline-flex min-h-9 max-w-full items-center gap-1 rounded-pill bg-card-nested pl-3">
+                <span className="min-w-0 break-words type-small">{held.trim() ? held : v.emptyWord}</span>
+                <IconButton icon={X} label={v.removeAvoid(held)} disabled={busy} onClick={() => void remove(index, held)} />
+              </li>
+            ))}
+          </ul>
+        )}
+        {/* The help sits under the row, so the Add button lines up with the field, not with the help. */}
+        <div className="flex flex-col gap-1.5">
+          <div id={`${id}-add`} className="flex flex-wrap items-end gap-2">
+            <TextField label={v.avoidField} value={word} onChange={setWord} aria-describedby={`${id}-help`} className="min-w-0 flex-1 basis-48" />
+            <Button icon={Plus} disabled={busy || !word.trim()} onClick={() => void add()}>
+              {v.addAvoid}
+            </Button>
+          </div>
+          <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
+            {v.avoidFieldHelp}
+          </p>
+        </div>
+        {reason}
+      </Card>
+    </section>
+  );
+}
+
+/** The CV parts tab: five sections, one form open at a time, a status line for what was saved or deleted. */
 export function PartsPanel({ bank }: { bank: FactBank }) {
   const base = useId();
   const statusId = `${base}-status`;
-  const heading = (section: Section) => `${base}-${section}`;
+  const heading = (section: Section | 'voice' | 'avoid') => `${base}-${section}`;
   const { run, busy, reason } = useEdit();
   const [open, setOpen] = useState<Open | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -289,7 +412,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     return true;
   };
   // A deleted row is gone, so the focus goes to the line that says so.
-  const remove = async (what: string, section: Section, change: (current: FactBank) => EditResult, origin: Element) => {
+  const remove = async (what: string, section: ListSection, change: (current: FactBank) => EditResult, origin: Element) => {
     if (!(await clearPlaces(section))) return;
     const words = strings.confirm.removePart;
     if (!(await askConfirm({ title: words.title, body: p.removeConfirm(what), confirm: words.verb, tone: 'destructive', origin }))) return;
@@ -309,7 +432,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
   };
   const editing = (section: Section, index: number) => open?.section === section && open.kind === 'edit' && 'index' in open && open.index === index;
 
-  const sectionHead = (section: Section, title: string, help?: string) => (
+  const sectionHead = (section: Section | 'voice', title: string, help?: string) => (
     <header className="px-2">
       <h2 id={heading(section)} tabIndex={-1} className="type-card-title">
         {title}
@@ -317,7 +440,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
       {help && <p className="mt-1 max-w-[68ch] text-ink-2 type-body">{help}</p>}
     </header>
   );
-  const addButton = (section: Section, label: string) =>
+  const addButton = (section: ListSection, label: string) =>
     open?.section === section && open.kind === 'new' ? null : (
       <div>
         <Button icon={Plus} onClick={() => switchTo({ section, kind: 'new' })}>
@@ -325,12 +448,21 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
         </Button>
       </div>
     );
+  const partHead = (section: Section, title: string, help: string) => (
+    <header className="px-2">
+      <h3 id={heading(section)} tabIndex={-1} className="type-card-title">
+        {title}
+      </h3>
+      <p className="mt-1 max-w-[68ch] text-ink-2 type-body">{help}</p>
+    </header>
+  );
+  const limit = charLimit(bank.voice);
   const empty = (text: string) => <p className="px-2 text-ink-2 type-body">{text}</p>;
 
   return (
     <div className="flex flex-col gap-gutter">
       <p className="max-w-[68ch] text-ink-2 type-body">{p.intro}</p>
-      <p id={statusId} role="status" tabIndex={-1} className="type-small outline-none empty:hidden">
+      <p id={statusId} role="status" tabIndex={-1} className="break-words type-small outline-none empty:hidden">
         {notice}
       </p>
       {reason}
@@ -467,6 +599,57 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
         </ul>
         {open?.section === 'awards' && open.kind === 'new' && <AwardForm open={open} {...formProps('awards')} />}
         {addButton('awards', p.addAward)}
+      </section>
+
+      <section aria-labelledby={heading('voice')} className="flex flex-col gap-gutter">
+        {sectionHead('voice', v.title, v.help)}
+
+        <AvoidWords
+          bank={bank}
+          headingId={heading('avoid')}
+          onNotice={setNotice}
+        />
+
+        <section aria-labelledby={heading('limit')} className="flex flex-col gap-3">
+          {partHead('limit', v.limit, v.limitHelp)}
+          {open?.section === 'limit' ? (
+            <LimitForm open={open} {...formProps('limit')} />
+          ) : (
+            <Card className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-1">
+                <span className="type-body-strong tabular">{v.limitIs(limit.chars, limit.kind !== 'set')}</span>
+                {limit.kind === 'unusable' && <span className="break-words text-ink-2 type-small">{v.limitUnusable(bank.voice.maxChars)}</span>}
+              </div>
+              <Button icon={Pencil} onClick={() => switchTo({ section: 'limit', kind: 'edit', expected: bank.voice.maxChars })}>
+                {v.changeLimit}
+              </Button>
+            </Card>
+          )}
+        </section>
+
+        <section aria-labelledby={heading('samples')} className="flex flex-col gap-3">
+          {partHead('samples', v.samples, v.samplesHelp)}
+          {bank.voice.samples.length === 0 && empty(v.noSamples)}
+          <ol className="flex flex-col gap-2">
+            {bank.voice.samples.map((text, index) => (
+              <li key={`${index}-${text}`}>
+                {open?.section === 'samples' && editing('samples', index) ? (
+                  <SampleForm open={open} {...formProps('samples')} />
+                ) : (
+                  <Card as="article" className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 break-words type-body">{text}</span>
+                    <div className="flex flex-wrap gap-1">
+                      <IconButton icon={Pencil} label={v.editSampleLabel(text)} onClick={() => switchTo({ section: 'samples', kind: 'edit', index, expected: text })} />
+                      <IconButton icon={X} label={v.removeSampleLabel(text)} disabled={busy} onClick={(event) => void remove(v.theSample(text), 'samples', (current) => removeSample(current, index, text), event.currentTarget)} />
+                    </div>
+                  </Card>
+                )}
+              </li>
+            ))}
+          </ol>
+          {open?.section === 'samples' && open.kind === 'new' && <SampleForm open={open} {...formProps('samples')} />}
+          {bank.voice.samples.length >= MAX_SAMPLES ? <p className="px-2 text-ink-2 type-body">{v.samplesFull(bank.voice.samples.length)}</p> : addButton('samples', v.addSample)}
+        </section>
       </section>
     </div>
   );

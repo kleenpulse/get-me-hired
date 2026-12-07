@@ -42,6 +42,10 @@ export type EditProblem =
   | 'both-flags'
   | 'not-found'
   | 'unreadable'
+  | 'avoid-taken'
+  | 'sample-taken'
+  | 'too-many'
+  | 'char-limit'
   /** The screen's confirm sentence no longer holds for the newest bank, so nothing was changed (app/bank-screen.ts, unlessChanged). */
   | 'changed';
 
@@ -856,4 +860,104 @@ export function removeAward(bank: Bank, index: number, expected: AwardInput): Ed
   const row = bank.awards[index];
   if (!row || awardFields(row) !== awardFields(expected)) return staleList('award');
   return done(bank, { ...bank, awards: bank.awards.filter((_, at) => at !== index) });
+}
+
+// ---- The voice by hand (FR-10.7, FR-11.8, FRD D29) ----
+//
+// The words to avoid, the character limit and up to 3 sample lines. Nothing uses them until the voice check
+// (FR-17.6) is built. Only new values are checked: a file may hold more samples, a longer word, a pair or a limit
+// out of range, and each is shown as held and can still be edited or removed, never repaired. Every edit spreads
+// the stored voice, so a field a file added inside it survives.
+
+/** The most words to avoid the app keeps a user adding. */
+export const MAX_AVOID = 100;
+/** One word or a short phrase. */
+export const MAX_AVOID_CHARS = 60;
+/** FR-10.7: three sample lines. */
+export const MAX_SAMPLES = 3;
+/** The character limit a user may set; 0 means not set. */
+export const CHAR_LIMIT = { min: 40, max: 600 } as const;
+/** FR-17.6's number: the limit when none is set. */
+export const DEFAULT_CHAR_LIMIT = 200;
+
+type Voice = Bank['voice'];
+
+const isSetLimit = (value: number) => Number.isInteger(value) && value >= CHAR_LIMIT.min && value <= CHAR_LIMIT.max;
+
+/**
+ * The one number a line is held to: the stored limit when it is one the app would save, else 200. `kind` says
+ * which: `set`, `default` (0, not set), or `unusable` (a file's value the app would never save, such as -5, 9.5 or
+ * 5000; the screen says what the file holds).
+ */
+export function charLimit(voice: Pick<Voice, 'maxChars'>): { chars: number; kind: 'set' | 'default' | 'unusable' } {
+  if (isSetLimit(voice.maxChars)) return { chars: voice.maxChars, kind: 'set' };
+  return { chars: DEFAULT_CHAR_LIMIT, kind: voice.maxChars === 0 ? 'default' : 'unusable' };
+}
+
+/**
+ * The words to avoid the voice check may use: each with text after oneLine, once by nameKey, in the first spelling.
+ * A file's empty entry would be found in every line, so it is shown as held and never used.
+ */
+export function usableAvoid(voice: Pick<Voice, 'avoid'>): string[] {
+  const seen = new Set<string>();
+  const words: string[] = [];
+  for (const held of voice.avoid) {
+    const word = oneLine(held);
+    if (!word || seen.has(nameKey(word))) continue;
+    seen.add(nameKey(word));
+    words.push(word);
+  }
+  return words;
+}
+
+const withVoice = (bank: Bank, change: Partial<Voice>): Bank => ({ ...bank, voice: { ...bank.voice, ...change } });
+
+export function addAvoid(bank: Bank, word: string): EditResult {
+  const next = oneLine(word);
+  if (!next) return fail('empty', 'Fill this in.');
+  if (next.length > MAX_AVOID_CHARS) return fail('too-long', `A word or phrase can be ${MAX_AVOID_CHARS} characters at most.`);
+  if (bank.voice.avoid.some((held) => nameKey(held) === nameKey(next))) return fail('avoid-taken', `"${next}" is already on your list.`);
+  if (bank.voice.avoid.length >= MAX_AVOID) return fail('too-many', `You can keep ${MAX_AVOID} words at most.`);
+  return done(bank, withVoice(bank, { avoid: [...bank.voice.avoid, next] }));
+}
+
+export function removeAvoid(bank: Bank, index: number, expected: string): EditResult {
+  if (bank.voice.avoid[index] !== expected) return staleList('word');
+  return done(bank, withVoice(bank, { avoid: bank.voice.avoid.filter((_, at) => at !== index) }));
+}
+
+/** `expected` is the limit as the screen showed it; `value` is 0 (not set) or a whole number from 40 to 600. */
+export function setCharLimit(bank: Bank, expected: number, value: number): EditResult {
+  if (!Object.is(bank.voice.maxChars, expected)) return staleList('character limit');
+  if (value !== 0 && !isSetLimit(value)) return fail('char-limit', `Use a whole number from ${CHAR_LIMIT.min} to ${CHAR_LIMIT.max}, or leave it empty.`);
+  return done(bank, withVoice(bank, { maxChars: value }));
+}
+
+function checkSample(bank: Bank, text: string, except?: { index: number; expected: string }): EditResult | null {
+  const problem = checkText(text, true);
+  if (problem) return problem;
+  const next = oneLine(text);
+  // As for headlines, only new text is checked against the others: keeping a file's pair makes no new one.
+  if (except && nameKey(next) === nameKey(except.expected)) return null;
+  if (bank.voice.samples.some((held, at) => at !== except?.index && nameKey(held) === nameKey(next))) return fail('sample-taken', 'That line is already one of your samples.');
+  return null;
+}
+
+export function addSample(bank: Bank, text: string): EditResult {
+  const problem = checkSample(bank, text);
+  if (problem) return problem;
+  if (bank.voice.samples.length >= MAX_SAMPLES) return fail('too-many', `You can keep ${MAX_SAMPLES} sample lines at most.`);
+  return done(bank, withVoice(bank, { samples: [...bank.voice.samples, oneLine(text)] }));
+}
+
+export function editSample(bank: Bank, index: number, expected: string, text: string): EditResult {
+  if (bank.voice.samples[index] !== expected) return staleList('sample line');
+  const problem = checkSample(bank, text, { index, expected });
+  if (problem) return problem;
+  return done(bank, withVoice(bank, { samples: bank.voice.samples.map((held, at) => (at === index ? oneLine(text) : held)) }));
+}
+
+export function removeSample(bank: Bank, index: number, expected: string): EditResult {
+  if (bank.voice.samples[index] !== expected) return staleList('sample line');
+  return done(bank, withVoice(bank, { samples: bank.voice.samples.filter((_, at) => at !== index) }));
 }
