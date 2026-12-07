@@ -6,32 +6,38 @@ import { fakeIndexedDb } from '@/fixtures/idb';
 import { emptyBank, type Bank } from '@/core/bank';
 import {
   addAlias,
+  addAvoid,
   addAward,
   addEducation,
   addFact,
   addHeadline,
   addRole,
+  addSample,
   addSkill,
   addSummary,
   editAward,
   editEducation,
   editFact,
   editHeadline,
+  editSample,
   editSummary,
   mergeEntries,
   moveHeadline,
   removeAlias,
+  removeAvoid,
   removeAward,
   removeEducation,
   removeFact,
   removeHeadline,
+  removeSample,
   removeSummary,
   renameSkill,
+  setCharLimit,
   splitEntry,
   type EditResult,
 } from '@/core/bank-edit';
 import type { Brief } from '@/core/brief';
-import { emptyData } from './data';
+import { emptyData, formatVersionFor } from './data';
 import { bankRepair, evidenceFactIds, repairedRecord } from './evidence-repair';
 import { applyInMemory } from './memory-records';
 import { loadApplicationRecords, recordKey, saveData, type ApplicationRecord } from './storage';
@@ -244,6 +250,44 @@ describe('headlines, summaries, education and awards write no application record
     let previous = before;
     for (const after of edits) {
       // A save over the wrong revision would throw: each of these is written.
+      revision = await saveData({ ...emptyData(), bank: after }, revision, bankRepair(previous, after));
+      previous = after;
+      expect(idb.records.get(recordKey('a'))).toEqual(held);
+    }
+  });
+});
+
+describe('the voice writes no application record and moves no format version (FR-10.7, FRD D29)', () => {
+  it('leaves every stored brief alone, in IndexedDB too, and the format where a bank puts it', async () => {
+    let before = ok(addAvoid(bank, 'Synergy'));
+    before = ok(addSample(before, 'Wrote the parser.'));
+    const held: ApplicationRecord = {
+      folder: 'a',
+      posting: post,
+      brief: { requirements: [{ id: 'q1', kind: 'must', label: 'Checkout', quote: 'checkout', skills: [] }], knockouts: [], evidence: [{ requirementId: 'q1', factIds: [fact.id], strength: 'backed' }] },
+      writtenAt: 1,
+    };
+    const edits = [
+      addAvoid(before, 'Rockstar'),
+      removeAvoid(before, 0, 'Synergy'),
+      setCharLimit(before, 0, 150),
+      addSample(before, 'Shipped a map.'),
+      editSample(before, 0, 'Wrote the parser.', 'Wrote the CSV parser.'),
+      removeSample(before, 0, 'Wrote the parser.'),
+    ].map(ok);
+    for (const after of edits) {
+      expect(bankRepair(before, after)!.each!(held)).toBeNull();
+      expect(formatVersionFor({ bank: after, applications: [] })).toBe(formatVersionFor({ bank: before, applications: [] }));
+    }
+    // With no bank before, a voice edit makes one, as a person edit does: 1 becomes 2, and no higher.
+    expect(formatVersionFor({ bank: null, applications: [] })).toBe(1);
+    expect(formatVersionFor({ bank: ok(addAvoid(emptyBank(), 'Synergy')), applications: [] })).toBe(2);
+    const idb = fakeIndexedDb({ data: { ...emptyData(), bank: before, formatVersion: 2, revision: 1 }, [recordKey('a')]: held });
+    vi.stubGlobal('indexedDB', idb.factory);
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    let revision = 1;
+    let previous = before;
+    for (const after of edits) {
       revision = await saveData({ ...emptyData(), bank: after }, revision, bankRepair(previous, after));
       previous = after;
       expect(idb.records.get(recordKey('a'))).toEqual(held);
