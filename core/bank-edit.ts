@@ -36,6 +36,8 @@ export type EditProblem =
   | 'unknown-skill'
   | 'skill-taken'
   | 'link-taken'
+  /** A value the screen showed is no longer the bank's, so nothing was changed (setPersonDetails). Said, unlike 'changed'. */
+  | 'moved'
   | 'headline-taken'
   | 'fact-twice'
   | 'not-for-cv'
@@ -149,6 +151,35 @@ export function addPersonLinks(bank: Bank, rows: readonly PersonLink[]): EditRes
   }
   if (links.length === 0) return fail('empty', 'Keep at least one link to add.');
   return done(bank, { ...bank, person: { ...bank.person, links: [...bank.person.links, ...links] } });
+}
+
+/** A detail the person has: its old value as a screen showed it, and the new one. */
+export interface DetailChange {
+  from: string;
+  to: string;
+}
+
+/**
+ * Sets the place or the time zone, as an import from the profile gives them (FR-11.5, part 2b). Each is set only over
+ * the value the screen showed (`from`, exactly, '' for an empty field): when the bank holds another, the whole call is
+ * refused as `moved` and nothing changes, so a value the user never saw is never written over. Only the new values
+ * are checked, so a value a file wrote elsewhere in the person never blocks this (FRD D29).
+ */
+export function setPersonDetails(bank: Bank, changes: { place?: DetailChange; timeZone?: DetailChange }): EditResult {
+  const names = { place: 'place', timeZone: 'time zone' } as const;
+  const person = { ...bank.person };
+  let count = 0;
+  for (const field of ['place', 'timeZone'] as const) {
+    const change = changes[field];
+    if (!change) continue;
+    if (oneLine(bank.person[field]) !== change.from) return fail('moved', `Your bank’s ${names[field]} changed since this was shown.`);
+    const problem = checkText(change.to, true);
+    if (problem) return problem;
+    person[field] = oneLine(change.to);
+    count += 1;
+  }
+  if (count === 0) return fail('empty', 'Pick a detail to save.');
+  return done(bank, { ...bank, person }, undefined, count);
 }
 
 // ---- Roles and projects ----

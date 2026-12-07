@@ -7,11 +7,13 @@
 // keeps only the suggestions and the user's choices.
 
 import { emptyBank, oneLine, type Bank, type Fact, type PersonLink, type RoleKind, type SkillGroup } from '@/core/bank';
-import { entryReach, factReach, mergeReach, skillReach, type EditResult, type SummaryProblem } from '@/core/bank-edit';
+import { entryReach, factReach, mergeReach, skillReach, type DetailChange, type EditResult, type SummaryProblem } from '@/core/bank-edit';
 import { bankClaims, findConflicts, resolveConflict, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
 import { acceptSuggestion, type Acceptance, type AcceptResult, type FactDecision } from '@/core/bank-import';
 import { cvClaims, writeUpClaims } from '@/core/claims';
-import { cvEntries, cvLinks, cvSkills, linkHeld, skillHeld } from '@/core/cv-import';
+import { cvEntries, cvLinks, cvSkills, linkHeld, skillHeld, type SuggestedLink, type SuggestedSkill } from '@/core/cv-import';
+import type { Profile } from '@/core/profile';
+import { profileSuggestions } from '@/core/profile-import';
 import { docxText } from '@/core/docx';
 import { htmlToText } from '@/core/html-text';
 import { webAddress } from '@/core/web-address';
@@ -116,25 +118,107 @@ export interface LinkRow {
   held: boolean;
   decision: RowDecision;
 }
-/** One CV's skills and links, as cards on the Import tab, with the user's choices. */
-export interface CvExtras {
+/**
+ * A detail the profile gives (part 2b): its value and the bank's as shown when the row was made. `use` sets the
+ * profile's over exactly `bank` (setPersonDetails); `keep` leaves the bank as it is. Nothing is preselected.
+ */
+export interface DetailRow {
+  field: 'place' | 'timeZone';
+  profile: string;
+  bank: string;
+  decision: 'use' | 'keep' | null;
+}
+/** Where a set of skills and links came from: a CV by its file name, or the saved profile. */
+export type ImportSource = { kind: 'cv'; file: string } | { kind: 'profile' };
+/** One source's skills, links and details, as cards on the Import tab, with the user's choices. A CV has no details. */
+export interface ImportExtras {
   id: string;
-  file: string;
+  source: ImportSource;
   skills: SkillRow[];
   links: LinkRow[];
+  details: DetailRow[];
 }
+
+/** Whether a source's rows still give the user something to decide. */
+export const extrasOpen = (extras: Pick<ImportExtras, 'skills' | 'links' | 'details'>) =>
+  extras.skills.some((row) => !row.held) || extras.links.some((row) => !row.held) || extras.details.length > 0;
+
+const skillRows = (skills: readonly SuggestedSkill[], bank: Bank) =>
+  skills.map((skill): SkillRow => ({ name: skill.name, group: skill.group, held: skillHeld(bank, skill.name), decision: null }));
+const linkRows = (links: readonly SuggestedLink[], bank: Bank) =>
+  links.map((link): LinkRow => ({ url: link.url, show: link.show, label: '', held: linkHeld(bank, link.url), decision: null }));
 
 /**
  * One CV's skills and links as rows, marked held against the bank as it is now, with no decision made. Null when the
  * CV has no skill and no link the bank doesn't hold (`allHeld` says whether it had any at all).
  */
-export function cvExtras(id: string, cv: CvFile, bank: Bank | null): { extras: CvExtras | null; allHeld: boolean } {
+export function cvExtras(id: string, cv: CvFile, bank: Bank | null): { extras: ImportExtras | null; allHeld: boolean } {
   const held = bank ?? emptyBank();
-  const skills = cvSkills(cv.text).map((skill): SkillRow => ({ name: skill.name, group: skill.group, held: skillHeld(held, skill.name), decision: null }));
-  const links = cvLinks(cv.text, cv.links).map((link): LinkRow => ({ url: link.url, show: link.show, label: '', held: linkHeld(held, link.url), decision: null }));
-  const open = skills.some((row) => !row.held) || links.some((row) => !row.held);
+  const skills = skillRows(cvSkills(cv.text), held);
+  const links = linkRows(cvLinks(cv.text, cv.links), held);
+  const extras: ImportExtras = { id, source: { kind: 'cv', file: cv.name }, skills, links, details: [] };
   const any = skills.length + links.length > 0;
-  return { extras: open ? { id, file: cv.name, skills, links } : null, allHeld: any && !open };
+  return { extras: extrasOpen(extras) ? extras : null, allHeld: any && !extrasOpen(extras) };
+}
+
+/** A detail row where the profile's value is not empty and is not the bank's (case and spacing aside). */
+export function detailRows(suggested: { place: string; timeZone: string }, bank: Bank): DetailRow[] {
+  return (['place', 'timeZone'] as const).flatMap((field): DetailRow[] => {
+    const profile = suggested[field];
+    const held = oneLine(bank.person[field]);
+    if (!profile || profile.toLowerCase() === held.toLowerCase()) return [];
+    return [{ field, profile, bank: held, decision: null }];
+  });
+}
+
+/**
+ * The saved profile's skills, links and details as rows against the bank as it is now (FR-11.5, part 2b). Null when
+ * nothing is left to decide (`allHeld`: the profile gave something, and the bank holds it all). `tooLong` counts what
+ * was left out for its length.
+ */
+export function profileExtras(id: string, profile: Profile, bank: Bank | null): { extras: ImportExtras | null; allHeld: boolean; tooLong: { skills: number; links: number } } {
+  const held = bank ?? emptyBank();
+  const suggested = profileSuggestions(profile);
+  const extras: ImportExtras = {
+    id,
+    source: { kind: 'profile' },
+    skills: skillRows(suggested.skills, held),
+    links: linkRows(suggested.links, held),
+    details: detailRows(suggested, held),
+  };
+  const any = suggested.skills.length + suggested.links.length > 0 || suggested.place !== '' || suggested.timeZone !== '';
+  return { extras: extrasOpen(extras) ? extras : null, allHeld: any && !extrasOpen(extras), tooLong: suggested.tooLong };
+}
+
+/** What the saved profile holds that the bank can take: a skill, a proof link, a place or a time zone. */
+export function profileHasAny(profile: Profile | null): boolean {
+  if (!profile) return false;
+  const suggested = profileSuggestions(profile);
+  return suggested.skills.length + suggested.links.length > 0 || suggested.place !== '' || suggested.timeZone !== '';
+}
+
+/** Rows marked held again against the newest bank, after an add was refused as taken. Other decisions are kept. */
+export function remark<Row extends SkillRow | LinkRow>(rows: readonly Row[], bank: Bank): Row[] {
+  return rows.map((row) => {
+    const held = 'name' in row ? skillHeld(bank, row.name) : linkHeld(bank, row.url);
+    return held && !row.held ? { ...row, held: true, decision: null } : row;
+  });
+}
+
+/** Detail rows made again from the newest bank after a save was refused as `moved`: decisions cleared. */
+export function remadeDetails(rows: readonly DetailRow[], bank: Bank): DetailRow[] {
+  const suggested = { place: '', timeZone: '' };
+  for (const row of rows) suggested[row.field] = row.profile;
+  return detailRows(suggested, bank);
+}
+
+/** The details to set, each over the value its row showed, or why not yet. */
+export function detailsToSet(rows: readonly DetailRow[]): { kind: 'ok'; changes: { place?: DetailChange; timeZone?: DetailChange } } | { kind: 'undecided'; count: number } | { kind: 'none-kept' } {
+  const undecided = rows.filter((row) => row.decision === null).length;
+  if (undecided > 0) return { kind: 'undecided', count: undecided };
+  const changes: { place?: DetailChange; timeZone?: DetailChange } = {};
+  for (const row of rows) if (row.decision === 'use') changes[row.field] = { from: row.bank, to: row.profile };
+  return Object.keys(changes).length > 0 ? { kind: 'ok', changes } : { kind: 'none-kept' };
 }
 
 export type RowsProblem = { kind: 'undecided'; count: number } | { kind: 'no-group'; count: number } | { kind: 'none-kept' };
