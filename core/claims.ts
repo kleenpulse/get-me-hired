@@ -39,7 +39,10 @@
 // team from an employer. The employer ends at the next comma, "·", "|" or "(", so a place after it
 // ("Acme, Lisbon") is left out. Lines under a heading such as Education,
 // Projects or Awards give no claim, since a degree or a project written the
-// same way is not a role. Before any heading, lines are read.
+// same way is not a role. Before any heading, lines are read. A list item whose
+// words are such a section name ("- Education", as a Word file's numbered or
+// bulleted heading reads) counts as that heading, so "- Projects" written as an
+// item under a job also starts a section: a stated limit, on the safe side.
 //
 // A claim's quote is the sentence or line(s) exactly as the source has them.
 // Months are months only when written as months ("Aug 2024" is 2024-08); a year
@@ -173,11 +176,17 @@ export function titleAndEmployer(words: string, needsTitleWord = false): { title
   return { title, employer };
 }
 
-interface CvLine {
+/** One line of a CV's text, as `cvRoles` reads it. */
+export interface CvLine {
+  /** The line as the file has it, with no line ending. */
   raw: string;
   reading: boolean;
   /** Which section the line is in, so a neighbour in another section is never read. */
   section: number;
+  /** A section name: a heading line, or a list item whose words are one ("- Education"). */
+  heading: boolean;
+  /** A list item: "-", "*", "•" or "+" and a space. */
+  bullet: boolean;
   range: SuggestedDates | null;
   /** The words on a line with a range, besides the range: before it, or after it when nothing comes before. */
   words: string;
@@ -193,19 +202,36 @@ interface CvLine {
 
 type Named = { title: string; employer: string };
 
-/** Role-date claims from a CV's text (see the top of this file). `ref` names the file. */
-export function cvClaims(text: string, ref: string): Claim[] {
+/** A role read from a CV's text: its title, employer and dates, and the lines it was read from. */
+export interface CvRole {
+  /** The line that holds the range. */
+  at: number;
+  /** Every line the role was read from, in order: the dates line, and the neighbour that names the role when there is one. */
+  lines: number[];
+  title: string;
+  employer: string;
+  range: SuggestedDates;
+  /** The line or lines, exactly as the source has them. */
+  quote: string;
+}
+
+const BULLET = /^[-*•+]\s/;
+
+/** A CV's lines, and the roles read from them by the rule at the top of this file, in the order of their dates lines. */
+export function cvRoles(text: string): { lines: CvLine[]; roles: CvRole[] } {
   const lines: CvLine[] = [];
   let reading = true;
   let section = 0;
   for (const raw of text.split(/\n/)) {
     const line = raw.replace(/\r$/, '');
     const trimmed = line.trim();
-    const name = trimmed ? heading(trimmed) : null;
+    const bullet = BULLET.test(trimmed);
+    // A list item whose words are a section name is that heading: a Word file may number or bullet its headings.
+    const name = trimmed ? (heading(trimmed) ?? (bullet ? heading(trimmed.replace(BULLET, '').trim()) : null)) : null;
     if (name) {
       reading = !SKIP_SECTION.test(name);
       section += 1;
-      lines.push({ raw: line, reading, section, range: null, words: '', named: null, plain: false });
+      lines.push({ raw: line, reading, section, heading: true, bullet, range: null, words: '', named: null, plain: false });
       continue;
     }
     const ranges = trimmed ? findDateRanges(trimmed) : [];
@@ -219,26 +245,17 @@ export function cvClaims(text: string, ref: string): Claim[] {
       words = before || after;
     }
     // A bullet is never a role line: it is neither read as one nor blocks a pairing.
-    const bullet = /^[-*•+]\s/.test(trimmed);
     const named = ranges.length === 0 && trimmed && !bullet ? titleAndEmployer(trimmed, true) : null;
     const plain = ranges.length === 0 && trimmed !== '' && !bullet && !named;
-    lines.push({ raw: line, reading, section, range, words, named, plain });
+    lines.push({ raw: line, reading, section, heading: false, bullet, range, words, named, plain });
   }
 
-  const claims: { at: number; claim: Claim }[] = [];
+  const roles: CvRole[] = [];
   const used = new Set<number>();
   const layout = new Map<number, Set<'above' | 'below'>>();
-  const add = (at: number, named: Named, quote: string) => {
+  const add = (at: number, named: Named, quote: string, read: number[]) => {
     const range = (lines[at] as CvLine).range as SuggestedDates;
-    claims.push({
-      at,
-      claim: {
-        subject: { kind: 'role', employer: named.employer, title: named.title },
-        value: { field: 'dates', start: range.start, end: range.end },
-        source: { kind: 'cv', ref },
-        quote,
-      },
-    });
+    roles.push({ at, lines: read, title: named.title, employer: named.employer, range, quote });
   };
 
   // Lines that carry their own title and employer beside their range.
@@ -250,7 +267,7 @@ export function cvClaims(text: string, ref: string): Claim[] {
       return;
     }
     const named = titleAndEmployer(line.words);
-    if (named) add(at, named, line.raw);
+    if (named) add(at, named, line.raw, [at]);
   });
 
   // A line that is only dates reads the line right above or right below it, in the same section. Each side is
@@ -269,7 +286,8 @@ export function cvClaims(text: string, ref: string): Claim[] {
     used.add(near);
     const self = lines[at] as CvLine;
     const other = lines[near] as CvLine;
-    add(at, other.named as Named, side === 'above' ? `${other.raw}\n${self.raw}` : `${self.raw}\n${other.raw}`);
+    if (side === 'above') add(at, other.named as Named, `${other.raw}\n${self.raw}`, [near, at]);
+    else add(at, other.named as Named, `${self.raw}\n${other.raw}`, [at, near]);
     layout.set(self.section, (layout.get(self.section) ?? new Set<'above' | 'below'>()).add(side));
   };
   const waiting: number[] = [];
@@ -287,5 +305,15 @@ export function cvClaims(text: string, ref: string): Claim[] {
     const near = neighbour(at, side === 'above' ? -1 : 1);
     if (near >= 0) take(at, near, side);
   }
-  return claims.sort((a, b) => a.at - b.at).map((entry) => entry.claim);
+  return { lines, roles: roles.sort((a, b) => a.at - b.at) };
+}
+
+/** Role-date claims from a CV's text (see the top of this file). `ref` names the file. */
+export function cvClaims(text: string, ref: string): Claim[] {
+  return cvRoles(text).roles.map((role) => ({
+    subject: { kind: 'role', employer: role.employer, title: role.title },
+    value: { field: 'dates', start: role.range.start, end: role.range.end },
+    source: { kind: 'cv', ref },
+    quote: role.quote,
+  }));
 }

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { emptyBank, holdsNumber, readBank, writeBank, type Bank } from './bank';
 import { acceptSuggestion, slug, type Acceptance, type EntryTarget } from './bank-import';
+import { cvEntries } from './cv-import';
 import { importWriteUps } from './write-ups';
 
 const folder = new URL('../fixtures/write-ups/', import.meta.url);
@@ -217,5 +218,33 @@ describe('numbers, links and skills the bank can hold', () => {
   it('makes the project the user chose even when every fact is dropped', () => {
     const result = acceptSuggestion(emptyBank(), tide, { target: project, facts: tide.facts.map(() => ({ kind: 'drop' })) });
     expect(result.kind === 'ok' && [result.bank.projects.length, result.bank.facts.length]).toEqual([1, 0]);
+  });
+});
+
+describe('a fact from a CV (FR-11.5)', () => {
+  const cv = cvEntries('Experience\nFrontend engineer, Acme · Sep 2024 – Mar 2025\n- Added 64 Playwright tests.\n- Cut the bundle by 40%.', 'cv/ada.docx')[0]!;
+
+  it('keeps the CV as its source, and an edit that changes a number makes it the user\'s', () => {
+    const result = acceptSuggestion(baseBank(), cv, {
+      target: { kind: 'existing', id: 'r_acme' },
+      facts: [{ kind: 'keep' }, { kind: 'edit', text: 'Cut the bundle by 45%.' }],
+    });
+    if (result.kind !== 'ok') throw new Error(result.problems.join('; '));
+    const added = result.bank.facts.filter((fact) => result.factIds.includes(fact.id));
+    expect(added.map((fact) => [fact.text, fact.from])).toEqual([
+      ['Added 64 Playwright tests.', { kind: 'cv', ref: 'cv/ada.docx' }],
+      ['Cut the bundle by 45%.', { kind: 'self', ref: 'typed in the app' }],
+    ]);
+    expect(readBank(writeBank(result.bank)).kind).toBe('ok');
+  });
+
+  it('keeps the CV as its source after an edit that keeps the numbers', () => {
+    const result = acceptSuggestion(baseBank(), cv, { target: { kind: 'existing', id: 'r_acme' }, facts: [{ kind: 'edit', text: 'Wrote 64 Playwright tests.' }, { kind: 'drop' }] });
+    expect(result.kind === 'ok' && result.bank.facts.at(-1)?.from).toEqual({ kind: 'cv', ref: 'cv/ada.docx' });
+  });
+
+  it('still gives a write-up\'s fact its write-up as its source', () => {
+    const result = acceptSuggestion(baseBank(), tide, { target: project, facts: tide.facts.map(() => ({ kind: 'keep' as const })) });
+    expect(result.kind === 'ok' && result.bank.facts.at(-1)?.from).toEqual({ kind: 'portfolio', ref: tide.file });
   });
 });

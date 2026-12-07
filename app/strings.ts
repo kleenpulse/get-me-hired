@@ -11,7 +11,7 @@ import type { CheckResult, KeyProblem, ProviderChecks, ProviderId } from '@/core
 import type { NewGroup, TodayGroup } from '@/core/ranking';
 import type { FactSource, RoleKind } from '@/core/bank';
 import type { ApplicationRow, ApplicationStatus } from '@/core/applications';
-import type { SkippedFile, TargetProblem } from './bank-screen';
+import type { CvSkip, SkippedFile, TargetProblem } from './bank-screen';
 
 type FoundVia = Exclude<ApplicationRow['found_via'], ''>;
 
@@ -28,6 +28,10 @@ export const listWords = (items: readonly string[]) =>
 
 /** The first letter in upper case: "fresh posts and funding news" starts a sentence. */
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** A fact's source other than the user's own typing: the file its words came from. */
+export type FileSource = Exclude<FactSource, 'self'>;
+const fileOwner: Record<FileSource, string> = { portfolio: 'the write-up’s', cv: 'the CV’s', profile: 'the profile’s' };
 /** The sources a hunt can read, as a sentence names them, in the steps' order. */
 const SOURCE_ORDER = ['posts', 'funding', 'community'] as const;
 type HuntSource = (typeof SOURCE_ORDER)[number];
@@ -1923,8 +1927,8 @@ export const strings = {
     tabs: { entries: 'Entries', person: 'Person', skills: 'Skills', parts: 'CV parts', import: 'Import' },
     empty: {
       title: 'Your bank is empty',
-      body: 'Bring in the write-ups you keep about your work. Each list item in them becomes a fact you keep, edit or drop. Or add a role or a project by hand.',
-      action: 'Import write-ups',
+      body: 'Bring in your CV or the write-ups you keep about your work. Each list item in them becomes a fact you keep, edit or drop. Or add a role or a project by hand.',
+      action: 'Import a CV or write-ups',
     },
     entries: {
       listLabel: 'Roles and projects',
@@ -2108,8 +2112,8 @@ export const strings = {
       roleTwice: 'Your bank already has a role with this employer and title. That is fine for two stints, but check it isn’t the same one.',
       factText: 'The fact',
       factHelp: 'One true thing, in one sentence. Numbers are read from your words.',
-      numbersRule: 'You can reword this. Changing a number makes this fact yours, not the write-up’s.',
-      becomesYours: 'A number changed, so this fact will be yours once saved, not the write-up’s.',
+      numbersRule: (from: FileSource) => `You can reword this. Changing a number makes this fact yours, not ${fileOwner[from]}.`,
+      becomesYours: (from: FileSource) => `A number changed, so this fact will be yours once saved, not ${fileOwner[from]}.`,
       proof: 'Proof link',
       proofHelp: 'Optional. A public page that shows this is true, like https://example.com/project.',
       skills: 'Skills it shows',
@@ -2175,7 +2179,25 @@ export const strings = {
           unreadable: `${file.name} was skipped: it couldn’t be read.`,
         })[file.reason],
       overLimit: (count: number) => `${plural(count, 'more file was', 'more files were')} not read. Pick at most 200 at a time.`,
-      allDone: 'Every write-up you picked has been added or skipped.',
+      allDone: 'Every suggestion has been added or skipped.',
+      cvTitle: 'Import from a CV',
+      cvBody:
+        'Pick your CV as a Word file (.docx), a web page (.html) or plain text (.txt). It is read in this browser and sent nowhere. Each job with its dates becomes a suggestion, with the list items under it as facts. Nothing is saved until you add one.',
+      cvChoose: 'Choose a CV',
+      cvReading: 'Reading the CV…',
+      cvSkipped: (name: string, reason: CvSkip) =>
+        ({
+          pdf: `${name} was skipped: the app can’t read a PDF yet. Save it as a Word file and pick that.`,
+          'too-big': `${name} was skipped: it is too big to be a CV.`,
+          'not-cv': `${name} was skipped: it isn’t a Word, web page or text file.`,
+          unreadable: `${name} was skipped: it couldn’t be read.`,
+          'no-roles': `No job with dates was found in ${name}. A job needs its title, employer and dates on one line, or on lines next to each other.`,
+        })[reason],
+      cvWaiting: (name: string) => `${name} wasn’t read again: its jobs are still waiting below, made from the copy you picked first. Add or skip them, then pick the file again to read a changed copy.`,
+      cvNoFacts: 'The CV has no list items under this job, so it suggests no facts. You can still add the job.',
+      skipRole: 'Skip this job',
+      skippedRole: (title: string) => `Skipped ${title}. Nothing from it was saved.`,
+      alreadyHere: 'Your bank already has this fact here.',
       target: 'Where it goes',
       targetKinds: { project: 'A new project', role: 'A new role', existing: 'Something in your bank' },
       fields: {
@@ -2183,7 +2205,7 @@ export const strings = {
         link: 'Link',
         linkHelp: 'Optional. A full web address, like https://example.com.',
         date: 'Date',
-        dateHelp: 'Optional. As the write-up gives it.',
+        dateHelp: 'Optional. As the file gives it.',
         stack: 'Stack',
         stackHelp: 'The tools it was built with. Type one and press Enter.',
         employer: 'Employer',
@@ -2222,7 +2244,7 @@ export const strings = {
       fixFirst: 'Fix the fields marked above first.',
       added: (count: number, name: string) => `Added ${name} to your bank, with ${plural(count, 'fact', 'facts')}.`,
       couldNotAdd: (problems: string) => `This entry couldn’t be added: ${problems}`,
-      leave: 'Leave the import? Your choices on write-ups you haven’t added yet will be lost.',
+      leave: 'Leave the import? Your choices on suggestions you haven’t added yet will be lost.',
       conflictsTitle: 'Where your sources disagree',
       conflictsBody: 'Pick the value that is right. The app never picks one for you.',
       conflictTitle: (what: string, field: 'dates' | 'link') => `${field === 'dates' ? 'Dates' : 'Link'} for ${what}`,

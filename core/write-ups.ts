@@ -48,6 +48,10 @@ export interface SuggestedEntry {
   facts: SuggestedFact[];
   /** Date ranges anywhere in the file, list items included. */
   dates: SuggestedDates[];
+  /** Set only on an entry read from a CV (core/cv-import.ts): its kept facts come `from` a CV. A write-up leaves it out. */
+  from?: 'cv';
+  /** The role a CV entry was read as, for the screen to fill in. A write-up leaves it out. */
+  role?: { employer: string; title: string };
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];

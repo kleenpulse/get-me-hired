@@ -6,15 +6,20 @@
 // changed in the meantime is built on, never written over (FRD D24). The screen
 // keeps only the suggestions and the user's choices.
 
-import { emptyBank, type Bank, type Fact, type RoleKind } from '@/core/bank';
+import { emptyBank, oneLine, type Bank, type Fact, type RoleKind } from '@/core/bank';
 import { entryReach, factReach, mergeReach, skillReach, type EditResult, type SummaryProblem } from '@/core/bank-edit';
 import { bankClaims, findConflicts, resolveConflict, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
-import { acceptSuggestion, type Acceptance, type AcceptResult } from '@/core/bank-import';
-import { writeUpClaims } from '@/core/claims';
+import { acceptSuggestion, type Acceptance, type AcceptResult, type FactDecision } from '@/core/bank-import';
+import { cvClaims, writeUpClaims } from '@/core/claims';
+import { cvEntries } from '@/core/cv-import';
+import { docxText } from '@/core/docx';
+import { htmlToText } from '@/core/html-text';
 import { webAddress } from '@/core/web-address';
 import { importWriteUps, type SuggestedEntry, type WriteUpFile } from '@/core/write-ups';
 import { askThenAct } from './confirm';
+import { MAX_CV_BYTES } from './cv-file';
 import type { AppData } from './data';
+import { inflateRaw } from './inflate';
 import { strings } from './strings';
 
 /** A write-up is a page or two of Markdown. A file this big is something else. */
@@ -51,6 +56,43 @@ export async function readWriteUpFiles(picked: readonly File[]): Promise<WriteUp
   return { files, skipped, overLimit: picked.length - read.length };
 }
 
+/** A CV's text, as read in the browser (FR-11.5). `name` is the file's name. */
+export interface CvFile {
+  name: string;
+  text: string;
+}
+
+/** A web page or a text file is a CV's words alone: this many bytes is far past any CV. */
+export const MAX_CV_TEXT_BYTES = 1_000_000;
+
+export type CvSkip = 'pdf' | 'too-big' | 'not-cv' | 'unreadable' | 'no-roles';
+export type CvImportRead = { kind: 'ok'; file: CvFile } | { kind: 'skipped'; name: string; reason: CvSkip };
+
+/**
+ * A CV picked on the Import tab, read in this browser. Nothing is sent and nothing is saved. Checked in this order:
+ * the size in bytes before any read (10 MB for any file, 1,000,000 bytes for a web page or a text file), a PDF by
+ * name or type (as the profile's reader tells one), then the kind by its extension (.docx with its list items
+ * marked, .html or .htm as plain text, .txt as is). A read that fails is unreadable, and a file with no job read
+ * from it, a Word file with no text included, is `no-roles`.
+ */
+export async function readCvImport(file: File): Promise<CvImportRead> {
+  const name = file.name;
+  const skip = (reason: CvSkip): CvImportRead => ({ kind: 'skipped', name, reason });
+  const textFile = /\.(html?|txt)$/i.test(name);
+  if (file.size > MAX_CV_BYTES || (textFile && file.size > MAX_CV_TEXT_BYTES)) return skip('too-big');
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(name)) return skip('pdf');
+  if (!textFile && !/\.docx$/i.test(name)) return skip('not-cv');
+  let text: string;
+  try {
+    if (/\.docx$/i.test(name)) text = (await docxText(new Uint8Array(await file.arrayBuffer()), inflateRaw, { lists: true })).text;
+    else if (/\.html?$/i.test(name)) text = htmlToText(await file.text());
+    else text = await file.text();
+  } catch {
+    return skip('unreadable');
+  }
+  return cvEntries(text, name).length > 0 ? { kind: 'ok', file: { name, text } } : skip('no-roles');
+}
+
 export interface ImportView {
   entries: SuggestedEntry[];
   conflicts: Conflict[];
@@ -58,12 +100,15 @@ export interface ImportView {
   untied: Claim[];
 }
 
-/** The suggestions from the write-ups, and where they disagree with the bank or with each other. */
-export function importView(bank: Bank | null, files: readonly WriteUpFile[]): ImportView {
-  const claims = [...bankClaims(bank ?? emptyBank()), ...files.flatMap(writeUpClaims)];
+/** The suggestions from the write-ups and CVs, and where they disagree with the bank or with each other. */
+export function importView(bank: Bank | null, files: readonly WriteUpFile[], cvs: readonly CvFile[] = []): ImportView {
+  const claims = [...bankClaims(bank ?? emptyBank()), ...files.flatMap(writeUpClaims), ...cvs.flatMap((cv) => cvClaims(cv.text, cv.name))];
   const { conflicts, untied } = findConflicts(claims);
-  return { entries: importWriteUps(files), conflicts, untied };
+  return { entries: [...importWriteUps(files), ...cvs.flatMap((cv) => cvEntries(cv.text, cv.name))], conflicts, untied };
 }
+
+/** Two names are the same with case and spacing aside. */
+const same = (a: string, b: string) => a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /** A conflict's key, so a screen can remember which ones the user settled. */
 export function conflictKey(conflict: Conflict): string {
@@ -87,7 +132,6 @@ export function settledKey(conflict: Conflict): string {
 /** True when the bank holds the one role or project a conflict is about, so a pick can be applied to it. */
 export function canSettle(bank: Bank | null, conflict: Conflict): boolean {
   if (!bank) return false;
-  const same = (a: string, b: string) => a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
   const { subject } = conflict;
   const matches =
     subject.kind === 'role'
@@ -192,25 +236,82 @@ export function targetOf(form: TargetForm): Acceptance['target'] {
   return { kind: 'existing', id: form.existing };
 }
 
-/** The target form a suggestion starts with: filled in from the write-up, for the user to check. */
-export function startingTarget(entry: SuggestedEntry): TargetForm {
+/**
+ * The target form a suggestion starts with: filled in from the write-up or the CV, for the user to check. A write-up
+ * starts as a new project. A CV's role starts as a new role with its employer and title, or, when the bank holds
+ * exactly one role with the same employer and title (case and spacing aside), on that role, so its facts don't make
+ * a twin; its fields never change, and a date that differs shows as a conflict. Worked out once, when the suggestion
+ * is made: a bank that changes later never moves a form the user is filling in.
+ */
+export function startingTarget(entry: SuggestedEntry, bank: Bank | null = null): TargetForm {
   // Only one range in the file, with months at both ends, is offered as a role's dates. A year is never made a month.
   const ranges = entry.dates.filter((range) => MONTH.test(range.start) && (MONTH.test(range.end) || range.end === 'present'));
   const only = entry.dates.length === 1 ? ranges[0] : undefined;
+  const role = entry.role;
+  const twins = role ? (bank?.roles ?? []).filter((known) => same(known.employer, role.employer) && same(known.title, role.title)) : [];
+  const twin = twins.length === 1 ? twins[0] : undefined;
   return {
-    kind: 'project',
+    kind: role ? (twin ? 'existing' : 'role') : 'project',
     project: { name: entry.title, link: entry.link, date: entry.date, stack: [...entry.stack] },
     role: {
-      employer: '',
-      title: '',
+      employer: role?.employer ?? '',
+      title: role?.title ?? '',
       start: only?.start ?? '',
       end: only && only.end !== 'present' ? only.end : '',
       present: only?.end === 'present',
       roleKind: 'employee',
       stack: [...entry.stack],
     },
-    existing: '',
+    existing: twin?.id ?? '',
   };
+}
+
+/** A suggestion card's state: the entry, the target form and the user's choice on each fact. */
+export interface Suggestion {
+  id: string;
+  entry: SuggestedEntry;
+  form: TargetForm;
+  decisions: (FactDecision['kind'] | null)[];
+  edits: string[];
+  showErrors: boolean;
+  problem: string | null;
+  /** Counts tries that were refused, so each refusal is announced again, even with the same words. */
+  attempt: number;
+}
+
+/**
+ * A new card's state, made once when the suggestion first shows. The screen keeps it, so its starting target is
+ * never worked out again: a bank that changes while the user fills in the form doesn't move it.
+ */
+export function newSuggestion(id: string, entry: SuggestedEntry, bank: Bank | null): Suggestion {
+  return {
+    id,
+    entry,
+    form: startingTarget(entry, bank),
+    decisions: entry.facts.map(() => null),
+    edits: entry.facts.map((fact) => fact.text),
+    showErrors: false,
+    problem: null,
+    attempt: 0,
+  };
+}
+
+/** Every role, then every project, as the card's "Add to" list offers them: by `entryLabels`, which tells twins apart. */
+export function existingChoices(bank: Bank | null): { value: string; label: string }[] {
+  if (!bank) return [];
+  const labels = entryLabels(bank);
+  return [...bank.roles, ...bank.projects].map((item) => ({ value: item.id, label: labels.get(item.id) ?? item.id }));
+}
+
+/**
+ * True when the role or project the form adds to now already holds a fact with these words (one line, case aside):
+ * a hint that keeping it would add it twice. It follows the form's current target, and a new role or project holds
+ * nothing yet. It never decides or blocks anything.
+ */
+export function heldHere(bank: Bank | null, form: TargetForm, text: string): boolean {
+  if (!bank || form.kind !== 'existing') return false;
+  const words = oneLine(text).toLowerCase();
+  return bank.facts.some((fact) => fact.parent === form.existing && oneLine(fact.text).toLowerCase() === words);
 }
 
 // Merging entries (FR-11.8, part 2c): what the screen names, worked out here so it can be tested.

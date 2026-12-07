@@ -408,9 +408,9 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
           className={cx(INPUT, 'min-h-20 rounded-tile py-2')}
         />
         <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
-          {fact && fact.from.kind !== 'self' ? w.numbersRule : w.factHelp}
+          {fact && fact.from.kind !== 'self' ? w.numbersRule(fact.from.kind) : w.factHelp}
         </p>
-        {ownsNow && <p className="max-w-[68ch] type-small">{w.becomesYours}</p>}
+        {ownsNow && fact.from.kind !== 'self' && <p className="max-w-[68ch] type-small">{w.becomesYours(fact.from.kind)}</p>}
       </div>
       <TextField label={w.proof} type="url" value={proof} onChange={touch(setProof)} help={w.proofHelp} />
       <fieldset id={`${id}-skills`} className="flex flex-col gap-2">

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { docxText, documentXmlText, relsLinks } from './docx';
+import { docxText, documentXmlText, isListParagraph, relsLinks } from './docx';
+import { cvEntries } from './cv-import';
 import { writeZip } from './zip';
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -84,5 +85,69 @@ describe('reading a Word file (FR-3.1)', () => {
   it('refuses a ZIP that is not a Word file, and bytes that are not a ZIP', async () => {
     await expect(docxText(writeZip([{ name: 'notes.txt', data: encode('hi') }]), noInflate)).rejects.toThrow('not a Word file');
     await expect(docxText(encode('%PDF-1.7'), noInflate)).rejects.toThrow();
+  });
+});
+
+describe('list paragraphs in a Word file (FR-11.5)', () => {
+  const p = (properties: string, text: string) => `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}<w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const numbered = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr>';
+  const LIST_ONLY = `<w:pStyle w:val="ListParagraph"/>${numbered}`;
+  // An invented CV, cut down from what Word writes.
+  const CV =
+    p('<w:pStyle w:val="Heading1"/>', 'Experience') +
+    p('', 'Frontend Engineer, Acme · Aug 2024 – Mar 2025') +
+    p(`<w:pStyle w:val="ListParagraph"/>${numbered}`, 'Rebuilt the checkout.') +
+    p('<w:pStyle w:val="ListBullet"/>', 'Added 64 tests.') +
+    p('<w:pStyle w:val="ListBullet2"/><w:numPr><w:numId w:val="0"/></w:numPr>', 'Not a list item: numbering off.') +
+    p(`<w:pStyle w:val="Heading2"/>${numbered}`, 'Education') +
+    p(`<w:outlineLvl w:val="1"/>${numbered}`, 'Awards') +
+    p('<w:pStyle w:val="Title"/>', 'Ada Quill');
+
+  it('marks numbered and list-style paragraphs with "- ", and never a heading', () => {
+    expect(documentXmlText(CV, { lists: true }).split('\n')).toEqual([
+      'Experience',
+      'Frontend Engineer, Acme · Aug 2024 – Mar 2025',
+      '- Rebuilt the checkout.',
+      '- Added 64 tests.',
+      'Not a list item: numbering off.',
+      'Education',
+      'Awards',
+      'Ada Quill',
+    ]);
+  });
+
+  it('reads list paragraphs as any other without the option, as the profile draft always has', () => {
+    expect(documentXmlText(CV)).toBe(documentXmlText(CV.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/g, '')));
+    expect(documentXmlText(CV)).not.toContain('- ');
+  });
+
+  it('tells a list paragraph by its properties', () => {
+    expect(isListParagraph(numbered)).toBe(true);
+    expect(isListParagraph('<w:numPr><w:ilvl w:val="1"/></w:numPr>')).toBe(true);
+    expect(isListParagraph('<w:numPr><w:numId w:val="0"/></w:numPr>')).toBe(false);
+    expect(isListParagraph('<w:pStyle w:val="ListNumber3"/>')).toBe(true);
+    expect(isListParagraph('<w:pStyle w:val="ListParagraph"/>')).toBe(false);
+    expect(isListParagraph(`<w:pStyle w:val="heading3"/>${numbered}`)).toBe(false);
+    expect(isListParagraph(`<w:pStyle w:val="Title"/>${numbered}`)).toBe(false);
+    expect(isListParagraph(`<w:pStyle w:val="TitleList"/>${numbered}`)).toBe(true);
+    expect(isListParagraph(`<w:outlineLvl w:val="0"/>${numbered}`)).toBe(false);
+  });
+
+  it('leaves out an empty list paragraph, so it never parts a title from its dates', () => {
+    const xml = p('', 'Frontend Engineer — Acme') + p(LIST_ONLY, '') + p('', 'Aug 2024 – Mar 2025') + p(LIST_ONLY, ' ') + p(LIST_ONLY, 'One.');
+    const text = documentXmlText(xml, { lists: true });
+    expect(text.split('\n')).toEqual(['Frontend Engineer — Acme', 'Aug 2024 – Mar 2025', '- One.']);
+    expect(cvEntries(text, 'cv.docx').map((entry) => [entry.title, entry.facts.map((fact) => fact.text)])).toEqual([['Frontend Engineer, Acme', ['One.']]]);
+    // Without the option, nothing changes: the empty paragraphs stay empty lines, as the profile draft reads them.
+    expect(documentXmlText(xml).split('\n')).toEqual(['Frontend Engineer — Acme', '', 'Aug 2024 – Mar 2025', ' ', 'One.']);
+  });
+
+  it('passes the option through the ZIP', async () => {
+    const bytes = writeZip([
+      { name: '[Content_Types].xml', data: encode('<Types/>') },
+      { name: 'word/document.xml', data: encode(`<w:document><w:body>${CV}</w:body></w:document>`) },
+    ]);
+    expect((await docxText(bytes, noInflate, { lists: true })).text).toContain('\n- Rebuilt the checkout.\n');
+    expect((await docxText(bytes, noInflate)).text).toContain('\nRebuilt the checkout.\n');
   });
 });
