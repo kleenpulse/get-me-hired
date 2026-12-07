@@ -14,6 +14,10 @@
 // holds it. Its line describes the work, so it is not used as a label (stated).
 // An address longer than a bank field may hold is left out and counted.
 //
+// The place and the time zone are given on one line. One longer than a bank
+// field may hold is left out (given as '') and flagged, so it gets no row the
+// bank would refuse.
+//
 // Not read: the roles the user wants next (not jobs they held), background
 // lines (a fact needs a role or a project), and every wish (floor, relocation,
 // visa, domains, stages, team size, skips, remote).
@@ -30,15 +34,15 @@ export interface ProfileSuggestions {
   /** The profile's place and time zone, on one line; '' when it has none. */
   place: string;
   timeZone: string;
-  /** Skills and links left out for being longer than a bank field may hold. */
-  tooLong: { skills: number; links: number };
+  /** What was left out for being longer than a bank field may hold: skills and links counted, details flagged. */
+  tooLong: { skills: number; links: number; place: boolean; timeZone: boolean };
 }
 
 /** What the profile gives the bank, by the rules above. */
 export function profileSuggestions(profile: Profile): ProfileSuggestions {
   const skills: SuggestedSkill[] = [];
   const seenSkills = new Set<string>();
-  const tooLong = { skills: 0, links: 0 };
+  const tooLong = { skills: 0, links: 0, place: false, timeZone: false };
   for (const typed of profile.skills) {
     const name = oneLine(typed);
     if (!name) continue;
@@ -66,5 +70,9 @@ export function profileSuggestions(profile: Profile): ProfileSuggestions {
     seenLinks.add(key);
     links.push({ url: href, show });
   }
-  return { skills, links, place: oneLine(profile.location), timeZone: oneLine(profile.timeZone), tooLong };
+  const place = oneLine(profile.location);
+  const timeZone = oneLine(profile.timeZone);
+  tooLong.place = place.length > MAX_FIELD_CHARS;
+  tooLong.timeZone = timeZone.length > MAX_FIELD_CHARS;
+  return { skills, links, place: tooLong.place ? '' : place, timeZone: tooLong.timeZone ? '' : timeZone, tooLong };
 }

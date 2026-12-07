@@ -14,13 +14,13 @@ import { ChoicePills, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Button, Card, cx, Eyebrow } from '@/components/ui';
 import { SKILL_GROUPS, type Bank, type SkillGroup } from '@/core/bank';
-import { addPersonLinks, setPersonDetails } from '@/core/bank-edit';
+import { addPersonLinks, setPersonDetails, type EditResult } from '@/core/bank-edit';
 import { addSkills } from '@/core/cv-import';
 import {
+  addOrRemark,
   detailsToSet,
   linksToAdd,
   remadeDetails,
-  remark,
   skillsToAdd,
   type DetailRow,
   type ImportExtras,
@@ -40,6 +40,8 @@ const dt = pr.details;
 const groups = strings.bank.edit.groups;
 
 type Done = (message: string, saved: boolean) => void;
+/** A card's rows changed by an update of the rows held then, so a change made while an add waits is never lost. */
+type Update<Row> = (update: (rows: Row[]) => Row[]) => void;
 
 /** The rows that would be added once every one is decided: not held and not dropped. */
 const toCount = (rows: readonly { held: boolean; decision: RowDecision }[]) => rows.filter((row) => !row.held && row.decision !== 'drop').length;
@@ -78,41 +80,20 @@ function CardHead({ id, source, title, body }: { id: string; source: ImportSourc
   );
 }
 
-/**
- * Runs an add on the newest bank. When it is refused because a row is taken now (`skill-taken`, `link-taken`), the
- * rows are marked held against that bank and the user is told; with none left to decide, the card closes and says so.
- * Any other refusal is said as it is.
- */
-function useAdd<Row extends SkillRow | LinkRow>(rows: readonly Row[], onChange: (rows: Row[]) => void, onDone: Done, taken: 'skill-taken' | 'link-taken') {
+/** An add on the newest bank, by `addOrRemark` (app/bank-screen.ts): a row taken since is marked held. */
+function useAdd<Row extends SkillRow | LinkRow>(rows: readonly Row[], onChange: Update<Row>, onDone: Done, taken: 'skill-taken' | 'link-taken') {
   const { run, busy, reason, refuse } = useEdit();
-  const add = async (change: (bank: Bank) => ReturnType<typeof addSkills>) => {
-    let newest = null as Bank | null;
-    const result = await run((current) => {
-      const applied = change(current);
-      newest = applied.kind === 'invalid' && applied.code === taken ? current : null;
-      return applied;
-    });
-    if (result === null && newest) {
-      const again = remark(rows, newest);
-      if (again.every((row) => row.held)) {
-        onDone(im.heldNow, false);
-        return null;
-      }
-      onChange(again);
-      refuse(im.remarked);
-    }
-    return result;
-  };
+  const add = (change: (bank: Bank) => EditResult) => addOrRemark({ run, rows, change, taken, onChange, onDone, refuse });
   return { add, busy, reason, refuse };
 }
 
-export function CvSkillsCard({ extras, onChange, onDone }: { extras: ImportExtras; onChange: (rows: SkillRow[]) => void; onDone: Done }) {
+export function CvSkillsCard({ extras, onChange, onDone }: { extras: ImportExtras; onChange: Update<SkillRow>; onDone: Done }) {
   const id = useId();
   const rows = extras.skills;
   const { add: run, busy, reason, refuse } = useAdd(rows, onChange, onDone, 'skill-taken');
   const open = rows.map((row, index) => ({ row, index })).filter(({ row }) => !row.held);
   const left = open.filter(({ row }) => row.decision === null).length;
-  const set = (index: number, change: Partial<SkillRow>) => onChange(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
+  const set = (index: number, change: Partial<SkillRow>) => onChange((current) => current.map((row, at) => (at === index ? { ...row, ...change } : row)));
   const fromCv = extras.source.kind === 'cv';
 
   const add = async () => {
@@ -135,7 +116,7 @@ export function CvSkillsCard({ extras, onChange, onDone }: { extras: ImportExtra
       {left > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-ink-2 type-small">{sk.left(left)}</span>
-          <Button variant="quiet" onClick={() => onChange(rows.map((row) => (row.held ? row : { ...row, decision: row.decision ?? 'keep' })))}>
+          <Button variant="quiet" onClick={() => onChange((current) => current.map((row) => (row.held ? row : { ...row, decision: row.decision ?? 'keep' })))}>
             {im.keepRest}
           </Button>
         </div>
@@ -186,13 +167,13 @@ export function CvSkillsCard({ extras, onChange, onDone }: { extras: ImportExtra
   );
 }
 
-export function CvLinksCard({ extras, onChange, onDone }: { extras: ImportExtras; onChange: (rows: LinkRow[]) => void; onDone: Done }) {
+export function CvLinksCard({ extras, onChange, onDone }: { extras: ImportExtras; onChange: Update<LinkRow>; onDone: Done }) {
   const id = useId();
   const rows = extras.links;
   const { add: run, busy, reason, refuse } = useAdd(rows, onChange, onDone, 'link-taken');
   const open = rows.map((row, index) => ({ row, index })).filter(({ row }) => !row.held);
   const left = open.filter(({ row }) => row.decision === null).length;
-  const set = (index: number, change: Partial<LinkRow>) => onChange(rows.map((row, at) => (at === index ? { ...row, ...change } : row)));
+  const set = (index: number, change: Partial<LinkRow>) => onChange((current) => current.map((row, at) => (at === index ? { ...row, ...change } : row)));
   const fromCv = extras.source.kind === 'cv';
 
   const add = async () => {
@@ -214,7 +195,7 @@ export function CvLinksCard({ extras, onChange, onDone }: { extras: ImportExtras
       {left > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-ink-2 type-small">{ln.left(left)}</span>
-          <Button variant="quiet" onClick={() => onChange(rows.map((row) => (row.held ? row : { ...row, decision: row.decision ?? 'keep' })))}>
+          <Button variant="quiet" onClick={() => onChange((current) => current.map((row) => (row.held ? row : { ...row, decision: row.decision ?? 'keep' })))}>
             {im.keepRest}
           </Button>
         </div>

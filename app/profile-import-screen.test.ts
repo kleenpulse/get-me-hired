@@ -34,7 +34,7 @@ const ok = (result: EditResult): Bank => {
 describe('the profile as a bank source (FR-11.5, part 2b)', () => {
   it('suggests its skills, links, place and time zone, nothing decided, what the bank holds apart (AC-11.7)', () => {
     const { extras, allHeld, tooLong } = profileExtras('x0', kofi, held());
-    expect([allHeld, tooLong]).toEqual([false, { skills: 0, links: 0 }]);
+    expect([allHeld, tooLong]).toEqual([false, { skills: 0, links: 0, place: false, timeZone: false }]);
     expect(extras?.source).toEqual({ kind: 'profile' });
     expect(extras?.skills).toEqual([
       { name: 'Go', group: null, held: true, decision: null },
@@ -100,15 +100,24 @@ describe('the profile as a bank source (FR-11.5, part 2b)', () => {
         ],
       },
     };
-    expect(profileExtras('x0', kofi, bank)).toEqual({ extras: null, allHeld: true, tooLong: { skills: 0, links: 0 } });
+    expect(profileExtras('x0', kofi, bank)).toEqual({ extras: null, allHeld: true, tooLong: { skills: 0, links: 0, place: false, timeZone: false } });
     const nothing = { ...emptyProfile(), roles: ['Backend engineer'], floor: '$60k' };
-    expect(profileExtras('x0', nothing, bank)).toEqual({ extras: null, allHeld: false, tooLong: { skills: 0, links: 0 } });
+    expect(profileExtras('x0', nothing, bank)).toEqual({ extras: null, allHeld: false, tooLong: { skills: 0, links: 0, place: false, timeZone: false } });
     expect([profileHasAny(nothing), profileHasAny(kofi), profileHasAny(null), profileHasAny({ ...emptyProfile(), timeZone: 'UTC' })]).toEqual([false, true, false, true]);
   });
 
   it('counts what was left out for its length', () => {
     const long = { ...emptyProfile(), skills: ['x'.repeat(601), 'Go'], proofLinks: [{ url: `https://kofi.example/${'a'.repeat(600)}`, line: '' }] };
-    expect(profileExtras('x0', long, null).tooLong).toEqual({ skills: 1, links: 1 });
+    expect(profileExtras('x0', long, null).tooLong).toEqual({ skills: 1, links: 1, place: false, timeZone: false });
+  });
+
+  it('gives no row for a place or time zone too long to save, and no all-held note', () => {
+    const long = { ...emptyProfile(), location: 'p'.repeat(601), timeZone: 'UTC+1' };
+    const found = profileExtras('x0', long, held());
+    expect(found.extras?.details).toEqual([{ field: 'timeZone', profile: 'UTC+1', bank: '', decision: null }]);
+    expect(found.tooLong).toEqual({ skills: 0, links: 0, place: true, timeZone: false });
+    const only = profileExtras('x0', { ...emptyProfile(), location: 'p'.repeat(601) }, held());
+    expect([only.extras, only.allHeld]).toEqual([null, false]);
   });
 });
 
@@ -179,6 +188,8 @@ describe('the words', () => {
     const p = strings.bank.import.profile;
     expect(p.tooLongSkills(1)).toBe('1 skill in your profile is too long to be a skill name, so it was left out.');
     expect(p.tooLongLinks(2)).toBe('2 proof links in your profile are too long to keep as links, so they were left out.');
+    expect(p.tooLongDetail('place')).toBe('Your profile’s place is too long to keep in your bank, so it was left out.');
+    expect(p.tooLongDetail('timeZone')).toBe('Your profile’s time zone is too long to keep in your bank, so it was left out.');
     expect(p.details.left(1)).toBe('1 detail is not decided yet.');
     expect(p.details.saved(2)).toBe('Saved 2 details to your bank.');
     expect(p.details.choiceLabel('Time zone')).toBe('What to do with the time zone');
