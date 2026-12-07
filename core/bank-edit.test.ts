@@ -3,6 +3,7 @@ import { sampleBank } from '@/fixtures/bank';
 import { emptyBank, idHash, liveIds, readBank, writeBank, type Bank } from './bank';
 import {
   addAlias,
+  addPersonLinks,
   addAvoid,
   addAward,
   addEducation,
@@ -175,6 +176,34 @@ describe('the person (FR-11.1)', () => {
     expect(updatePerson(bank, { ...bank.person, yearsOfExperience: 61 })).toMatchObject({ code: 'years' });
     expect(updatePerson(bank, { ...bank.person, yearsOfExperience: 2.5 })).toMatchObject({ code: 'years' });
     expect(updatePerson(bank, { ...bank.person, links: [{ label: 'x', url: 'ftp://x.example', show: 'x' }] })).toMatchObject({ code: 'not-a-link' });
+  });
+
+  it('adds new links after the held ones, checking only the new rows (FR-11.5, part 2a)', () => {
+    // A file may hold values the form would refuse: they never block an add, and are kept as held (FRD D29).
+    const bank: Bank = { ...sampleBank(), person: { ...sampleBank().person, yearsOfExperience: 99, links: [{ label: 'Old', url: 'https://old.example', show: 'old' }] } };
+    expect(updatePerson(bank, bank.person)).toMatchObject({ code: 'years' });
+    const next = ok(addPersonLinks(bank, [{ label: ' Work ', url: 'https://kofi.example/work', show: 'kofi.example/work' }]));
+    expect(next.person.links).toEqual([
+      { label: 'Old', url: 'https://old.example', show: 'old' },
+      { label: 'Work', url: 'https://kofi.example/work', show: 'kofi.example/work' },
+    ]);
+    expect(next.person.yearsOfExperience).toBe(99);
+  });
+
+  it('refuses a new link the person has, however it is written, or that another new row has', () => {
+    const bank = sampleBank();
+    // http or https, www. and a trailing slash are one link.
+    expect(addPersonLinks(bank, [{ label: '', url: 'http://www.code.example/ada-okoro/', show: '' }])).toMatchObject({ code: 'link-taken' });
+    expect(
+      addPersonLinks(bank, [
+        { label: '', url: 'https://kofi.example/a', show: 'a' },
+        { label: '', url: 'https://www.kofi.example/a/', show: 'b' },
+      ]),
+    ).toMatchObject({ code: 'link-taken', problem: 'b is already in your details.' });
+    expect(addPersonLinks(bank, [{ label: '', url: 'ftp://x.example', show: '' }])).toMatchObject({ code: 'not-a-link' });
+    expect(addPersonLinks(bank, [{ label: '', url: ' ', show: '' }])).toMatchObject({ code: 'empty' });
+    expect(addPersonLinks(bank, [{ label: 'x'.repeat(601), url: 'https://kofi.example', show: '' }])).toMatchObject({ code: 'too-long' });
+    expect(addPersonLinks(bank, [])).toMatchObject({ code: 'empty' });
   });
 });
 

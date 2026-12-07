@@ -6,12 +6,12 @@
 // changed in the meantime is built on, never written over (FRD D24). The screen
 // keeps only the suggestions and the user's choices.
 
-import { emptyBank, oneLine, type Bank, type Fact, type RoleKind } from '@/core/bank';
+import { emptyBank, oneLine, type Bank, type Fact, type PersonLink, type RoleKind, type SkillGroup } from '@/core/bank';
 import { entryReach, factReach, mergeReach, skillReach, type EditResult, type SummaryProblem } from '@/core/bank-edit';
 import { bankClaims, findConflicts, resolveConflict, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
 import { acceptSuggestion, type Acceptance, type AcceptResult, type FactDecision } from '@/core/bank-import';
 import { cvClaims, writeUpClaims } from '@/core/claims';
-import { cvEntries } from '@/core/cv-import';
+import { cvEntries, cvLinks, cvSkills, linkHeld, skillHeld } from '@/core/cv-import';
 import { docxText } from '@/core/docx';
 import { htmlToText } from '@/core/html-text';
 import { webAddress } from '@/core/web-address';
@@ -56,24 +56,26 @@ export async function readWriteUpFiles(picked: readonly File[]): Promise<WriteUp
   return { files, skipped, overLimit: picked.length - read.length };
 }
 
-/** A CV's text, as read in the browser (FR-11.5). `name` is the file's name. */
+/** A CV's text, as read in the browser (FR-11.5). `name` is the file's name; `links` a Word file's link targets. */
 export interface CvFile {
   name: string;
   text: string;
+  /** A Word file's link targets; none for a web page (its anchors give only their words) or a text file. */
+  links: string[];
 }
 
 /** A web page or a text file is a CV's words alone: this many bytes is far past any CV. */
 export const MAX_CV_TEXT_BYTES = 1_000_000;
 
-export type CvSkip = 'pdf' | 'too-big' | 'not-cv' | 'unreadable' | 'no-roles';
+export type CvSkip = 'pdf' | 'too-big' | 'not-cv' | 'unreadable' | 'nothing';
 export type CvImportRead = { kind: 'ok'; file: CvFile } | { kind: 'skipped'; name: string; reason: CvSkip };
 
 /**
  * A CV picked on the Import tab, read in this browser. Nothing is sent and nothing is saved. Checked in this order:
  * the size in bytes before any read (10 MB for any file, 1,000,000 bytes for a web page or a text file), a PDF by
  * name or type (as the profile's reader tells one), then the kind by its extension (.docx with its list items
- * marked, .html or .htm as plain text, .txt as is). A read that fails is unreadable, and a file with no job read
- * from it, a Word file with no text included, is `no-roles`.
+ * marked, .html or .htm as plain text, .txt as is). A read that fails is unreadable, and a file with no job, no skill
+ * and no web address read from it, a Word file with no text included, is `nothing`.
  */
 export async function readCvImport(file: File): Promise<CvImportRead> {
   const name = file.name;
@@ -83,14 +85,80 @@ export async function readCvImport(file: File): Promise<CvImportRead> {
   if (file.type === 'application/pdf' || /\.pdf$/i.test(name)) return skip('pdf');
   if (!textFile && !/\.docx$/i.test(name)) return skip('not-cv');
   let text: string;
+  let links: string[] = [];
   try {
-    if (/\.docx$/i.test(name)) text = (await docxText(new Uint8Array(await file.arrayBuffer()), inflateRaw, { lists: true })).text;
+    if (/\.docx$/i.test(name)) ({ text, links } = await docxText(new Uint8Array(await file.arrayBuffer()), inflateRaw, { lists: true }));
     else if (/\.html?$/i.test(name)) text = htmlToText(await file.text());
     else text = await file.text();
   } catch {
     return skip('unreadable');
   }
-  return cvEntries(text, name).length > 0 ? { kind: 'ok', file: { name, text } } : skip('no-roles');
+  const found = cvEntries(text, name).length > 0 || cvSkills(text).length > 0 || cvLinks(text, links).length > 0;
+  return found ? { kind: 'ok', file: { name, text, links } } : skip('nothing');
+}
+
+// ---- Skills and links from a CV (FR-11.5, part 2a, FRD D31) ----
+
+export type RowDecision = 'keep' | 'drop' | null;
+/** A skill the CV lists. `held`: the bank has it already, so it is shown apart and never added. */
+export interface SkillRow {
+  name: string;
+  /** From the CV's label, or picked by the user; null until one is. */
+  group: SkillGroup | null;
+  held: boolean;
+  decision: RowDecision;
+}
+/** A web address the CV holds. `held`: the person's links have it already, so it is shown apart and never added. */
+export interface LinkRow {
+  url: string;
+  show: string;
+  label: string;
+  held: boolean;
+  decision: RowDecision;
+}
+/** One CV's skills and links, as cards on the Import tab, with the user's choices. */
+export interface CvExtras {
+  id: string;
+  file: string;
+  skills: SkillRow[];
+  links: LinkRow[];
+}
+
+/**
+ * One CV's skills and links as rows, marked held against the bank as it is now, with no decision made. Null when the
+ * CV has no skill and no link the bank doesn't hold (`allHeld` says whether it had any at all).
+ */
+export function cvExtras(id: string, cv: CvFile, bank: Bank | null): { extras: CvExtras | null; allHeld: boolean } {
+  const held = bank ?? emptyBank();
+  const skills = cvSkills(cv.text).map((skill): SkillRow => ({ name: skill.name, group: skill.group, held: skillHeld(held, skill.name), decision: null }));
+  const links = cvLinks(cv.text, cv.links).map((link): LinkRow => ({ url: link.url, show: link.show, label: '', held: linkHeld(held, link.url), decision: null }));
+  const open = skills.some((row) => !row.held) || links.some((row) => !row.held);
+  const any = skills.length + links.length > 0;
+  return { extras: open ? { id, file: cv.name, skills, links } : null, allHeld: any && !open };
+}
+
+export type RowsProblem = { kind: 'undecided'; count: number } | { kind: 'no-group'; count: number } | { kind: 'none-kept' };
+
+/** The kept skills to add, or why not yet: rows still undecided, or kept ones with no group. Held rows never count. */
+export function skillsToAdd(rows: readonly SkillRow[]): { kind: 'ok'; rows: { name: string; group: SkillGroup }[] } | RowsProblem {
+  const open = rows.filter((row) => !row.held);
+  const undecided = open.filter((row) => row.decision === null).length;
+  if (undecided > 0) return { kind: 'undecided', count: undecided };
+  const kept = open.filter((row) => row.decision === 'keep');
+  const noGroup = kept.filter((row) => row.group === null).length;
+  if (noGroup > 0) return { kind: 'no-group', count: noGroup };
+  if (kept.length === 0) return { kind: 'none-kept' };
+  return { kind: 'ok', rows: kept.map((row) => ({ name: row.name, group: row.group as SkillGroup })) };
+}
+
+/** The kept links to add, or why not yet. Held rows never count. */
+export function linksToAdd(rows: readonly LinkRow[]): { kind: 'ok'; rows: PersonLink[] } | RowsProblem {
+  const open = rows.filter((row) => !row.held);
+  const undecided = open.filter((row) => row.decision === null).length;
+  if (undecided > 0) return { kind: 'undecided', count: undecided };
+  const kept = open.filter((row) => row.decision === 'keep');
+  if (kept.length === 0) return { kind: 'none-kept' };
+  return { kind: 'ok', rows: kept.map((row) => ({ label: row.label, url: row.url, show: row.show })) };
 }
 
 export interface ImportView {

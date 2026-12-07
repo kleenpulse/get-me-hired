@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { emptyBank } from './bank';
 import { cvClaims } from './claims';
-import { cvEntries } from './cv-import';
+import { addSkills, cvEntries, cvLinks, cvSkills, groupOf, linkHeld, skillHeld } from './cv-import';
 
 // Invented people and companies only.
 const cvText = readFileSync(new URL('../fixtures/cv/ada-okoro-cv.txt', import.meta.url), 'utf8');
@@ -143,5 +144,185 @@ describe('a CV as suggested roles (FR-11.5, AC-11.5)', () => {
     expect(all.length).toBe(4);
     for (const fact of all) expect(asWritten(fact), fact).toBe(true);
     expect(facts(text).at(-1)).toEqual(['Engineer, Globex', ['Wrote the  first   tool.', 'Ran 4 teams across 2 offices.']]);
+  });
+});
+
+// ---- Part 2a: skills and links (FR-11.5, FRD D31, AC-11.6) ----
+
+const kofiText = readFileSync(new URL('../fixtures/cv/kofi-mensah-cv.txt', import.meta.url), 'utf8');
+const names = (text: string) => cvSkills(text).map((skill) => skill.name);
+
+describe('a CV’s skills (FR-11.5, part 2a)', () => {
+  it('reads the fixture’s skills section, its per-job runs and labels, with groups only from labels (AC-11.6)', () => {
+    expect(cvSkills(kofiText).map((skill) => [skill.name, skill.group])).toEqual([
+      ['Go', 'language'],
+      ['PostgreSQL', null],
+      ['Node.js/Express', null],
+      ['Redis', null],
+      ['TypeScript', 'language'],
+      ['SQL', 'language'],
+      ['Docker', 'tool'],
+      ['CI/CD', 'tool'],
+      ['AWS', 'tool'],
+      ['Proficient in Python', null],
+    ]);
+    expect(cvSkills(kofiText)[0]?.quote).toBe('- Go, PostgreSQL');
+  });
+
+  it('leaves the fixture’s jobs and their facts as part 1 reads them', () => {
+    expect(facts(kofiText)).toEqual([
+      ['Backend Developer, Tidewater Labs', ['Moved the billing jobs from Node.js to Go.', 'Cut the nightly run from 40 to 9 minutes.']],
+      ['Support Engineer, Lantern Freight', ['Answered 30 tickets a day.']],
+    ]);
+  });
+
+  it('reads a per-job "Technologies:" run without ending the jobs after it (-d0’s FIX 1)', () => {
+    const text = 'Experience\n\nFrontend Engineer, Acme · Aug 2024 – Mar 2025\n- Rebuilt the checkout.\nTechnologies:\n- React, Next.js\n\nProduct Designer at Harbour Maps, 2019 – 2022\n- Drew the tide map.';
+    expect(facts(text)).toEqual([
+      ['Frontend Engineer, Acme', ['Rebuilt the checkout.']],
+      ['Product Designer, Harbour Maps', ['Drew the tide map.']],
+    ]);
+    expect(cvClaims(text, 'cv.txt')).toHaveLength(2);
+    expect(names(text)).toEqual(['React', 'Next.js']);
+  });
+
+  it('ends a run at a blank line, a heading, a role’s line or a line that is not a list item', () => {
+    expect(names('Tools\n- Git\n\n- Vim')).toEqual(['Git']);
+    expect(names('Tools\n- Git\nEducation\n- Vim')).toEqual(['Git']);
+    expect(names('Tools\n- Git\nThen more words\n- Vim')).toEqual(['Git']);
+    // A dates-only line paired with the title below it is a role's line: the run ends there (-d0's nit 2).
+    expect(names('Experience\nTools\n- Git\nAug 2024 – Mar 2025\nFrontend Engineer, Acme\n- Vim')).toEqual(['Git']);
+  });
+
+  it('reads "Stack: …" at once, and never reads a stack label as a section', () => {
+    expect(cvSkills('Stack: Go, Postgres')).toEqual([
+      { name: 'Go', group: null, quote: 'Stack: Go, Postgres' },
+      { name: 'Postgres', group: null, quote: 'Stack: Go, Postgres' },
+    ]);
+    expect(cvSkills('Tools: Git').map((skill) => skill.group)).toEqual(['tool']);
+    // "- Tools" under a job is a fact there, as on main: it never closes the job.
+    const text = 'Experience\nFrontend Engineer, Acme · Aug 2024 – Mar 2025\n- Tools\n- Rebuilt the checkout.';
+    expect(facts(text)).toEqual([['Frontend Engineer, Acme', ['Tools', 'Rebuilt the checkout.']]]);
+  });
+
+  it('reads a run written as list items under a job both ways: facts of the job and skills (-d0’s nit 1, stated)', () => {
+    const text = 'Experience\nFrontend Engineer, Acme · Aug 2024 – Mar 2025\n- Technologies:\n- React, Next.js';
+    expect(facts(text)).toEqual([['Frontend Engineer, Acme', ['Technologies:', 'React, Next.js']]]);
+    expect(names(text)).toEqual(['React', 'Next.js']);
+  });
+
+  it('splits on commas, semicolons and dots, never on a slash, and drops a trailing full stop', () => {
+    expect(names('Skills\nGo; Rust · Zig | C • CI/CD.')).toEqual(['Go', 'Rust', 'Zig', 'C', 'CI/CD']);
+  });
+
+  it('takes a short phrase as written, drops a sentence, "etc" and "and more" (-d0’s nit 4)', () => {
+    expect(names('Skills\nPython (5 years)')).toEqual(['Python (5 years)']);
+    expect(names('Skills\nReact and Vue')).toEqual(['React and Vue']);
+    expect(names('Skills\nProficient in Python')).toEqual(['Proficient in Python']);
+    expect(names('Skills\nGo, etc.\nRust, and more')).toEqual(['Go', 'Rust']);
+    expect(names('Skills\nBuilt data pipelines in Python')).toEqual([]);
+    expect(names('Skills\nhttps://kofi.example, kofi@mensah.example, www.kofi.example')).toEqual([]);
+  });
+
+  it('reads groups from a label’s words, and a label alone with its colon gives the group of the lines under it', () => {
+    expect(groupOf('Languages')).toBe('language');
+    expect(groupOf('Frameworks & libraries')).toBe('framework');
+    expect(groupOf('Cloud')).toBe('platform');
+    expect(groupOf('Ways of working')).toBeNull();
+    expect(cvSkills('Skills\nFrameworks:\nReact, Vue\n\nRust')).toEqual([
+      { name: 'React', group: 'framework', quote: 'React, Vue' },
+      { name: 'Vue', group: 'framework', quote: 'React, Vue' },
+      { name: 'Rust', group: null, quote: 'Rust' },
+    ]);
+    expect(cvSkills('Skills\n- Cloud platforms:\n- AWS').map((skill) => [skill.name, skill.group])).toEqual([['AWS', 'platform']]);
+    // Stated: a "Languages" line on its own is a section heading, so the lines under it are not read.
+    expect(names('Skills\nLanguages\nGo, Rust')).toEqual([]);
+  });
+
+  it('reads a line with no colon as a skill, one per line, never as a group for the lines after it (-d0’s FIX 1)', () => {
+    expect(cvSkills('Skills\n\n- DevOps\n- Python\n- React\n- Cloud infrastructure\n- Agile methods\n').map((skill) => [skill.name, skill.group])).toEqual([
+      ['DevOps', null],
+      ['Python', null],
+      ['React', null],
+      ['Cloud infrastructure', null],
+      ['Agile methods', null],
+    ]);
+    expect(cvSkills('Skills\nPython\nTooling\nReact\n').map((skill) => [skill.name, skill.group])).toEqual([
+      ['Python', null],
+      ['Tooling', null],
+      ['React', null],
+    ]);
+  });
+
+  it('reads a "Skill: level" line’s level as the skill (stated, -d0’s nit 1): the user drops it', () => {
+    expect(names('Skills\nPython: Expert\nSQL: 5 years')).toEqual(['Expert', '5 years']);
+  });
+
+  it('keeps the first of a repeat, case aside, and lets a later label fill a group it had none of', () => {
+    expect(cvSkills('Stack: go\n\nSkills\nLanguages: Go, Rust').map((skill) => [skill.name, skill.group])).toEqual([
+      ['go', 'language'],
+      ['Rust', 'language'],
+    ]);
+  });
+
+  it('reads nothing before a heading or under another heading', () => {
+    expect(names('Go, Rust\n\nEducation\nGo, Rust\n\nProjects\nGo, Rust')).toEqual([]);
+  });
+});
+
+describe('a CV’s web addresses (FR-11.5, part 2a)', () => {
+  it('reads the fixture’s two addresses, and not its email, bare domains or host paths (AC-11.6)', () => {
+    expect(cvLinks(kofiText)).toEqual([
+      { url: 'https://kofi.example/work', show: 'https://kofi.example/work' },
+      { url: 'https://www.github.example/kofi-m', show: 'www.github.example/kofi-m' },
+    ]);
+  });
+
+  it('never reads a tech name or a bare address as a link (-d0’s nit 1)', () => {
+    for (const word of ['Node.js/Express', 'React.js/Next.js', 'ASP.NET/MVC', 'Node.js', 'ada.dev', 'code.example/ada-okoro', 'kofi@mensah.example']) {
+      expect(cvLinks(`Kofi · ${word}`)).toEqual([]);
+    }
+  });
+
+  it('takes punctuation off, refuses a user name or a numbered host, and keeps one per address', () => {
+    expect(cvLinks('(https://kofi.example/a). "www.kofi.example/a" https://kofi.example/a/').map((link) => link.show)).toEqual(['https://kofi.example/a']);
+    expect(cvLinks('https://kofi:secret@kofi.example https://1.5 www.2.2')).toEqual([]);
+  });
+
+  it('adds a Word file’s web link targets the text doesn’t print, with nothing shown, and never another scheme', () => {
+    expect(cvLinks('www.kofi.example', ['https://kofi.example/', 'https://github.example/kofi-m', 'mailto:kofi@mensah.example', 'file:///C:/cv.docx', 'github.example/x'])).toEqual([
+      { url: 'https://www.kofi.example/', show: 'www.kofi.example' },
+      { url: 'https://github.example/kofi-m', show: '' },
+    ]);
+  });
+});
+
+describe('adding a CV’s skills (FR-11.5, FR-11.6)', () => {
+  it('adds every kept skill with its group and no facts, all or nothing', () => {
+    const result = addSkills(emptyBank(), [
+      { name: 'Go', group: 'language' },
+      { name: 'Docker', group: 'tool' },
+    ]);
+    expect(result.kind === 'ok' && result.bank.skills).toEqual([
+      { name: 'Go', aliases: [], group: 'language', factIds: [] },
+      { name: 'Docker', aliases: [], group: 'tool', factIds: [] },
+    ]);
+    const bank = emptyBank();
+    const refused = addSkills(bank, [
+      { name: 'Go', group: 'language' },
+      { name: 'go', group: 'language' },
+    ]);
+    expect(refused).toMatchObject({ kind: 'invalid', code: 'skill-taken' });
+    expect(bank.skills).toEqual([]);
+    expect(addSkills(bank, [])).toMatchObject({ kind: 'invalid', code: 'empty' });
+  });
+
+  it('marks a skill the bank holds by its name or another name, and a link by its address however it is written', () => {
+    const bank = { ...emptyBank(), skills: [{ name: 'React', aliases: ['React.js'], group: 'framework' as const, factIds: [] }] };
+    expect(skillHeld(bank, ' react.JS ')).toBe(true);
+    expect(skillHeld(bank, 'Vue')).toBe(false);
+    const withLink = { ...bank, person: { ...bank.person, links: [{ label: '', url: 'http://www.kofi.example/a/', show: '' }] } };
+    expect(linkHeld(withLink, 'https://kofi.example/a')).toBe(true);
+    expect(linkHeld(withLink, 'https://kofi.example/b')).toBe(false);
   });
 });

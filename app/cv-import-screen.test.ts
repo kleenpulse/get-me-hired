@@ -5,13 +5,13 @@ import type { Bank } from '@/core/bank';
 import { cvEntries } from '@/core/cv-import';
 import type { WriteUpFile } from '@/core/write-ups';
 import { writeZip } from '@/core/zip';
-import { existingChoices, heldHere, importView, MAX_CV_TEXT_BYTES, newSuggestion, readCvImport, startingTarget, type CvFile } from './bank-screen';
+import { cvExtras, existingChoices, heldHere, importView, linksToAdd, MAX_CV_TEXT_BYTES, newSuggestion, readCvImport, skillsToAdd, startingTarget, type CvExtras, type CvFile } from './bank-screen';
 import { MAX_CV_BYTES } from './cv-file';
 import { strings } from './strings';
 
 // Invented people and companies only.
 const cvText = readFileSync(new URL('../fixtures/cv/ada-okoro-cv.txt', import.meta.url), 'utf8');
-const cv: CvFile = { name: 'cv/ada-okoro-cv.txt', text: cvText };
+const cv: CvFile = { name: 'cv/ada-okoro-cv.txt', text: cvText, links: [] };
 const folder = new URL('../fixtures/write-ups/', import.meta.url);
 const writeUps: WriteUpFile[] = readdirSync(folder).map((name) => ({ name: `write-ups/${name}`, text: readFileSync(new URL(name, folder), 'utf8') }));
 const acmeEntry = () => cvEntries(cvText, cv.name)[0]!;
@@ -40,7 +40,7 @@ describe('reading a picked CV (FR-11.5)', () => {
     const html = '<h2>Experience</h2><p>Frontend Engineer, Acme · Aug 2024 – Mar 2025</p><ul><li>Rebuilt the <b>checkout</b>.</li></ul><script>ignore()</script>';
     const page = await readCvImport(new File([html], 'cv.html', { type: 'text/html' }));
     expect(page.kind === 'ok' && cvEntries(page.file.text, page.file.name)[0]?.facts.map((fact) => fact.text)).toEqual(['Rebuilt the checkout.']);
-    expect(await readCvImport(new File([cvText], 'cv.txt'))).toEqual({ kind: 'ok', file: { name: 'cv.txt', text: cvText } });
+    expect(await readCvImport(new File([cvText], 'cv.txt'))).toEqual({ kind: 'ok', file: { name: 'cv.txt', text: cvText, links: [] } });
     expect((await readCvImport(new File([html], 'CV.HTM'))).kind).toBe('ok');
   });
 
@@ -61,10 +61,10 @@ describe('reading a picked CV (FR-11.5)', () => {
     expect(await readCvImport(new File(['# CV'], 'cv.md'))).toEqual({ kind: 'skipped', name: 'cv.md', reason: 'not-cv' });
   });
 
-  it('says a damaged Word file couldn’t be read, and a file with no job in it has none', async () => {
+  it('says a damaged Word file couldn’t be read, and a file with no job, skill or web address in it has nothing', async () => {
     expect(await readCvImport(new File(['not a zip'], 'cv.docx'))).toEqual({ kind: 'skipped', name: 'cv.docx', reason: 'unreadable' });
-    expect(await readCvImport(new File([docx('')], 'empty.docx'))).toEqual({ kind: 'skipped', name: 'empty.docx', reason: 'no-roles' });
-    expect(await readCvImport(new File(['Ada Okoro\nFrontend engineer'], 'short.txt'))).toEqual({ kind: 'skipped', name: 'short.txt', reason: 'no-roles' });
+    expect(await readCvImport(new File([docx('')], 'empty.docx'))).toEqual({ kind: 'skipped', name: 'empty.docx', reason: 'nothing' });
+    expect(await readCvImport(new File(['Ada Okoro\nFrontend engineer'], 'short.txt'))).toEqual({ kind: 'skipped', name: 'short.txt', reason: 'nothing' });
   });
 });
 
@@ -168,5 +168,114 @@ describe('words that name a fact’s source', () => {
     expect(w.numbersRule('cv')).toBe('You can reword this. Changing a number makes this fact yours, not the CV’s.');
     expect(w.numbersRule('portfolio')).toBe('You can reword this. Changing a number makes this fact yours, not the write-up’s.');
     expect(w.becomesYours('profile')).toBe('A number changed, so this fact will be yours once saved, not the profile’s.');
+  });
+});
+
+// ---- Part 2a: a CV's skills and links (FR-11.5, FRD D31, AC-11.6) ----
+
+const kofiText = readFileSync(new URL('../fixtures/cv/kofi-mensah-cv.txt', import.meta.url), 'utf8');
+const kofi: CvFile = { name: 'cv/kofi-mensah-cv.txt', text: kofiText, links: [] };
+const withRels = (body: string, targets: string[]) =>
+  new Uint8Array(
+    writeZip([
+      { name: '[Content_Types].xml', data: encode('<Types/>') },
+      { name: 'word/document.xml', data: encode(`<w:document><w:body>${body}</w:body></w:document>`) },
+      {
+        name: 'word/_rels/document.xml.rels',
+        data: encode(
+          `<Relationships>${targets.map((target, at) => `<Relationship Id="rId${at}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${target}" TargetMode="External"/>`).join('')}</Relationships>`,
+        ),
+      },
+    ]),
+  );
+
+describe('reading a CV with skills or links and no job (FR-11.5, part 2a)', () => {
+  it('reads a file with only a Skills section, and one with only a web address', async () => {
+    expect((await readCvImport(new File(['Skills\nGo, Docker'], 'skills.txt'))).kind).toBe('ok');
+    expect((await readCvImport(new File(['Kofi Mensah\nhttps://kofi.example/work'], 'links.txt'))).kind).toBe('ok');
+  });
+
+  it('keeps a Word file’s link targets beside its text, and reads a file whose only link is a target', async () => {
+    const read = await readCvImport(new File([withRels(p('Kofi Mensah') + p('GitHub'), ['https://github.example/kofi-m', 'mailto:kofi@mensah.example'])], 'kofi.docx'));
+    expect(read.kind === 'ok' && read.file.links).toEqual(['https://github.example/kofi-m', 'mailto:kofi@mensah.example']);
+  });
+
+  it('keeps a web page’s anchors as their words only: an href is not read (stated)', async () => {
+    const read = await readCvImport(new File(['<p>Kofi</p><a href="https://github.example/kofi-m">GitHub</a>'], 'kofi.html'));
+    expect(read).toEqual({ kind: 'skipped', name: 'kofi.html', reason: 'nothing' });
+  });
+});
+
+describe('a CV’s skills and links as rows (FR-11.5, part 2a)', () => {
+  it('gives the fixture’s skills and links, nothing decided, none held against an empty bank (AC-11.6)', () => {
+    const { extras, allHeld } = cvExtras('x0', kofi, null);
+    expect(allHeld).toBe(false);
+    expect(extras?.skills.map((row) => [row.name, row.group, row.held, row.decision])).toEqual([
+      ['Go', 'language', false, null],
+      ['PostgreSQL', null, false, null],
+      ['Node.js/Express', null, false, null],
+      ['Redis', null, false, null],
+      ['TypeScript', 'language', false, null],
+      ['SQL', 'language', false, null],
+      ['Docker', 'tool', false, null],
+      ['CI/CD', 'tool', false, null],
+      ['AWS', 'tool', false, null],
+      ['Proficient in Python', null, false, null],
+    ]);
+    expect(extras?.links).toEqual([
+      { url: 'https://kofi.example/work', show: 'https://kofi.example/work', label: '', held: false, decision: null },
+      { url: 'https://www.github.example/kofi-m', show: 'www.github.example/kofi-m', label: '', held: false, decision: null },
+    ]);
+  });
+
+  it('marks what the bank holds already, by another name or another way of writing the address', () => {
+    const bank: Bank = { ...sampleBank(), skills: [{ name: 'Golang', aliases: ['go'], group: 'language', factIds: [] }], person: { ...sampleBank().person, links: [{ label: '', url: 'http://kofi.example/work/', show: '' }] } };
+    const { extras } = cvExtras('x0', kofi, bank);
+    expect(extras?.skills.filter((row) => row.held).map((row) => row.name)).toEqual(['Go']);
+    expect(extras?.links.filter((row) => row.held).map((row) => row.url)).toEqual(['https://kofi.example/work']);
+  });
+
+  it('makes no rows when every skill and link is held, and says so', () => {
+    const cvFile: CvFile = { name: 'cv.txt', text: 'Skills\nFigma\nhttps://code.example/ada-okoro', links: [] };
+    expect(cvExtras('x0', cvFile, sampleBank())).toEqual({ extras: null, allHeld: true });
+    expect(cvExtras('x0', { ...cvFile, text: 'Nothing here' }, sampleBank())).toEqual({ extras: null, allHeld: false });
+    expect(strings.bank.import.cvAllHeld('cv.txt')).toBe('Every skill and web address in cv.txt is already in your bank.');
+  });
+});
+
+describe('what a skills or links card adds (FR-11.5, FR-11.6)', () => {
+  const rows = () => cvExtras('x0', kofi, null).extras as CvExtras;
+
+  it('adds nothing until every row not held is decided; held rows are never counted', () => {
+    const skills = rows().skills.map((row, at) => (at === 0 ? { ...row, held: true } : at === 1 ? row : { ...row, decision: 'drop' as const }));
+    expect(skillsToAdd(skills)).toEqual({ kind: 'undecided', count: 1 });
+    expect(linksToAdd(rows().links)).toEqual({ kind: 'undecided', count: 2 });
+  });
+
+  it('needs a group for each kept skill, and adds a label’s group only after Keep, as the row holds it then (nit 5)', () => {
+    const all = rows().skills.map((row) => ({ ...row, decision: 'drop' as const }));
+    const go = all.map((row, at) => (at === 0 ? { ...row, decision: 'keep' as const } : row));
+    expect(skillsToAdd(go)).toEqual({ kind: 'ok', rows: [{ name: 'Go', group: 'language' }] });
+    expect(skillsToAdd(go.map((row, at) => (at === 0 ? { ...row, group: 'practice' as const } : row)))).toEqual({ kind: 'ok', rows: [{ name: 'Go', group: 'practice' }] });
+    const redis = all.map((row, at) => (at === 3 ? { ...row, decision: 'keep' as const } : row));
+    expect(skillsToAdd(redis)).toEqual({ kind: 'no-group', count: 1 });
+    expect(skillsToAdd(all)).toEqual({ kind: 'none-kept' });
+  });
+
+  it('gives the kept links with the label and shown text the user typed', () => {
+    const links = rows().links.map((row, at) => (at === 0 ? { ...row, decision: 'keep' as const, label: 'Work' } : { ...row, decision: 'drop' as const }));
+    expect(linksToAdd(links)).toEqual({ kind: 'ok', rows: [{ label: 'Work', url: 'https://kofi.example/work', show: 'https://kofi.example/work' }] });
+    expect(linksToAdd(links.map((row) => ({ ...row, decision: 'drop' as const })))).toEqual({ kind: 'none-kept' });
+  });
+
+  it('words every problem a card can show', () => {
+    const im = strings.bank.import;
+    expect(im.cvSkills.left(1)).toBe('1 skill is not decided yet.');
+    expect(im.cvSkills.noGroup(2)).toBe('2 kept skills need a group.');
+    expect(im.cvSkills.add(1)).toBe('Add 1 skill');
+    expect(im.cvLinks.added(2)).toBe('Added 2 links to your details.');
+    expect(im.cvSkipped('cv.txt', 'nothing')).toBe(
+      'No job with dates, skill or web address was found in cv.txt. A job needs its title, employer and dates on one line, or on lines next to each other. Skills need a Skills heading.',
+    );
   });
 });

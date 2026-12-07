@@ -214,3 +214,19 @@ describe('lines that are never a role', () => {
     ]);
   });
 });
+
+describe('skills headings (FR-11.5, part 2a, FRD D31)', () => {
+  const pairs = (text: string) => cvClaims(text, 'cv.txt').map((claim) => claim.subject);
+
+  it('reads no role under Technical Skills, Key Skills or Core Skills, written as a heading or a list item', () => {
+    for (const heading of ['Technical Skills', 'Key skills:', '## Core Skills', '- Technical Skills']) {
+      expect(pairs(`Experience\n${heading}\nFrontend Engineer, Acme · 2019 – 2022`)).toEqual([]);
+    }
+  });
+
+  it('never makes a section of a per-job label, so the jobs after it are still read', () => {
+    for (const label of ['Tech stack', 'Stack:', 'Technologies:', 'Tools', 'Tools and technologies', '- Tools']) {
+      expect(pairs(`Experience\nFrontend Engineer, Acme · 2019 – 2022\n${label}\nProduct Designer at Harbour Maps, 2022 – 2024`)).toHaveLength(2);
+    }
+  });
+});

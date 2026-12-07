@@ -1,0 +1,26 @@
+Kofi Mensah
+Backend developer · Accra, Ghana (UTC+0)
+kofi@mensah.example · https://kofi.example/work · www.github.example/kofi-m · mensah.dev · code.example/kofi
+
+Experience
+
+Backend Developer, Tidewater Labs · Feb 2023 – present
+- Moved the billing jobs from Node.js to Go.
+- Cut the nightly run from 40 to 9 minutes.
+Technologies:
+- Go, PostgreSQL
+
+Support Engineer at Lantern Freight, 2020 – 2023
+- Answered 30 tickets a day.
+Stack: Node.js/Express, Redis
+
+Technical Skills
+
+Languages: Go, TypeScript, SQL.
+Tools & Platforms: Docker, CI/CD, AWS
+Built data pipelines in Python every day for years
+Proficient in Python, etc.
+
+Education
+
+BSc Computer Science, Coastline University, 2016 – 2020

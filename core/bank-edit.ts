@@ -17,9 +17,9 @@
 //   summaries' factIds are cleaned too. A summary left with no facts behind it
 //   is never used on a CV (FRD D24, principle 8).
 
-import { holdsNumber, nameKey, oneLine, ownsTag, readBank, retireGone, takenIds, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type Project, type Role, type RoleKind, type SkillGroup, type Summary } from './bank';
+import { holdsNumber, nameKey, oneLine, ownsTag, readBank, retireGone, takenIds, writeBank, ROLE_KINDS, SKILL_GROUPS, type Bank, type Fact, type Person, type PersonLink, type Project, type Role, type RoleKind, type SkillGroup, type Summary } from './bank';
 import { freshId, slug } from './bank-import';
-import { webAddress } from './web-address';
+import { bareAddress, webAddress } from './web-address';
 import { findNumbers } from './write-ups';
 
 export type EditResult = { kind: 'ok'; bank: Bank; id?: string; count?: number } | { kind: 'invalid'; problem: string; code: EditProblem };
@@ -35,6 +35,7 @@ export type EditProblem =
   | 'group'
   | 'unknown-skill'
   | 'skill-taken'
+  | 'link-taken'
   | 'headline-taken'
   | 'fact-twice'
   | 'not-for-cv'
@@ -118,6 +119,36 @@ export function updatePerson(bank: Bank, person: Person): EditResult {
     links,
   };
   return done(bank, { ...bank, person: clean });
+}
+
+/**
+ * New links added after the person's own, as an import gives them (FR-11.5). Only the new rows are checked, so a value
+ * the bank already holds that a file wrote (FRD D29) never blocks an add. A link whose address the person already
+ * has, or that another new row has, by `bareAddress` (http or https, www. and a trailing slash aside), is refused.
+ */
+export function addPersonLinks(bank: Bank, rows: readonly PersonLink[]): EditResult {
+  const seen = new Set(bank.person.links.flatMap((link) => {
+    const href = webAddress(link.url);
+    return href ? [bareAddress(href)] : [];
+  }));
+  const links: PersonLink[] = [];
+  for (const row of rows) {
+    const url = row.url.trim();
+    if (!url) return fail('empty', 'Each link needs its web address.');
+    const href = webAddress(url);
+    if (!href) return fail('not-a-link', 'Use a full web address that starts with https://.');
+    for (const text of [row.label, row.show]) {
+      const problem = checkText(text, false);
+      if (problem) return problem;
+    }
+    if (url.length > MAX_FIELD_CHARS) return fail('too-long', `This can be ${MAX_FIELD_CHARS} characters at most.`);
+    const key = bareAddress(href);
+    if (seen.has(key)) return fail('link-taken', `${oneLine(row.show) || url} is already in your details.`);
+    seen.add(key);
+    links.push({ label: oneLine(row.label), url, show: oneLine(row.show) });
+  }
+  if (links.length === 0) return fail('empty', 'Keep at least one link to add.');
+  return done(bank, { ...bank, person: { ...bank.person, links: [...bank.person.links, ...links] } });
 }
 
 // ---- Roles and projects ----

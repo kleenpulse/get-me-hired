@@ -1,6 +1,7 @@
-// Import from a CV (FR-11.5, part 1): each role the CV's text gives, with its
+// Import from a CV (FR-11.5). Part 1: each role the CV's text gives, with its
 // dates, as a suggested entry, and the list items right under it as its
-// suggested facts. No AI and nothing is sent: the roles are the ones
+// suggested facts. Part 2a (below `cvEntries`): the skills it lists and the web
+// addresses it holds, as suggested skills and person links. No AI and nothing is sent: the roles are the ones
 // `cvRoles` reads for conflicts (core/claims.ts), so a role the conflict check
 // can't read is no suggestion either. The user keeps, edits or drops each fact
 // (FR-11.6); nothing here reaches the bank.
@@ -23,7 +24,10 @@
 // A fact's words are the file's own: the line, trimmed, with only its list mark
 // taken off, and a continuation line joined to it with one space.
 
-import { cvRoles } from './claims';
+import { nameKey, ownsTag, type Bank, type SkillGroup } from './bank';
+import { addSkill, type EditResult } from './bank-edit';
+import { cvRoles, SKILLS_SECTION } from './claims';
+import { bareAddress, NAMED_HOST, webAddress } from './web-address';
 import { findDateRanges, findNumbers, type SuggestedEntry, type SuggestedFact } from './write-ups';
 
 /** A list item's mark, on the trimmed line: the same test `cvRoles` makes. */
@@ -77,5 +81,210 @@ export function cvEntries(text: string, ref: string): SuggestedEntry[] {
       from: 'cv',
       role: { employer: role.employer, title: role.title },
     };
+  });
+}
+
+// ---- Skills (FR-11.5, part 2a, FRD D31) ----
+//
+// A skill is read from two places, and nowhere else:
+// - A skills section: the lines under a heading `SKILLS_SECTION` names ("Skills", "Technical Skills", "Key Skills",
+//   "Core Skills"), up to the next heading.
+// - A stack label, where roles or skills are read: a line that is only "Tech stack", "Stack", "Technologies", "Tools"
+//   or "Tools and technologies" (a list mark and a trailing colon allowed) starts a run of the list items right after
+//   it, which ends at the first line that is blank, a heading, a line a role was read from, or not a list item; a line
+//   "Stack: React, Go" gives its items at once. These names never start a section (core/claims.ts), since they are
+//   often a line under one job, and a section would end the jobs after it.
+// Each line, list mark off, is "Label: items" when the part before the first colon (with a space or the end after it)
+// is 1 to 3 words with no digit; else the whole line is items. Items split on , ; · | •, never on "/", so "CI/CD"
+// stays whole, and lose a trailing full stop. An item is a skill only with 1 to 4 words, at most 60 characters, and no
+// "://", "www." or "@"; "etc" and "and more" are dropped. Stated limits: "and" never splits ("React and Vue" is one
+// skill), and a short phrase is taken as written ("Proficient in Python", "Python (5 years)"): the user keeps or drops
+// each, and can rename one on the Skills tab. A spoken-languages line under Skills ("Languages: English, French") reads
+// as language skills. The group comes from a label only (by `groupOf`), or is null for the user to pick. In a skills
+// section, a label alone with its colon ("Frameworks:") is a sub-label: no skill, and the group of the lines under it
+// up to a blank line, where their own label names none. A line with no colon is always items, so "Frameworks" written
+// alone is a skill the user drops. Stated: a "Languages" line on its own is a section heading (core/claims.ts), so the
+// lines under it are not read as skills; a "Skill: level" line ("Python: Expert", "SQL: 5 years") gives the level as
+// the skill, since its label is read as a label.
+//
+// A run written as list items under a job ("- Technologies:", then "- React, Next.js") is read both ways: the job's
+// fact run takes its items as facts too (part 1's rule). Both are suggestions and nothing is preselected.
+
+/** A skill a CV lists, with the group its label says, if any, and the line it was read from. */
+export interface SuggestedSkill {
+  name: string;
+  group: SkillGroup | null;
+  quote: string;
+}
+
+/** A stack label: never a section heading, since it is often one job's line. */
+const STACK_LABEL = /^(tech stack|stack|technologies|tools|tools and technologies)$/i;
+const SEPARATOR = /[,;·|•]/;
+const DROPPED = /^(etc|and more)$/i;
+
+/** The group a label names, by its words, first match in this order; else null. */
+export function groupOf(label: string): SkillGroup | null {
+  const text = label.toLowerCase();
+  if (/language/.test(text)) return 'language';
+  if (/framework|librar/.test(text)) return 'framework';
+  if (/tool/.test(text)) return 'tool';
+  if (/platform|cloud|infra|devops/.test(text)) return 'platform';
+  if (/practice|method/.test(text)) return 'practice';
+  return null;
+}
+
+/** "Label: items", when the label is 1 to 3 words with no digit. */
+function labelled(words: string): { label: string; rest: string } | null {
+  const match = /^([^:]+):(?:\s+(.*))?$/.exec(words);
+  if (!match) return null;
+  const label = (match[1] ?? '').trim();
+  const count = label.split(/\s+/).length;
+  if (!label || /\d/.test(label) || count > 3) return null;
+  return { label, rest: (match[2] ?? '').trim() };
+}
+
+function items(text: string): string[] {
+  return text
+    .split(SEPARATOR)
+    .map((item) => item.trim().replace(/\.$/, '').trim())
+    .filter((item) => {
+      if (!item || DROPPED.test(item) || item.length > 60 || /:\/\/|www\.|@/i.test(item)) return false;
+      return item.split(/\s+/).length <= 4;
+    });
+}
+
+/** A heading line's words, as `heading()` in core/claims.ts reads them, with a list mark off too. */
+const sectionName = (trimmed: string) => trimmed.replace(MARK, '').replace(/^#{1,6}\s+/, '').replace(/:$/, '').trim();
+
+/** The skills a CV's text lists, by the rules above, in the CV's order, each name once (case and spacing aside). */
+export function cvSkills(text: string): SuggestedSkill[] {
+  const { lines, roles } = cvRoles(text);
+  const roleLines = new Set(roles.flatMap((role) => role.lines));
+  const found: SuggestedSkill[] = [];
+  const take = (names: string[], group: SkillGroup | null, quote: string) => {
+    for (const name of names) {
+      const key = nameKey(name);
+      const known = found.find((skill) => nameKey(skill.name) === key);
+      // A repeat keeps the first; a group a later label names fills one the first had none of.
+      if (known) {
+        if (known.group === null && group !== null) known.group = group;
+        continue;
+      }
+      found.push({ name, group, quote });
+    }
+  };
+  let inSkills = false;
+  let run: { group: SkillGroup | null } | null = null;
+  // A sub-label in a skills section ("Frameworks", "Cloud:"): the group for the lines under it, up to a blank line.
+  let sub: SkillGroup | null = null;
+  lines.forEach((line, at) => {
+    const trimmed = line.raw.trim();
+    if (line.heading) {
+      inSkills = SKILLS_SECTION.test(sectionName(trimmed));
+      run = null;
+      sub = null;
+      return;
+    }
+    if (!trimmed || roleLines.has(at)) {
+      run = null;
+      sub = null;
+      return;
+    }
+    if (!line.reading && !inSkills) return;
+    const words = trimmed.replace(MARK, '').trim();
+    const name = words.replace(/:$/, '').trim();
+    if (STACK_LABEL.test(name)) {
+      run = { group: groupOf(name) };
+      return;
+    }
+    const label = labelled(words);
+    if (label && STACK_LABEL.test(label.label)) {
+      run = null;
+      take(items(label.rest), groupOf(label.label), line.raw);
+      return;
+    }
+    if (run) {
+      if (line.bullet) {
+        take(items(words), run.group, line.raw);
+        return;
+      }
+      run = null;
+    }
+    if (!inSkills) return;
+    // A label alone, with its colon ("Frameworks:"), is a sub-label, never a skill. A line with no colon is always
+    // items: "DevOps" or "Cloud platforms" one per line are skills, and give no group to the lines after them.
+    if (label && label.rest === '') {
+      sub = groupOf(label.label);
+      return;
+    }
+    if (label) take(items(label.rest), groupOf(label.label) ?? sub, line.raw);
+    else take(items(words), sub, line.raw);
+  });
+  return found;
+}
+
+/** Whether the bank already has this skill, by its name or another name (case and spacing aside). */
+export function skillHeld(bank: Bank, name: string): boolean {
+  return bank.skills.some((skill) => ownsTag(skill, name));
+}
+
+/** Adds each skill with its group, all or nothing: the first refusal comes back and the bank passed in is unchanged. */
+export function addSkills(bank: Bank, rows: readonly { name: string; group: SkillGroup }[]): EditResult {
+  if (rows.length === 0) return { kind: 'invalid', code: 'empty', problem: 'Keep at least one skill to add.' };
+  let result: EditResult = { kind: 'ok', bank };
+  for (const row of rows) {
+    if (result.kind !== 'ok') break;
+    result = addSkill(result.bank, row);
+  }
+  return result.kind === 'ok' ? { kind: 'ok', bank: result.bank, count: rows.length } : result;
+}
+
+// ---- Links (FR-11.5, part 2a, FRD D31) ----
+//
+// A word of the text (split on space, "|", "·" and "•", with brackets, quotes and end punctuation taken off) is an
+// address only when it starts with http://, https:// or www., passes `webAddress` and has a named host. So "Node.js",
+// "Node.js/Express", "ASP.NET/MVC", a bare "ada.dev" or "code.example/ada" and an email are never links (stated: a bare
+// address printed with neither in a text or web-page CV is missed). A Word file's link targets are read too, when they
+// start with http:// or https://; a web page's anchors give only their printed words (stated). One link per
+// `bareAddress`: the text's first, in its order, then the targets the text doesn't print. Every address is suggested,
+// a company's too: the user keeps only their own.
+
+/** A web address a CV holds: `url` as `webAddress` gives it, `show` the word as printed, or '' for a link target only. */
+export interface SuggestedLink {
+  url: string;
+  show: string;
+}
+
+const ADDRESS_START = /^(?:https?:\/\/|www\.)/i;
+
+/** The web addresses in a CV's text and its link targets, by the rules above. */
+export function cvLinks(text: string, targets: readonly string[] = []): SuggestedLink[] {
+  const found: SuggestedLink[] = [];
+  const seen = new Set<string>();
+  const add = (word: string, show: string) => {
+    const href = webAddress(word);
+    if (!href || !NAMED_HOST.test(new URL(href).hostname)) return;
+    const key = bareAddress(href);
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push({ url: href, show });
+  };
+  for (const word of text.split(/[\s|·•]+/)) {
+    const token = word.replace(/^[([<"'“‘]+/, '').replace(/[)\]>"'”’.,;:!?]+$/, '');
+    if (ADDRESS_START.test(token)) add(token, token);
+  }
+  for (const target of targets) {
+    if (/^https?:\/\//i.test(target.trim())) add(target.trim(), '');
+  }
+  return found;
+}
+
+/** Whether the person already has this address among their links, by `bareAddress`. */
+export function linkHeld(bank: Bank, url: string): boolean {
+  const href = webAddress(url);
+  if (!href) return false;
+  return bank.person.links.some((link) => {
+    const held = webAddress(link.url);
+    return held !== null && bareAddress(held) === bareAddress(href);
   });
 }

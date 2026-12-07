@@ -22,6 +22,7 @@ import type { WriteUpFile } from '@/core/write-ups';
 import {
   bankCounts,
   canSettle,
+  cvExtras,
   existingChoices,
   heldHere,
   holdsTyping,
@@ -34,11 +35,13 @@ import {
   tabSwitch,
   targetOf,
   targetProblems,
+  type CvExtras,
   type CvFile,
   type Suggestion,
   type TargetForm,
 } from '../bank-screen';
 import { setLeaveGuard } from '../router';
+import { CvLinksCard, CvSkillsCard } from './BankCvExtras';
 import { EditableEntries, PersonForm, useTyping } from './BankEdit';
 import { PartsPanel } from './BankParts';
 import { SkillsPanel } from './BankSkills';
@@ -60,9 +63,12 @@ export function Bank() {
   const [files, setFiles] = useState<WriteUpFile[]>([]);
   const [cvs, setCvs] = useState<CvFile[]>([]);
   const [pending, setPending] = useState<Suggestion[]>([]);
+  // A CV's skills and links, one entry per CV with any the bank doesn't hold (FR-11.5, part 2a).
+  const [extras, setExtras] = useState<CvExtras[]>([]);
   // The newest cards and bank, for a step that resumes after an await (a file being read).
-  const latest = useRef({ pending, bank });
-  latest.current = { pending, bank };
+  const latest = useRef({ pending, extras, bank });
+  latest.current = { pending, extras, bank };
+  const waiting = pending.length + extras.length;
   const [read, setRead] = useState<ReadState | null>(null);
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   // Lime only for what reached the bank (DESIGN.md, Tints). A skip is plain news.
@@ -73,7 +79,7 @@ export function Bank() {
 
   // Leaving with suggestions not yet added or skipped loses the choices made on them: ask first.
   useEffect(() => {
-    if (pending.length === 0) return;
+    if (waiting === 0) return;
     const stopGuard = setLeaveGuard((origin) => askLeave(im.leave, origin), 'bank');
     const onUnload = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onUnload);
@@ -81,7 +87,7 @@ export function Bank() {
       stopGuard();
       window.removeEventListener('beforeunload', onUnload);
     };
-  }, [pending.length]);
+  }, [waiting]);
 
   const view = useMemo(() => importView(bank, files, cvs), [bank, files, cvs]);
   const conflicts = view.conflicts.filter((conflict) => !settled.has(settledKey(conflict)));
@@ -131,7 +137,7 @@ export function Bank() {
     const now = latest.current;
     // A CV whose jobs are still waiting keeps the text its cards were made from, so the cards and the conflicts read
     // the same words, and its cards keep the choices made on them. The user is told, so an edited copy isn't lost.
-    if (now.pending.some((item) => item.entry.from === 'cv' && item.entry.file === cv.name)) {
+    if (now.pending.some((item) => item.entry.from === 'cv' && item.entry.file === cv.name) || now.extras.some((item) => item.file === cv.name)) {
       setRead({ files: 0, skipped: [im.cvWaiting(cv.name)], overLimit: 0 });
       setStatus(null);
       return;
@@ -139,7 +145,9 @@ export function Bank() {
     setCvs((current) => [...current.filter((known) => known.name !== cv.name), cv]);
     const entries = importView(null, [], [cv]).entries;
     setPending((current) => [...current, ...entries.map((entry) => newSuggestion(`s${nextId.current++}`, entry, now.bank))]);
-    setRead({ files: 1, skipped: [], overLimit: 0 });
+    const found = cvExtras(`x${nextId.current++}`, cv, now.bank);
+    if (found.extras) setExtras((current) => [...current, found.extras as CvExtras]);
+    setRead({ files: 1, skipped: [], overLimit: 0, notes: found.allHeld ? [im.cvAllHeld(cv.name)] : [] });
     setStatus(null);
   };
 
@@ -174,7 +182,7 @@ export function Bank() {
     ),
     import: (
       <div className="flex flex-col gap-gutter">
-        <CvIntro waiting={pending.length > 0} onFile={onCv} />
+        <CvIntro waiting={waiting > 0} onFile={onCv} />
         <ImportIntro others={pending.some((item) => item.entry.from !== 'cv')} onFiles={onFiles} />
         {read && <ReadSummary read={read} waiting={pending.length} />}
         {status && (
@@ -226,7 +234,42 @@ export function Bank() {
             ))}
           </ol>
         )}
-        {read && pending.length === 0 && !status && <p className="px-2 text-ink-2 type-body">{im.allDone}</p>}
+        {extras.length > 0 && (
+          <ol className="flex flex-col gap-gutter">
+            {extras.flatMap((item) => {
+              // A card goes once its rows are added or skipped; the CV's entry goes with its last card.
+              const done = (part: 'skills' | 'links') => (message: string, saved: boolean) => {
+                setExtras((current) =>
+                  current.flatMap((known) => {
+                    if (known.id !== item.id) return [known];
+                    const next = { ...known, [part]: [] };
+                    return [...next.skills, ...next.links].some((row) => !row.held) ? [next] : [];
+                  }),
+                );
+                announce(message, saved);
+              };
+              const change = (part: 'skills' | 'links') => (rows: CvExtras['skills'] | CvExtras['links']) =>
+                setExtras((current) => current.map((known) => (known.id === item.id ? { ...known, [part]: rows } : known)));
+              const cards: ReactNode[] = [];
+              if (item.skills.some((row) => !row.held)) {
+                cards.push(
+                  <li key={`${item.id}-skills`}>
+                    <CvSkillsCard extras={item} onChange={change('skills')} onDone={done('skills')} />
+                  </li>,
+                );
+              }
+              if (item.links.some((row) => !row.held)) {
+                cards.push(
+                  <li key={`${item.id}-links`}>
+                    <CvLinksCard extras={item} onChange={change('links')} onDone={done('links')} />
+                  </li>,
+                );
+              }
+              return cards;
+            })}
+          </ol>
+        )}
+        {read && waiting === 0 && !status && <p className="px-2 text-ink-2 type-body">{im.allDone}</p>}
         {view.untied.length > 0 && <Untied untied={view.untied} />}
       </div>
     ),
@@ -419,13 +462,19 @@ function CvIntro({ waiting, onFile }: { waiting: boolean; onFile: (file: File) =
   );
 }
 
-/** What the last pick read: how many files, and a sentence for each one skipped. */
-type ReadState = { files: number; skipped: string[]; overLimit: number };
+/** What the last pick read: how many files, a sentence for each one skipped, and plain notes on what was read. */
+type ReadState = { files: number; skipped: string[]; overLimit: number; notes?: string[] };
 
 function ReadSummary({ read, waiting }: { read: ReadState; waiting: number }) {
   return (
     <div className="flex flex-col gap-2">
       <Banner icon={FileText}>{im.read(read.files, waiting)}</Banner>
+      {(read.notes ?? []).map((note, index) => (
+        <p key={index} className="flex items-start gap-1.5 px-2 type-small">
+          <Info size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
+          {note}
+        </p>
+      ))}
       {(read.skipped.length > 0 || read.overLimit > 0) && (
         <ul className="flex flex-col gap-1 px-2">
           {read.skipped.map((sentence, index) => (
