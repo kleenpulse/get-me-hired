@@ -18,6 +18,9 @@ export function webAddress(value: string): string | null {
   return url.href;
 }
 
+/** A host whose last part is a name, not a number: "2.2" and "1.5" in a CV are not addresses. */
+export const NAMED_HOST = /\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/;
+
 /** An address with its scheme, `www.` and trailing slash taken off, to compare two ways of writing it. */
 export function bareAddress(href: string): string {
   return href

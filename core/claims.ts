@@ -119,7 +119,14 @@ export function writeUpClaims(file: WriteUpFile): Claim[] {
   return claims;
 }
 
-const SKIP_SECTION = /^(education|schools?|degrees?|qualifications|certifications?|courses|awards?|honou?rs|projects?|publications|skills|languages|interests|volunteering|references)$/i;
+const SKIP_SECTION =
+  /^(education|schools?|degrees?|qualifications|certifications?|courses|awards?|honou?rs|projects?|publications|skills|technical skills|key skills|core skills|languages|interests|volunteering|references)$/i;
+/**
+ * The headings of a skills section, which `cvSkills` (core/cv-import.ts) reads. Only names that are never a line under
+ * one job: "Tools" or "Technologies" under a job would end the experience section for every job after it, so those are
+ * read by cvSkills alone and never start a section here.
+ */
+export const SKILLS_SECTION = /^(skills|technical skills|key skills|core skills)$/i;
 const ROLE_SECTION = /^(experience|work( experience| history)?|employment( history)?|career|jobs|professional experience)$/i;
 const TITLE_WORD =
   /\b(engineer|developer|designer|programmer|manager|lead|intern|consultant|contractor|analyst|architect|scientist|researcher|founder|co-founder|director|head|officer|specialist|writer|editor|administrator|technician|cto|ceo|cfo|coo|vp)\b/i;

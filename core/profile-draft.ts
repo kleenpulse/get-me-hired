@@ -22,7 +22,7 @@
 //     nothing is stored before "Save profile" (FR-3.2, AC-3.2).
 
 import type { ZodType } from 'zod';
-import { bareAddress, webAddress } from './web-address';
+import { bareAddress, NAMED_HOST, webAddress } from './web-address';
 import { knownPromptBound, type CallBound } from './budget';
 import type { DocumentText } from './docx';
 import { MAX_LINK_URL, MAX_LINK_WORDS, MAX_LINKED, type PageDocument } from './page-text';
@@ -118,9 +118,6 @@ export function holdsPhrase(plainHaystack: string, phrase: string): boolean {
 
 // Kept in web-address.ts, so code that only checks a link doesn't load the drafting code.
 export { bareAddress, webAddress } from './web-address';
-
-/** A host whose last part is a name, not a number: "2.2" and "1.5" in a CV are not addresses. */
-const NAMED_HOST = /\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/;
 
 /**
  * Every web address the document holds, keyed by `bareAddress`: its links, then
