@@ -19,7 +19,7 @@ export interface CheckboxProps extends Native {
   top?: boolean;
 }
 
-export function Checkbox({ checked, onChange, top = false, ...rest }: CheckboxProps) {
+export function Checkbox({ checked, onChange, onKeyDown, top = false, ...rest }: CheckboxProps) {
   return (
     <span className={cx('relative grid size-5 shrink-0 place-items-center', top && 'mt-0.5')}>
       <input
@@ -27,6 +27,12 @@ export function Checkbox({ checked, onChange, top = false, ...rest }: CheckboxPr
         type="checkbox"
         checked={checked}
         onChange={onChange}
+        // Chrome submits the form on Enter in a checkbox and leaves the box as it was. Enter does nothing here, inside
+        // a form or not; Space ticks it.
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.preventDefault();
+          onKeyDown?.(event);
+        }}
         className="absolute inset-0 m-0 size-full cursor-pointer appearance-none rounded-[5px] forced-colors:appearance-auto"
       />
       <svg viewBox="0 0 20 20" aria-hidden className={cx('pointer-events-none size-5 forced-colors:hidden', checked ? 'text-inverse' : 'text-ink-2')}>
