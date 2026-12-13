@@ -40,9 +40,20 @@
 // ("Acme, Lisbon") is left out. Lines under a heading such as Education,
 // Projects or Awards give no claim, since a degree or a project written the
 // same way is not a role. Before any heading, lines are read. A list item whose
-// words are such a section name ("- Education", as a Word file's numbered or
-// bulleted heading reads) counts as that heading, so "- Projects" written as an
-// item under a job also starts a section: a stated limit, on the safe side.
+// words are such a section name ("- Education", "2. Education", as a Word file's
+// numbered or bulleted heading reads) counts as that heading, so "- Projects"
+// written as an item under a job also starts a section: a stated limit, on the
+// safe side.
+//
+// A list item is a line that starts with "-", "*", "•" or "+", or with a number
+// of 1 to 3 digits and "." or ")", then white space (`LIST_MARK`); so "2024.
+// Moved", "1.5 years" and "10.000 users" are not. A list item with no range is
+// never read as the role a dates line belongs to, and never blocks a pairing.
+// One with its range on its line is read like any line, its mark taken off
+// ("1. Engineer at Acme, 2020 – 2022" gives the title Engineer). So a job line
+// written as a list item with its dates on the next line ("1. Engineer at Acme"
+// over "2020 – 2022") gives no claim: a stated limit, since a numbered fact
+// ("1. Worked with the head doctor, Ward 5") can read as a title and employer.
 //
 // A claim's quote is the sentence or line(s) exactly as the source has them.
 // Months are months only when written as months ("Aug 2024" is 2024-08); a year
@@ -144,7 +155,7 @@ const HOLDS_DATE = /\b(?:19|20)\d{2}\b|\bpresent\b|\bnow\b/i;
 
 /** The title and employer in a CV line's words, by the rule at the top of this file, or null. */
 export function titleAndEmployer(words: string, needsTitleWord = false): { title: string; employer: string } | null {
-  const head = words.replace(/^[-*•]\s+/, '').replace(/[\s,·|(–—-]+$/, '').replace(/^[\s,·|)–—-]+/, '').trim();
+  const head = words.replace(LIST_MARK, '').replace(/[\s,·|(–—-]+$/, '').replace(/^[\s,·|)–—-]+/, '').trim();
   if (findDateRanges(head).length > 0) return null;
   let title = '';
   let employer = '';
@@ -192,7 +203,7 @@ export interface CvLine {
   section: number;
   /** A section name: a heading line, or a list item whose words are one ("- Education"). */
   heading: boolean;
-  /** A list item: "-", "*", "•" or "+" and a space. */
+  /** A list item: a line `LIST_MARK` matches ("-", "*", "•", "+", "1." or "1)", then white space). */
   bullet: boolean;
   range: SuggestedDates | null;
   /** The words on a line with a range, besides the range: before it, or after it when nothing comes before. */
@@ -222,7 +233,13 @@ export interface CvRole {
   quote: string;
 }
 
-const BULLET = /^[-*•+]\s/;
+/**
+ * A list item's mark, on the trimmed line: "-", "*", "•" or "+", or a number of 1 to 3 digits with "." or ")", then
+ * white space. So "2024. Moved", "1.5 years" and "10.000 users" are not list items.
+ */
+export const LIST_MARK = /^(?:[-*•+]|\d{1,3}[.)])\s+/;
+/** A numbered list item's mark: "1." or "1)". */
+export const NUMBER_MARK = /^\d{1,3}[.)]\s+/;
 
 /** A CV's lines, and the roles read from them by the rule at the top of this file, in the order of their dates lines. */
 export function cvRoles(text: string): { lines: CvLine[]; roles: CvRole[] } {
@@ -232,9 +249,9 @@ export function cvRoles(text: string): { lines: CvLine[]; roles: CvRole[] } {
   for (const raw of text.split(/\n/)) {
     const line = raw.replace(/\r$/, '');
     const trimmed = line.trim();
-    const bullet = BULLET.test(trimmed);
+    const bullet = LIST_MARK.test(trimmed);
     // A list item whose words are a section name is that heading: a Word file may number or bullet its headings.
-    const name = trimmed ? (heading(trimmed) ?? (bullet ? heading(trimmed.replace(BULLET, '').trim()) : null)) : null;
+    const name = trimmed ? (heading(trimmed) ?? (bullet ? heading(trimmed.replace(LIST_MARK, '').trim()) : null)) : null;
     if (name) {
       reading = !SKIP_SECTION.test(name);
       section += 1;
@@ -251,7 +268,7 @@ export function cvRoles(text: string): { lines: CvLine[]; roles: CvRole[] } {
       const after = trimmed.slice(at + range.text.length).replace(/^[\s,·|)–—-]+/, '').trim();
       words = before || after;
     }
-    // A bullet is never a role line: it is neither read as one nor blocks a pairing.
+    // A list item with no range is never a role's neighbour: it is neither read as one nor blocks a pairing.
     const named = ranges.length === 0 && trimmed && !bullet ? titleAndEmployer(trimmed, true) : null;
     const plain = ranges.length === 0 && trimmed !== '' && !bullet && !named;
     lines.push({ raw: line, reading, section, heading: false, bullet, range, words, named, plain });

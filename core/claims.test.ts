@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyBank, writeBank } from './bank';
 import { findConflicts, pickedDates } from './bank-conflicts';
 import { acceptSuggestion } from './bank-import';
-import { cvClaims, titleAndEmployer, writeUpClaims } from './claims';
+import { cvClaims, cvRoles, titleAndEmployer, writeUpClaims } from './claims';
 import { importWriteUps } from './write-ups';
 
 const folder = new URL('../fixtures/write-ups/', import.meta.url);
@@ -228,5 +228,48 @@ describe('skills headings (FR-11.5, part 2a, FRD D31)', () => {
     for (const label of ['Tech stack', 'Stack:', 'Technologies:', 'Tools', 'Tools and technologies', '- Tools']) {
       expect(pairs(`Experience\nFrontend Engineer, Acme · 2019 – 2022\n${label}\nProduct Designer at Harbour Maps, 2022 – 2024`)).toHaveLength(2);
     }
+  });
+});
+
+describe('numbered lines in a CV (FRD D30)', () => {
+  const claims = (text: string) => cvClaims(text, 'cv.txt').map((claim) => [claim.subject, claim.value]);
+  const line = (text: string) => cvRoles(text).lines[0];
+
+  it('reads a numbered section name as that heading', () => {
+    for (const heading of ['1. Experience', '2) Education', '3. Skills', '10. Projects']) expect(line(heading)?.heading).toBe(true);
+    // Under a numbered Education heading, a line written like a job is no role.
+    expect(claims('Engineer at Acme, 2020 – 2022\n2. Education\nResearch Assistant at Lakeside University, 2016 – 2018')).toEqual([
+      [{ kind: 'role', employer: 'Acme', title: 'Engineer' }, { field: 'dates', start: '2020', end: '2022' }],
+    ]);
+  });
+
+  it('lets a numbered item through a pairing, as a bullet, since neither can be a role', () => {
+    expect(claims('Engineer at Acme\n2020 – 2022\n1. Built X.')).toEqual([
+      [{ kind: 'role', employer: 'Acme', title: 'Engineer' }, { field: 'dates', start: '2020', end: '2022' }],
+    ]);
+  });
+
+  it('stated limit: a numbered job line with no dates on it is never a role neighbour, so its role is lost', () => {
+    expect(claims('1. Engineer at Acme\n2020 – 2022\n2. Designer at Globex\n2019 – 2020')).toEqual([]);
+    expect(claims('- Engineer at Acme\n2020 – 2022\n- Designer at Globex\n2019 – 2020')).toEqual([]);
+  });
+
+  it('takes the list mark off a job line with its dates: a number, or "+"', () => {
+    for (const text of ['1. Engineer at Acme, 2020 – 2022', '2) Engineer at Acme, 2020 – 2022', '+ Engineer at Acme, 2020 – 2022', '- Engineer at Acme, 2020 – 2022']) {
+      expect(claims(text)).toEqual([[{ kind: 'role', employer: 'Acme', title: 'Engineer' }, { field: 'dates', start: '2020', end: '2022' }]]);
+    }
+    expect(titleAndEmployer('+ Engineer at Acme')).toEqual({ title: 'Engineer', employer: 'Acme' });
+  });
+
+  it('never reads a year, a decimal or a thousands dot as a list mark', () => {
+    for (const text of ['2024. Moved to Lisbon.', '1.5 years in Go', '10.000 users served']) {
+      expect(line(text)).toMatchObject({ bullet: false, plain: true });
+    }
+    // Being plain, such a line still blocks a pairing.
+    expect(claims('Engineer at Acme\n2020 – 2022\n1.5 years in Go')).toEqual([]);
+  });
+
+  it('reads a lone "3." as plain, as a lone "-" (cvEntries passes over both)', () => {
+    for (const text of ['3.', '-']) expect(line(text)).toMatchObject({ bullet: false, plain: true });
   });
 });

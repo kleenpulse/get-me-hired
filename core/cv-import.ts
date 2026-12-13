@@ -6,32 +6,41 @@
 // can't read is no suggestion either. The user keeps, edits or drops each fact
 // (FR-11.6); nothing here reaches the bank.
 //
-// A role's facts are one unbroken run of list items ("-", "*", "•" or "+" and a
-// space, at any indent; a sub-item is an item of its own) right after the
-// role's own lines. Blank lines are passed over, and a line indented by 2
-// spaces or more goes on with the item above it. The first other line closes
-// the role and nothing after it is taken: a plain line, a heading, a line
-// another role was read from, or a line that is not a list item and holds dates
-// or reads as a title and employer, indented or not. So a job the code can't
-// read ("Barista, Cafe Uno · 2018 – 2019") never gives its items to the role
-// above it. Stated limits: a role with a plain line between its own lines and
-// its list ("Lisbon, Portugal", a one-line description) gives no facts; when
-// jobs are themselves list items, a job the code can't read is taken, with its
-// items, as facts of the role above; and numbered items in a text or web-page
-// CV ("1. Rebuilt…") are not list items, so such a role gives no facts (a Word
-// file's numbered list is marked as a list).
+// A role's facts are one unbroken run of list items ("-", "*", "•" or "+", or a
+// number of 1 to 3 digits with "." or ")", then white space: `LIST_MARK` in
+// core/claims.ts; at any indent; a sub-item is an item of its own) right after
+// the role's own lines. Blank lines and lone marks ("-", "3.") are passed over,
+// and a line indented by 2 spaces or more goes on with the item above it. The
+// first other line closes the role and nothing after it is taken: a plain line,
+// a heading, a line another role was read from, or a line that is not a list
+// item and holds dates or reads as a title and employer, indented or not. So a
+// job the code can't read ("Barista, Cafe Uno · 2018 – 2019") never gives its
+// items to the role above it. A numbered item closes the role too, as the same
+// line without its number would, when it holds dates or its words read as a
+// title and employer; and so does a numbered item after "-", "*", "•" or "+"
+// items at their indent or less, since it starts a new list: in "numbered jobs,
+// bulleted facts", "2. Barista, Cafe Uno" is the next job. Stated costs: a
+// numbered fact with dates in it ("2. Ran the 2020 – 2021 migration.") ends the
+// run there, as does a numbered fact that reads as "… engineer at Acme", or a
+// numbered list after a bulleted one at the same indent. Stated limits: a role
+// with a plain line between its own lines and its list ("Lisbon, Portugal", a
+// one-line description) gives no facts; when jobs are themselves list items, a
+// job the code can't read is taken as facts of the role above: a bulleted one
+// with its items ("- Barista, Cafe Uno · 2018 – 2019"), and a numbered one in a
+// numbered run, with its dates on the next line, as one fact ("2. Barista, Cafe
+// Uno"; the dates line then closes the role); an indented line that starts
+// with a number and "." ("  12. Then led it.") is a sub-item, not a
+// continuation; and a numbered job line with its dates on the next line is no
+// role (core/claims.ts).
 //
 // A fact's words are the file's own: the line, trimmed, with only its list mark
 // taken off, and a continuation line joined to it with one space.
 
 import { nameKey, ownsTag, type Bank, type SkillGroup } from './bank';
 import { addSkill, type EditResult } from './bank-edit';
-import { cvRoles, SKILLS_SECTION } from './claims';
+import { cvRoles, LIST_MARK, NUMBER_MARK, SKILLS_SECTION, titleAndEmployer } from './claims';
 import { bareAddress, NAMED_HOST, webAddress } from './web-address';
 import { findDateRanges, findNumbers, type SuggestedEntry, type SuggestedFact } from './write-ups';
-
-/** A list item's mark, on the trimmed line: the same test `cvRoles` makes. */
-const MARK = /^[-*•+]\s+/;
 
 /** The roles in a CV's text as suggested entries, in the CV's order. `ref` names the file. */
 export function cvEntries(text: string, ref: string): SuggestedEntry[] {
@@ -42,19 +51,36 @@ export function cvEntries(text: string, ref: string): SuggestedEntry[] {
     const section = lines[last]?.section;
     const texts: string[] = [];
     let open: string | null = null;
+    // This role's first list item: its indent, and whether its mark is a number.
+    let first: { indent: number; numbered: boolean } | null = null;
     for (let at = last + 1; at < lines.length; at++) {
       const line = lines[at];
       if (!line || line.section !== section || line.heading || taken.has(at)) break;
       // A line that is only a mark (an empty list item, as a web page's empty <li> reads) is passed over as blank.
-      if (/^[-*•+]?$/.test(line.raw.trim())) {
+      if (/^(?:[-*•+]|\d{1,3}[.)])?$/.test(line.raw.trim())) {
         if (open !== null) texts.push(open);
         open = null;
         continue;
       }
       // A list item at any indent is its own item, a sub-item included.
       if (line.bullet) {
+        const trimmed = line.raw.trim();
+        const numbered = NUMBER_MARK.test(trimmed);
+        const indent = line.raw.length - line.raw.trimStart().length;
+        // A numbered item that could be a job closes the role, as the same line without its number does: one that
+        // holds dates, or whose words read as a title and employer. So does a number after "-", "*", "•" or "+" items,
+        // at their indent or less: a new list, as a job the code can't read starts in "numbered jobs, bulleted facts".
+        if (
+          numbered &&
+          (findDateRanges(line.raw).length > 0 ||
+            titleAndEmployer(trimmed, true) !== null ||
+            (first !== null && !first.numbered && indent <= first.indent))
+        ) {
+          break;
+        }
+        first ??= { indent, numbered };
         if (open !== null) texts.push(open);
-        open = line.raw.trim().replace(MARK, '');
+        open = trimmed.replace(LIST_MARK, '');
         continue;
       }
       // A line that could be a job closes the role, indented or not: one that holds dates, or one that reads as a
@@ -154,7 +180,7 @@ function items(text: string): string[] {
 }
 
 /** A heading line's words, as `heading()` in core/claims.ts reads them, with a list mark off too. */
-const sectionName = (trimmed: string) => trimmed.replace(MARK, '').replace(/^#{1,6}\s+/, '').replace(/:$/, '').trim();
+const sectionName = (trimmed: string) => trimmed.replace(LIST_MARK, '').replace(/^#{1,6}\s+/, '').replace(/:$/, '').trim();
 
 /** The skills a CV's text lists, by the rules above, in the CV's order, each name once (case and spacing aside). */
 export function cvSkills(text: string): SuggestedSkill[] {
@@ -191,7 +217,7 @@ export function cvSkills(text: string): SuggestedSkill[] {
       return;
     }
     if (!line.reading && !inSkills) return;
-    const words = trimmed.replace(MARK, '').trim();
+    const words = trimmed.replace(LIST_MARK, '').trim();
     const name = words.replace(/:$/, '').trim();
     if (STACK_LABEL.test(name)) {
       run = { group: groupOf(name) };
