@@ -65,8 +65,60 @@ describe('a CV as suggested roles (FR-11.5, AC-11.5)', () => {
     expect(facts('Frontend Engineer, Acme · Aug 2024 – Mar 2025\n- One.\n•\n- Two.')).toEqual([['Frontend Engineer, Acme', ['One.', 'Two.']]]);
   });
 
-  it('stated limit: numbered items in a text CV are not list items', () => {
-    expect(facts('Engineer at Acme, 2020 – 2022\n1. One.\n2. Two.')).toEqual([['Engineer, Acme', []]]);
+  it('takes numbered items as list items: "1." or "1)", mixed with bullets, the number never in the fact', () => {
+    expect(facts('Engineer at Acme, 2020 – 2022\n1. One.\n2) Two.')).toEqual([['Engineer, Acme', ['One.', 'Two.']]]);
+    expect(facts('Engineer at Acme, 2020 – 2022\n1. One.\n- Two.\n10. Three.')).toEqual([['Engineer, Acme', ['One.', 'Two.', 'Three.']]]);
+    const [entry] = cvEntries('Engineer at Acme, 2020 – 2022\n1. Cut load time by 40%.', 'cv.txt');
+    expect(entry?.facts.map((fact) => fact.text)).toEqual(['Cut load time by 40%.']);
+    expect(entry?.facts[0]?.numbers.map((number) => number.value)).toEqual(['40']);
+  });
+
+  it('passes over a lone "3." as it does a lone "-"', () => {
+    expect(facts('Engineer at Acme, 2020 – 2022\n1. One.\n3.\n2. Two.')).toEqual([['Engineer, Acme', ['One.', 'Two.']]]);
+    expect(facts('Engineer at Acme, 2020 – 2022\n- One.\n-\n- Two.')).toEqual([['Engineer, Acme', ['One.', 'Two.']]]);
+  });
+
+  it('never gives a numbered job to the role above it: a number line with dates closes the role', () => {
+    expect(facts('Engineer at Acme, 2020 – 2022\n- Built X.\n2. Barista, Cafe Uno · 2018 – 2019\n- Pulled shots.')).toEqual([
+      ['Engineer, Acme', ['Built X.']],
+    ]);
+  });
+
+  it('never gives a numbered job to the role above it: a number after bullets, at their indent, starts a new list', () => {
+    // A job the code can't read, with no dates on its line.
+    expect(facts('Engineer at Acme, 2020 – 2022\n- Built X.\n2. Barista, Cafe Uno\n2018 – 2019\n- Pulled shots.')).toEqual([
+      ['Engineer, Acme', ['Built X.']],
+    ]);
+  });
+
+  it('never gives a numbered job to the role above it: a number line that reads as a title and employer closes the role', () => {
+    expect(facts('Engineer at Acme, 2020 – 2022\n- Built X.\n1. Senior Engineer at Globex\n2018 – 2019\n- Two.')).toEqual([
+      ['Engineer, Acme', ['Built X.']],
+    ]);
+    expect(facts('Engineer at Acme, 2020 – 2022\n1. One.\n2. Senior Engineer at Globex\n3. Three.')).toEqual([['Engineer, Acme', ['One.']]]);
+  });
+
+  it('stated cost: a numbered fact with dates in it ends the run there', () => {
+    expect(facts('Engineer at Acme, 2020 – 2022\n1. One.\n2. Ran the 2020 – 2021 migration.\n3. Three.')).toEqual([['Engineer, Acme', ['One.']]]);
+    // A bullet with dates stays a fact, as before.
+    expect(facts('Engineer at Acme, 2020 – 2022\n- One.\n- Ran the 2020 – 2021 migration.\n- Three.')).toEqual([
+      ['Engineer, Acme', ['One.', 'Ran the 2020 – 2021 migration.', 'Three.']],
+    ]);
+  });
+
+  it('stated limit: in a numbered run, a job the code cannot read and with no dates on its line is taken as a fact', () => {
+    expect(facts('Engineer at Acme, 2020 – 2022\n1. One.\n2. Barista, Cafe Uno\n2018 – 2019')).toEqual([['Engineer, Acme', ['One.', 'Barista, Cafe Uno']]]);
+  });
+
+  it('joins bullets under numbers, and numbers indented under bullets, to the run', () => {
+    expect(facts('Engineer at Acme, 2020 – 2022\n1. One.\n   - Sub.\n2. Two.')).toEqual([['Engineer, Acme', ['One.', 'Sub.', 'Two.']]]);
+    expect(facts('Engineer at Acme, 2020 – 2022\n- One.\n   1. Sub.\n- Two.')).toEqual([['Engineer, Acme', ['One.', 'Sub.', 'Two.']]]);
+  });
+
+  it('stated limit: an indented line that starts with a number and a full stop is a sub-item, not a continuation', () => {
+    const [entry] = cvEntries('Engineer at Acme, 2020 – 2022\n- Grew the team from 3 to\n  12. Then led it.', 'cv.txt');
+    expect(entry?.facts.map((fact) => fact.text)).toEqual(['Grew the team from 3 to', 'Then led it.']);
+    expect(entry?.facts.map((fact) => fact.numbers.map((number) => number.value))).toEqual([['3'], []]);
   });
 
   it('takes only the first unbroken run of list items', () => {
@@ -263,6 +315,12 @@ describe('a CV’s skills (FR-11.5, part 2a)', () => {
       ['go', 'language'],
       ['Rust', 'language'],
     ]);
+  });
+
+  it('reads numbered lines in a skills section, under a numbered heading and in a stack run, with the number off', () => {
+    expect(cvSkills('Skills\n1. React, Go\n2) TypeScript').map((skill) => skill.name)).toEqual(['React', 'Go', 'TypeScript']);
+    expect(cvSkills('Experience\nEngineer at Acme, 2020 – 2022\n3. Skills\n- React').map((skill) => skill.name)).toEqual(['React']);
+    expect(cvSkills('Engineer at Acme, 2020 – 2022\nTechnologies:\n1. React\n2. Go').map((skill) => skill.name)).toEqual(['React', 'Go']);
   });
 
   it('reads nothing before a heading or under another heading', () => {
