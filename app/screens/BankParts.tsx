@@ -10,7 +10,7 @@
 // tab changed since is refused, never a different row changed.
 
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { INPUT, TextField } from '@/components/fields';
 import { Button, Card, cx, IconButton, IconTile } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
@@ -89,8 +89,17 @@ function CheckFirst({ lines }: { lines: readonly string[] }) {
 }
 
 /**
+ * Chrome submits a form on Enter in a checkbox, and leaves the box as it was. A fact box in the summary form would
+ * then save and close the form: Enter on a checkbox does nothing here, as it did before the form, and Space ticks it.
+ */
+function checkboxEnter(event: KeyboardEvent<HTMLFormElement>) {
+  if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'checkbox') event.preventDefault();
+}
+
+/**
  * A form's frame: its title takes the focus when it opens, Cancel asks before dropping typed words. Its title is an
- * h3 under a section's h2, and an h4 under one of the voice's h3 parts.
+ * h3 under a section's h2, and an h4 under one of the voice's h3 parts. Enter in a one-line field saves, as Save
+ * does: the submit is the one path for Enter and the click alike, and a disabled Save stops Enter too.
  */
 function FormCard({ title, level = 'h3', dirty, busy, reason, onSave, onCancel, children }: { title: string; level?: 'h3' | 'h4'; dirty: boolean; busy: boolean; reason: ReactNode; onSave: () => void; onCancel: () => void; children: ReactNode }) {
   const id = useId();
@@ -102,23 +111,33 @@ function FormCard({ title, level = 'h3', dirty, busy, reason, onSave, onCancel, 
       <Title id={`${id}-title`} tabIndex={-1} className="type-card-title">
         {title}
       </Title>
-      {children}
-      {reason}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={busy} onClick={onSave}>
-          {w.save}
-        </Button>
-        <Button
-          onClick={async (event) => {
-            // Read before the ask: the event's target is gone once the handler has awaited.
-            const origin = event.currentTarget;
-            if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
-            onCancel();
-          }}
-        >
-          {w.cancel}
-        </Button>
-      </div>
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave();
+        }}
+        onKeyDown={checkboxEnter}
+        className="flex flex-col gap-4"
+      >
+        {children}
+        {reason}
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" disabled={busy}>
+            {w.save}
+          </Button>
+          <Button
+            onClick={async (event) => {
+              // Read before the ask: the event's target is gone once the handler has awaited.
+              const origin = event.currentTarget;
+              if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
+              onCancel();
+            }}
+          >
+            {w.cancel}
+          </Button>
+        </div>
+      </form>
     </Card>
   );
 }
