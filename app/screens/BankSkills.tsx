@@ -39,7 +39,16 @@ function NewSkill({ onAdded }: { onAdded: (name: string, applicationsChanged: nu
       <h2 id={`${id}-title`} className="type-card-title">
         {s.addTitle}
       </h2>
-      <div className="flex flex-wrap items-end gap-2">
+      {/* A form, so Enter in the name field adds. The submit is the one path for Enter and the click alike; a
+          disabled Add button stops Enter too. The group Select's trigger is type="button", so it never submits. */}
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (name.trim()) void add();
+        }}
+        className="flex flex-wrap items-end gap-2"
+      >
         <TextField label={w.newSkill} value={name} onChange={setName} className="min-w-0 flex-1 basis-48" />
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${id}-group`} className="type-body-strong">
@@ -47,10 +56,10 @@ function NewSkill({ onAdded }: { onAdded: (name: string, applicationsChanged: nu
           </label>
           <Select<SkillGroup> id={`${id}-group`} label={w.group} value={group} options={SKILL_GROUPS.map((value) => ({ value, label: w.groups[value] }))} onChange={setGroup} className="w-40" />
         </div>
-        <Button icon={Plus} variant="primary" disabled={busy || !name.trim()} onClick={() => void add()}>
+        <Button type="submit" icon={Plus} variant="primary" disabled={busy || !name.trim()}>
           {w.addSkill}
         </Button>
-      </div>
+      </form>
       {reason}
     </Card>
   );
