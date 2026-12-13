@@ -148,9 +148,9 @@ export async function askThenAct(
 }
 
 /**
- * A decided dialog's last resort: closes it `ms` later if its shrink never ended, but only while request `id`
- * is still the one open. An ask again opens a new request the moment the old one closes, and a timer left from
- * the old one must never close it (that would answer the new ask no). Returns the cancel, for a normal close.
+ * A decided dialog's last resort: takes away its shrinking ghost `ms` later if the shrink never ended, but only
+ * while request `id`'s ghost is still the one shown. A newer request's ghost (an ask again, decided at once) must
+ * never be taken away by a timer left from the old one. Returns the cancel, for when the ghost goes on its own.
  */
 export function fallbackClose(id: number, openId: () => number | null, close: () => void, ms: number): () => void {
   const timer = setTimeout(() => {
