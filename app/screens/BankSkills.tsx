@@ -162,10 +162,18 @@ function SkillCard({
       </div>
 
       {renaming ? (
-        <div className="flex flex-col gap-2 rounded-tile bg-background p-3">
+        // A form, so Enter in the field saves, as Save does. The submit is the one path for Enter and the click alike.
+        <form
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void rename();
+          }}
+          className="flex flex-col gap-2 rounded-tile bg-background p-3"
+        >
           <TextField label={s.newName} value={newName} onChange={setNewName} help={s.renameHelp} />
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" disabled={busy} onClick={() => void rename()}>
+            <Button type="submit" variant="primary" disabled={busy}>
               {w.save}
             </Button>
             <Button
@@ -177,7 +185,7 @@ function SkillCard({
               {w.cancel}
             </Button>
           </div>
-        </div>
+        </form>
       ) : null}
 
       <fieldset id={`${id}-aliases`} className="flex flex-col gap-2">
