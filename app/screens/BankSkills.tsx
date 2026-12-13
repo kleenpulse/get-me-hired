@@ -5,7 +5,7 @@
 // facts, not skills (FRD D24).
 
 import { CircleDashed, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Button, Card, Eyebrow, IconButton } from '@/components/ui';
@@ -21,13 +21,14 @@ const s = strings.bank.skills;
 
 type Notice = (text: string | null) => void;
 
-function NewSkill({ onAdded }: { onAdded: (name: string, applicationsChanged: number) => void }) {
+function NewSkill({ onAdding, onAdded }: { onAdding: () => void; onAdded: (name: string, applicationsChanged: number) => void }) {
   const id = useId();
   const { run, busy, reason } = useEdit();
   const [name, setName] = useState('');
   const [group, setGroup] = useState<SkillGroup>('tool');
   useLeaveGuard(name.trim() !== '');
   const add = async () => {
+    onAdding();
     const result = await run((current) => addSkill(current, { name, group }));
     if (result?.kind === 'ok') {
       onAdded(name.trim().replace(/\s+/g, ' '), (result as { applicationsChanged?: number }).applicationsChanged ?? 0);
@@ -70,17 +71,21 @@ function SkillCard({
   skill,
   applicationsNaming,
   notice,
-  focusOnMount,
-  onMoved,
+  focusAsk,
+  askFocus,
+  onFocused,
 }: {
   bank: FactBank;
   skill: Skill;
   applicationsNaming: (name: string) => Promise<number>;
   /** The panel's status line: it outlives this card, which goes on a rename or a delete. */
   notice: Notice;
-  focusOnMount: boolean;
-  /** The card is keyed by name and sits in its group's section: after a rename or a group change it is a new card. */
-  onMoved: (name: string) => void;
+  /** The panel's focus request for this card, 0 when there is none: a new number is a new request. */
+  focusAsk: number;
+  /** Ask for the focus on the card of this name: after a rename or a group change it is a new card, keyed by name. */
+  askFocus: (name: string) => void;
+  /** Called once the request is used, so it never moves the focus again. */
+  onFocused: (ask: number) => void;
 }) {
   const id = useId();
   const { run, busy, reason, refuse } = useEdit();
@@ -88,8 +93,10 @@ function SkillCard({
   const shownBank = useRef(bank);
   shownBank.current = bank;
   useEffect(() => {
-    if (focusOnMount) document.getElementById(`${id}-name`)?.focus();
-  }, [focusOnMount, id]);
+    if (!focusAsk) return;
+    document.getElementById(`${id}-name`)?.focus();
+    onFocused(focusAsk);
+  }, [focusAsk, id, onFocused]);
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState(skill.name);
   const [alias, setAlias] = useState('');
@@ -105,8 +112,9 @@ function SkillCard({
     if (result?.kind === 'ok') {
       after(result);
       setRenaming(false);
-      // The card is keyed by name, so the renamed skill is a new card: it takes the focus.
-      onMoved(newName.trim().replace(/\s+/g, ' '));
+      // The card is keyed by name, so the renamed skill is a new card: it takes the focus. The same name is the same
+      // card, and a new request still puts the focus on its name, since the form that held it is gone.
+      askFocus(newName.trim().replace(/\s+/g, ' '));
     }
   };
   const addOne = async () => {
@@ -126,7 +134,7 @@ function SkillCard({
     if (result?.kind !== 'ok' || group === skill.group) return;
     notice(s.movedTo(skill.name, w.groups[group]));
     // The card moves to its new group's section: there it takes the focus, so the keyboard doesn't lose its place.
-    onMoved(skill.name);
+    askFocus(skill.name);
   };
   const remove = async (origin: Element) => {
     const name = skill.name;
@@ -171,7 +179,9 @@ function SkillCard({
           }}
           className="flex flex-col gap-2 rounded-tile bg-background p-3"
         >
-          <TextField label={s.newName} value={newName} onChange={setNewName} help={s.renameHelp} />
+          {/* The form opens only on the user's Rename, which leaves the page as the form takes its place: the field
+              takes the focus, where typing starts. */}
+          <TextField label={s.newName} value={newName} onChange={setNewName} help={s.renameHelp} autoFocus />
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="primary" disabled={busy}>
               {w.save}
@@ -180,6 +190,9 @@ function SkillCard({
               onClick={() => {
                 setRenaming(false);
                 setNewName(skill.name);
+                // Cancel leaves the page with the form: the focus goes to the skill's name, as a closed Entries form
+                // puts it on its entry's heading.
+                askFocus(skill.name);
               }}
             >
               {w.cancel}
@@ -253,15 +266,29 @@ const PANEL_STATUS = 'bank-skills-status';
 export function SkillsPanel({ bank }: { bank: FactBank }) {
   const { actions } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
-  // Which card takes the focus when it mounts. A card is keyed by its name alone: it mounts again only when it
-  // moved itself (a new name, or a new group's section), never because another card moved, so no card loses
-  // what the user typed in it.
-  const [focusName, setFocusName] = useState<string | null>(null);
+  // Which card takes the focus, once. A card is keyed by its name alone: it mounts again only when it moved itself
+  // (a new name, or a new group's section), never because another card moved, so no card loses what the user typed
+  // in it. A request is used once, so a card that mounts later (the same name added again) never takes the focus,
+  // and its number is new each time, so the same name asked twice (a rename that kept the name) is asked again.
+  // It relies on the order of an edit: the commit in app/state.tsx sets the data in flushSync, so the moved card is
+  // already drawn when the edit resolves and the card asks; the old card, gone by then, can never use the request.
+  const [focus, setFocus] = useState<{ name: string; ask: number } | null>(null);
+  // The first ask is 1: 0 is a card's "no request".
+  const asks = useRef(0);
+  const askFocus = useCallback((name: string) => setFocus({ name, ask: ++asks.current }), []);
+  // Only its own request: a newer one asked in the meantime stays.
+  const focused = useCallback((ask: number) => setFocus((current) => (current?.ask === ask ? null : current)), []);
   const groups = SKILL_GROUPS.map((group) => ({ group, skills: bank.skills.filter((skill) => skill.group === group) })).filter((entry) => entry.skills.length > 0);
   return (
     <div className="flex flex-col gap-gutter">
       <p className="max-w-[68ch] text-ink-2 type-body">{s.intro}</p>
-      <NewSkill onAdded={(name, changed) => setNotice([s.added(name), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '))} />
+      <NewSkill
+        // A request still waiting is one whose card never came (another tab took the skill away): dropped before the
+        // add starts, since the new card is drawn inside the edit's commit (flushSync), and its effect may run there,
+        // before the add resolves.
+        onAdding={() => setFocus(null)}
+        onAdded={(name, changed) => setNotice([s.added(name), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '))}
+      />
       <p id={PANEL_STATUS} role="status" tabIndex={-1} className="type-small empty:hidden">
         {notice}
       </p>
@@ -280,8 +307,9 @@ export function SkillsPanel({ bank }: { bank: FactBank }) {
                   skill={skill}
                   applicationsNaming={actions.applicationsNaming}
                   notice={setNotice}
-                  focusOnMount={skill.name === focusName}
-                  onMoved={setFocusName}
+                  focusAsk={focus?.name === skill.name ? focus.ask : 0}
+                  askFocus={askFocus}
+                  onFocused={focused}
                 />
               ))}
             </div>
