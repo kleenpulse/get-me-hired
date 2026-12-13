@@ -357,12 +357,22 @@ function AvoidWords({ bank, headingId, onNotice }: { bank: FactBank; headingId: 
         )}
         {/* The help sits under the row, so the Add button lines up with the field, not with the help. */}
         <div className="flex flex-col gap-1.5">
-          <div id={`${id}-add`} className="flex flex-wrap items-end gap-2">
+          {/* A form, so Enter in the field adds, as a chip field's does. The submit is the one path for Enter and
+              the click alike; a disabled Add button stops Enter too. */}
+          <form
+            id={`${id}-add`}
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (word.trim()) void add();
+            }}
+            className="flex flex-wrap items-end gap-2"
+          >
             <TextField label={v.avoidField} value={word} onChange={setWord} aria-describedby={`${id}-help`} className="min-w-0 flex-1 basis-48" />
-            <Button icon={Plus} disabled={busy || !word.trim()} onClick={() => void add()}>
+            <Button type="submit" icon={Plus} disabled={busy || !word.trim()}>
               {v.addAvoid}
             </Button>
-          </div>
+          </form>
           <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
             {v.avoidFieldHelp}
           </p>
