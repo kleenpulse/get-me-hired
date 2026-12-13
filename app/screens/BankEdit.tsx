@@ -435,7 +435,17 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
             })}
           </div>
         )}
-        <div className="flex flex-wrap items-end gap-2">
+        {/* A form of its own, so Enter in the name field adds a skill and never saves the fact. The submit is the one
+            path for Enter and the click alike; a disabled Add button stops Enter too. The group Select's trigger is
+            type="button", so it never submits. */}
+        <form
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (skillName.trim()) void newSkill();
+          }}
+          className="flex flex-wrap items-end gap-2"
+        >
           <TextField label={w.newSkill} value={skillName} onChange={setSkillName} className="min-w-0 flex-1 basis-48" />
           <div className="flex flex-col gap-1.5">
             <label htmlFor={`${id}-group`} className="type-body-strong">
@@ -453,10 +463,10 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
               className="w-40"
             />
           </div>
-          <Button icon={Plus} disabled={working || !skillName.trim()} onClick={() => void newSkill()}>
+          <Button type="submit" icon={Plus} disabled={working || !skillName.trim()}>
             {w.addSkill}
           </Button>
-        </div>
+        </form>
         {skillEdit.reason}
       </fieldset>
       <div className="flex flex-col gap-1">
