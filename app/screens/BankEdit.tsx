@@ -162,6 +162,30 @@ const emptyDraft = (): EntryDraft => ({
   stack: [],
 });
 
+/**
+ * The body of a form card, after its title: Enter in a one-line field saves, as Save (`type="submit"`) does. The
+ * submit is the one path for Enter and the click alike, and a disabled Save stops Enter too. `noValidate`: the app
+ * gives the reason, never the browser's bubble. A held Enter saves once: the Person form stays open after a save, so
+ * each key repeat would write again (or refuse again), and only the first press is a submit.
+ */
+function SaveForm({ onSave, children }: { onSave: () => Promise<void>; children: ReactNode }) {
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSave();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.repeat && event.target instanceof HTMLInputElement) event.preventDefault();
+      }}
+      className="flex flex-col gap-4"
+    >
+      {children}
+    </form>
+  );
+}
+
 /** Adds or edits a role or a project. */
 function EntryForm({
   kind,
@@ -261,84 +285,86 @@ function EntryForm({
       <h2 id={`${id}-title`} tabIndex={-1} className="type-card-title">
         {split ? mg.splitTitle(split.name) : editing ? (kind === 'role' ? w.editRole : w.editProject) : kind === 'role' ? w.addRole : w.addProject}
       </h2>
-      {split && (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 type-body-strong">{mg.splitPick}</legend>
-          <p className="max-w-[68ch] text-ink-2 type-small">{mg.splitPickHelp}</p>
-          {split.facts.map((fact) => (
-            <label key={fact.id} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-tile bg-background p-3 type-body">
-              <Checkbox
-                checked={picks.includes(fact.id)}
-                onChange={(event) => {
-                  setPicks((current) => (event.target.checked ? [...current, fact.id] : current.filter((known) => known !== fact.id)));
-                  setDirty(true);
-                }}
-                top
+      <SaveForm onSave={save}>
+        {split && (
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 type-body-strong">{mg.splitPick}</legend>
+            <p className="max-w-[68ch] text-ink-2 type-small">{mg.splitPickHelp}</p>
+            {split.facts.map((fact) => (
+              <label key={fact.id} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-tile bg-background p-3 type-body">
+                <Checkbox
+                  checked={picks.includes(fact.id)}
+                  onChange={(event) => {
+                    setPicks((current) => (event.target.checked ? [...current, fact.id] : current.filter((known) => known !== fact.id)));
+                    setDirty(true);
+                  }}
+                  top
+                />
+                {fact.text}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {kind === 'role' ? (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField label={t.import.fields.employer} required value={draft.employer} onChange={(employer) => set({ employer })} />
+            <TextField label={t.import.fields.title} required value={draft.title} onChange={(title) => set({ title })} />
+            <TextField label={t.import.fields.start} required placeholder="2024-09" inputMode="numeric" value={draft.start} onChange={(start) => set({ start })} help={t.import.fields.monthHelp} />
+            <div className="flex flex-col gap-2">
+              {!draft.present && (
+                <TextField label={t.import.fields.end} required placeholder="2025-03" inputMode="numeric" value={draft.end} onChange={(end) => set({ end })} help={t.import.fields.monthHelp} />
+              )}
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
+                <Checkbox checked={draft.present} onChange={(event) => set({ present: event.target.checked })} />
+                {t.import.fields.present}
+              </label>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={`${id}-kind`} className="type-body-strong">
+                {t.import.fields.roleKind}
+              </label>
+              <Select<RoleKind>
+                id={`${id}-kind`}
+                label={t.import.fields.roleKind}
+                value={draft.roleKind}
+                options={ROLE_KINDS.map((value) => ({
+                  value,
+                  label: e.kinds[value],
+                }))}
+                onChange={(roleKind) => set({ roleKind })}
+                className="w-full"
               />
-              {fact.text}
-            </label>
-          ))}
-        </fieldset>
-      )}
-      {kind === 'role' ? (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label={t.import.fields.employer} required value={draft.employer} onChange={(employer) => set({ employer })} />
-          <TextField label={t.import.fields.title} required value={draft.title} onChange={(title) => set({ title })} />
-          <TextField label={t.import.fields.start} required placeholder="2024-09" inputMode="numeric" value={draft.start} onChange={(start) => set({ start })} help={t.import.fields.monthHelp} />
-          <div className="flex flex-col gap-2">
-            {!draft.present && (
-              <TextField label={t.import.fields.end} required placeholder="2025-03" inputMode="numeric" value={draft.end} onChange={(end) => set({ end })} help={t.import.fields.monthHelp} />
-            )}
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <Checkbox checked={draft.present} onChange={(event) => set({ present: event.target.checked })} />
-              {t.import.fields.present}
-            </label>
+            </div>
+            <TextField label={t.import.fields.link} type="url" value={draft.link} onChange={(link) => set({ link })} help={t.import.fields.linkHelp} />
           </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={`${id}-kind`} className="type-body-strong">
-              {t.import.fields.roleKind}
-            </label>
-            <Select<RoleKind>
-              id={`${id}-kind`}
-              label={t.import.fields.roleKind}
-              value={draft.roleKind}
-              options={ROLE_KINDS.map((value) => ({
-                value,
-                label: e.kinds[value],
-              }))}
-              onChange={(roleKind) => set({ roleKind })}
-              className="w-full"
-            />
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField label={t.import.fields.name} required value={draft.name} onChange={(name) => set({ name })} />
+            <TextField label={e.fields.tagline} value={draft.tagline} onChange={(tagline) => set({ tagline })} />
+            <TextField label={t.import.fields.link} type="url" value={draft.link} onChange={(link) => set({ link })} help={t.import.fields.linkHelp} />
+            <TextField label={t.import.fields.date} value={draft.date} onChange={(date) => set({ date })} />
           </div>
-          <TextField label={t.import.fields.link} type="url" value={draft.link} onChange={(link) => set({ link })} help={t.import.fields.linkHelp} />
+        )}
+        <ChipField label={t.import.fields.stack} help={t.import.fields.stackHelp} values={draft.stack} onChange={(stack) => set({ stack })} />
+        {twice && <p className="max-w-[68ch] type-small">{w.roleTwice}</p>}
+        {reason}
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" disabled={busy}>
+            {w.save}
+          </Button>
+          <Button
+            onClick={async (event) => {
+              // Read before the ask: the event's target is gone once the handler has awaited.
+              const origin = event.currentTarget;
+              if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
+              setDirty(false);
+              onCancel();
+            }}
+          >
+            {w.cancel}
+          </Button>
         </div>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label={t.import.fields.name} required value={draft.name} onChange={(name) => set({ name })} />
-          <TextField label={e.fields.tagline} value={draft.tagline} onChange={(tagline) => set({ tagline })} />
-          <TextField label={t.import.fields.link} type="url" value={draft.link} onChange={(link) => set({ link })} help={t.import.fields.linkHelp} />
-          <TextField label={t.import.fields.date} value={draft.date} onChange={(date) => set({ date })} />
-        </div>
-      )}
-      <ChipField label={t.import.fields.stack} help={t.import.fields.stackHelp} values={draft.stack} onChange={(stack) => set({ stack })} />
-      {twice && <p className="max-w-[68ch] type-small">{w.roleTwice}</p>}
-      {reason}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={busy} onClick={() => void save()}>
-          {w.save}
-        </Button>
-        <Button
-          onClick={async (event) => {
-            // Read before the ask: the event's target is gone once the handler has awaited.
-            const origin = event.currentTarget;
-            if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
-            setDirty(false);
-            onCancel();
-          }}
-        >
-          {w.cancel}
-        </Button>
-      </div>
+      </SaveForm>
     </Card>
   );
 }
@@ -346,6 +372,7 @@ function EntryForm({
 /** Adds or edits a fact. Skills are the bank's own; a new one can be added here. */
 function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: FactBank; parent: string; fact?: Fact; onDone: () => void; onCancel: () => void; onDirty: (dirty: boolean) => void }) {
   const id = useId();
+  const skillForm = `${id}-new-skill`;
   const { run, busy, reason } = useEdit();
   // The new-skill row has its own reason, shown beside it.
   const skillEdit = useEdit();
@@ -395,107 +422,112 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
       <h3 id={`${id}-title`} tabIndex={-1} className="type-card-title">
         {fact ? w.editFact : w.addFact}
       </h3>
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={`${id}-text`} className="type-body-strong">
-          {w.factText}
-        </label>
-        <textarea
-          id={`${id}-text`}
-          value={text}
-          rows={3}
-          onChange={(event) => touch(setText)(event.target.value)}
-          aria-describedby={`${id}-help`}
-          className={cx(INPUT, 'min-h-20 rounded-tile py-2')}
-        />
-        <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
-          {fact && fact.from.kind !== 'self' ? w.numbersRule(fact.from.kind) : w.factHelp}
-        </p>
-        {ownsNow && fact.from.kind !== 'self' && <p className="max-w-[68ch] type-small">{w.becomesYours(fact.from.kind)}</p>}
-      </div>
-      <TextField label={w.proof} type="url" value={proof} onChange={touch(setProof)} help={w.proofHelp} />
-      <fieldset id={`${id}-skills`} className="flex flex-col gap-2">
-        <legend className="mb-1 type-body-strong">{w.skills}</legend>
-        {bank.skills.length === 0 ? (
-          <p className="text-ink-2 type-small">{w.noSkills}</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {bank.skills.map((skill) => {
-              const on = skills.includes(skill.name);
-              return (
-                <button
-                  key={skill.name}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => touch(setSkills)(on ? skills.filter((name) => name !== skill.name) : [...skills, skill.name])}
-                  className={cx('inline-flex min-h-9 cursor-pointer items-center rounded-pill px-3 type-button', on ? 'bg-inverse text-inverse-foreground' : 'bg-card-nested hover:brightness-95')}
-                >
-                  {skill.name}
-                </button>
-              );
-            })}
+      <SaveForm onSave={save}>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${id}-text`} className="type-body-strong">
+            {w.factText}
+          </label>
+          <textarea
+            id={`${id}-text`}
+            value={text}
+            rows={3}
+            onChange={(event) => touch(setText)(event.target.value)}
+            aria-describedby={`${id}-help`}
+            className={cx(INPUT, 'min-h-20 rounded-tile py-2')}
+          />
+          <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
+            {fact && fact.from.kind !== 'self' ? w.numbersRule(fact.from.kind) : w.factHelp}
+          </p>
+          {ownsNow && fact.from.kind !== 'self' && <p className="max-w-[68ch] type-small">{w.becomesYours(fact.from.kind)}</p>}
+        </div>
+        <TextField label={w.proof} type="url" value={proof} onChange={touch(setProof)} help={w.proofHelp} />
+        <fieldset id={`${id}-skills`} className="flex flex-col gap-2">
+          <legend className="mb-1 type-body-strong">{w.skills}</legend>
+          {bank.skills.length === 0 ? (
+            <p className="text-ink-2 type-small">{w.noSkills}</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {bank.skills.map((skill) => {
+                const on = skills.includes(skill.name);
+                return (
+                  <button
+                    key={skill.name}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => touch(setSkills)(on ? skills.filter((name) => name !== skill.name) : [...skills, skill.name])}
+                    className={cx('inline-flex min-h-9 cursor-pointer items-center rounded-pill px-3 type-button', on ? 'bg-inverse text-inverse-foreground' : 'bg-card-nested hover:brightness-95')}
+                  >
+                    {skill.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {/* The name field and Add belong to the New skill form after the fact's form (forms can't nest), so Enter in
+              the name adds a skill and never saves the fact. A disabled Add button stops Enter too. The group Select's
+              trigger is type="button", so it never submits. */}
+          <div className="flex flex-wrap items-end gap-2">
+            <TextField form={skillForm} label={w.newSkill} value={skillName} onChange={setSkillName} className="min-w-0 flex-1 basis-48" />
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={`${id}-group`} className="type-body-strong">
+                {w.group}
+              </label>
+              <Select<SkillGroup>
+                id={`${id}-group`}
+                label={w.group}
+                value={skillGroup}
+                options={SKILL_GROUPS.map((value) => ({
+                  value,
+                  label: w.groups[value],
+                }))}
+                onChange={setSkillGroup}
+                className="w-40"
+              />
+            </div>
+            <Button type="submit" form={skillForm} icon={Plus} disabled={working || !skillName.trim()}>
+              {w.addSkill}
+            </Button>
           </div>
-        )}
-        {/* A form of its own, so Enter in the name field adds a skill and never saves the fact. The submit is the one
-            path for Enter and the click alike; a disabled Add button stops Enter too. The group Select's trigger is
-            type="button", so it never submits. */}
-        <form
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (skillName.trim()) void newSkill();
-          }}
-          className="flex flex-wrap items-end gap-2"
-        >
-          <TextField label={w.newSkill} value={skillName} onChange={setSkillName} className="min-w-0 flex-1 basis-48" />
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={`${id}-group`} className="type-body-strong">
-              {w.group}
-            </label>
-            <Select<SkillGroup>
-              id={`${id}-group`}
-              label={w.group}
-              value={skillGroup}
-              options={SKILL_GROUPS.map((value) => ({
-                value,
-                label: w.groups[value],
-              }))}
-              onChange={setSkillGroup}
-              className="w-40"
-            />
-          </div>
-          <Button type="submit" icon={Plus} disabled={working || !skillName.trim()}>
-            {w.addSkill}
+          {skillEdit.reason}
+        </fieldset>
+        <div className="flex flex-col gap-1">
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
+            <Checkbox checked={notForCv} onChange={(event) => touch(setNotForCv)(event.target.checked)} />
+            {e.notForCv}
+          </label>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
+            <Checkbox checked={alwaysShow} onChange={(event) => touch(setAlwaysShow)(event.target.checked)} />
+            {e.alwaysShow}
+          </label>
+        </div>
+        {reason}
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" disabled={working}>
+            {w.save}
           </Button>
-        </form>
-        {skillEdit.reason}
-      </fieldset>
-      <div className="flex flex-col gap-1">
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-          <Checkbox checked={notForCv} onChange={(event) => touch(setNotForCv)(event.target.checked)} />
-          {e.notForCv}
-        </label>
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-          <Checkbox checked={alwaysShow} onChange={(event) => touch(setAlwaysShow)(event.target.checked)} />
-          {e.alwaysShow}
-        </label>
-      </div>
-      {reason}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={working} onClick={() => void save()}>
-          {w.save}
-        </Button>
-        <Button
-          onClick={async (event) => {
-            // Read before the ask: the event's target is gone once the handler has awaited.
-            const origin = event.currentTarget;
-            if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
-            setDirty(false);
-            onCancel();
-          }}
-        >
-          {w.cancel}
-        </Button>
-      </div>
+          <Button
+            onClick={async (event) => {
+              // Read before the ask: the event's target is gone once the handler has awaited.
+              const origin = event.currentTarget;
+              if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
+              setDirty(false);
+              onCancel();
+            }}
+          >
+            {w.cancel}
+          </Button>
+        </div>
+      </SaveForm>
+      {/* Empty and hidden: the New skill name field and Add reach it by their form attribute. */}
+      <form
+        id={skillForm}
+        noValidate
+        hidden
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (skillName.trim()) void newSkill();
+        }}
+      />
     </Card>
   );
 }
@@ -828,7 +860,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   );
 }
 
-/** The person (FR-11.1). Saved whole, by the user's click. */
+/** The person (FR-11.1). Saved whole, by Save or Enter in a field. */
 export function PersonForm({ bank }: { bank: FactBank | null }) {
   const p = w.person;
   const start = bank?.person;
@@ -879,76 +911,78 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
         <h2 className="type-card-title">{p.title}</h2>
         <p className="max-w-[68ch] text-ink-2 type-body">{p.intro}</p>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {field('name')}
-        {field('email')}
-        {field('phone')}
-        {field('place', p.placeHelp)}
-        {field('timeZone')}
-        {field('overlap', p.overlapHelp)}
-        {field('workStatus', p.workStatusHelp)}
-        <TextField label={p.years} inputMode="numeric" value={years} onChange={(value) => (setYears(value), setDirty(true), setSaved(false))} help={p.yearsHelp} />
-      </div>
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1 type-body-strong">{p.links}</legend>
-        <p className="max-w-[68ch] text-ink-2 type-small">{p.linksHelp}</p>
-        {person.links.map((link, index) => (
-          <div key={index} className="grid items-end gap-2 rounded-tile bg-background p-3 sm:grid-cols-[1fr_2fr_1fr_auto]">
-            <TextField
-              label={p.linkLabel}
-              value={link.label}
-              onChange={(label) =>
+      <SaveForm onSave={save}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {field('name')}
+          {field('email')}
+          {field('phone')}
+          {field('place', p.placeHelp)}
+          {field('timeZone')}
+          {field('overlap', p.overlapHelp)}
+          {field('workStatus', p.workStatusHelp)}
+          <TextField label={p.years} inputMode="numeric" value={years} onChange={(value) => (setYears(value), setDirty(true), setSaved(false))} help={p.yearsHelp} />
+        </div>
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-1 type-body-strong">{p.links}</legend>
+          <p className="max-w-[68ch] text-ink-2 type-small">{p.linksHelp}</p>
+          {person.links.map((link, index) => (
+            <div key={index} className="grid items-end gap-2 rounded-tile bg-background p-3 sm:grid-cols-[1fr_2fr_1fr_auto]">
+              <TextField
+                label={p.linkLabel}
+                value={link.label}
+                onChange={(label) =>
+                  set({
+                    links: person.links.map((known, at) => (at === index ? { ...known, label } : known)),
+                  })
+                }
+              />
+              <TextField
+                label={p.linkUrl}
+                type="url"
+                value={link.url}
+                onChange={(url) =>
+                  set({
+                    links: person.links.map((known, at) => (at === index ? { ...known, url } : known)),
+                  })
+                }
+              />
+              <TextField
+                label={p.linkShow}
+                value={link.show}
+                onChange={(show) =>
+                  set({
+                    links: person.links.map((known, at) => (at === index ? { ...known, show } : known)),
+                  })
+                }
+              />
+              <IconButton icon={X} label={p.removeLink} onClick={() => set({ links: person.links.filter((_, at) => at !== index) })} />
+            </div>
+          ))}
+          <div>
+            <Button
+              icon={Plus}
+              onClick={() =>
                 set({
-                  links: person.links.map((known, at) => (at === index ? { ...known, label } : known)),
+                  links: [...person.links, { label: '', url: '', show: '' }],
                 })
               }
-            />
-            <TextField
-              label={p.linkUrl}
-              type="url"
-              value={link.url}
-              onChange={(url) =>
-                set({
-                  links: person.links.map((known, at) => (at === index ? { ...known, url } : known)),
-                })
-              }
-            />
-            <TextField
-              label={p.linkShow}
-              value={link.show}
-              onChange={(show) =>
-                set({
-                  links: person.links.map((known, at) => (at === index ? { ...known, show } : known)),
-                })
-              }
-            />
-            <IconButton icon={X} label={p.removeLink} onClick={() => set({ links: person.links.filter((_, at) => at !== index) })} />
+            >
+              {p.addLink}
+            </Button>
           </div>
-        ))}
+        </fieldset>
+        {reason}
+        {saved && (
+          <p role="status" className="type-small">
+            {p.saved}
+          </p>
+        )}
         <div>
-          <Button
-            icon={Plus}
-            onClick={() =>
-              set({
-                links: [...person.links, { label: '', url: '', show: '' }],
-              })
-            }
-          >
-            {p.addLink}
+          <Button type="submit" variant="primary" disabled={busy}>
+            {w.save}
           </Button>
         </div>
-      </fieldset>
-      {reason}
-      {saved && (
-        <p role="status" className="type-small">
-          {p.saved}
-        </p>
-      )}
-      <div>
-        <Button variant="primary" disabled={busy} onClick={() => void save()}>
-          {w.save}
-        </Button>
-      </div>
+      </SaveForm>
     </Card>
   );
 }
