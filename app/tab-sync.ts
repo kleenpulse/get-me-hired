@@ -36,6 +36,22 @@ export interface SyncEvents {
   dropped: () => void;
   /** Another tab saved data in a newer format: this tab must be reloaded. Fired once. */
   newer: () => void;
+  /**
+   * A change was taken back (TakeBack): show this copy, the one from before the change. Not another tab's data, so
+   * the screens stay as they are, with the caller's own "not saved" sentence. Called only for a write given a
+   * TakeBack, so a tab that never passes one may leave it out.
+   */
+  restore?: (data: AppData) => void;
+}
+
+/**
+ * For a change that tells the user when it wasn't saved: when its write doesn't land, the change comes off the
+ * screen, and no copy holding it is ever written. `to` is the copy the change was made on. `unstored`: no write was
+ * handed `to` yet, so it is retried as after a failed write.
+ */
+export interface TakeBack {
+  to: AppData;
+  unstored: boolean;
 }
 
 /**
@@ -78,6 +94,10 @@ export class TabSync {
    */
   private failed = false;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Generations a take-back left: a copy built in one is never written, and says nothing (the caller said it). */
+  private readonly takenBack = new Set<number>();
+  /** The copy this tab last gave the screen from here (start, replace, restore). */
+  private lastShown: AppData | null = null;
 
   constructor(
     private readonly storage: SyncStorage,
@@ -97,7 +117,8 @@ export class TabSync {
   /** The first read, when the app opens. */
   start(saved: AppData | null): AppData | null {
     this.revision = revisionOf(saved);
-    return saved ? this.stamp(saved) : null;
+    this.lastShown = saved ? this.stamp(saved) : null;
+    return this.lastShown;
   }
 
   /** Runs storage work in this tab's queue, after everything queued before it. */
@@ -112,9 +133,12 @@ export class TabSync {
     return this.run(() => this.readNow());
   }
 
-  /** Writes a copy of the data. Never over another tab's newer save, and never a copy built before a reload. */
-  write(data: AppData, change?: RecordChange): Promise<WriteOutcome> {
-    return this.run(() => this.writeNow(data, change));
+  /**
+   * Writes a copy of the data. Never over another tab's newer save, and never a copy built before a reload. With
+   * `takeBack`, a write that doesn't land takes its change back in the same queue run (TakeBack).
+   */
+  write(data: AppData, change?: RecordChange, takeBack?: TakeBack): Promise<WriteOutcome> {
+    return this.run(() => this.writeNow(data, change, takeBack));
   }
 
   /**
@@ -130,10 +154,23 @@ export class TabSync {
     });
   }
 
-  private async writeNow(data: AppData, change?: RecordChange): Promise<WriteOutcome> {
-    if (this.outdated) return 'newer';
-    if ((data.tabGeneration ?? 0) !== this.generation) {
+  private async writeNow(data: AppData, change?: RecordChange, takeBack?: TakeBack): Promise<WriteOutcome> {
+    // Read here, in the queue, so a write queued before this one that failed counts.
+    const failedBefore = this.failed;
+    const back = (to?: AppData, owed?: boolean) => takeBack && this.takeBack(to ?? takeBack.to, owed ?? (failedBefore || takeBack.unstored));
+    if (this.outdated) {
+      back();
+      return 'newer';
+    }
+    const generation = data.tabGeneration ?? 0;
+    if (generation !== this.generation) {
+      // A take-back already took this copy's change off the screen, and its caller said so.
+      if (this.takenBack.has(generation)) return 'dropped';
       this.events.dropped();
+      // Built before a read the screen may not show yet: what was rendered since was built on this change too (React
+      // runs it again on the newer data), so it goes, and the screen shows the copy last read. That copy is what
+      // storage holds, so no write is owed for it (`unstored` was about the old copy).
+      back(this.lastShown ?? this.stamp(emptyData()), failedBefore);
       return 'dropped';
     }
     const { tabGeneration: _, ...stored } = data;
@@ -142,16 +179,39 @@ export class TabSync {
       this.failed = false;
       return 'saved';
     } catch (error) {
-      if (error instanceof StaleRecordError) return 'stale';
+      if (error instanceof StaleRecordError) {
+        back();
+        return 'stale';
+      }
       if (!(error instanceof StaleDataError)) {
         this.failed = true;
+        back();
         return 'failed';
       }
+      const before = this.generation;
       await this.readNow();
-      if (this.outdated) return 'newer';
+      if (this.outdated) {
+        back();
+        return 'newer';
+      }
+      // A read that replaced nothing: storage is at this tab's revision, but refused the records (a record moved).
+      if (this.generation === before) back();
       this.events.dropped();
       return 'dropped';
     }
+  }
+
+  /**
+   * Takes a change back: every copy built in this generation is dropped, and the screen shows `to`. Nothing is read:
+   * work this tab holds unstored stays, and `failed` says whether a write is still owed.
+   */
+  private takeBack(to: AppData, failed: boolean): void {
+    this.takenBack.add(this.generation);
+    this.generation += 1;
+    this.failed = failed;
+    const shown = this.stamp(to);
+    this.lastShown = shown;
+    this.events.restore?.(shown);
   }
 
   /**
@@ -185,6 +245,8 @@ export class TabSync {
       await work();
       this.revision = 0;
       this.failed = false;
+      // The screen starts over empty (state.tsx), so a take-back from before the clear brings nothing back.
+      this.lastShown = null;
     });
   }
 
@@ -207,6 +269,7 @@ export class TabSync {
     // This tab's copy is replaced by what is stored, so nothing of it is left unwritten.
     this.failed = false;
     // No record any more: another tab chose Delete everything.
-    this.events.replace(this.stamp(saved ?? emptyData()));
+    this.lastShown = this.stamp(saved ?? emptyData());
+    this.events.replace(this.lastShown);
   }
 }

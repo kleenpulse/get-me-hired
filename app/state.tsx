@@ -67,13 +67,13 @@ import { guardedSave, settled, type GuardedSettings, type SaveCheck } from './se
 import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntListings, huntSources, stepsWhenLoadFailed } from './sources';
-import { needsRekey, TabSync, type RecordOutcome, type WriteOutcome } from './tab-sync';
+import { needsRekey, TabSync, type RecordOutcome, type TakeBack, type WriteOutcome } from './tab-sync';
 import { commitLedger } from './commit-ledger';
 import { applyInMemory, editInMemory } from './memory-records';
 import type { CvSaved, RecordRead, SaveKind } from './cv-store';
 import type { CvVersion } from '@/core/cv';
 import { postingErasure } from './erase';
-import { allowAgainIn, putBack, removeIfSaid, removeSentence, reservedFolders, type Removal, type RemoveTarget } from './application-remove';
+import { allowAgainIn, removeIfSaid, removeSentence, reservedFolders, type Removal, type RemoveTarget } from './application-remove';
 import { loadApplicationRecord, loadApplicationRecords, loadFolderHandle, loadSavedState, saveRecordEdits, type ApplicationRecord, type RecordChange } from './storage';
 import {
   applicationFolder,
@@ -533,6 +533,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           huntControl.current?.abort();
           setLoadFailed('newer');
         },
+        // A change that wasn't saved came off the screen (TakeBack). Rendered at once, so no other change lands on
+        // the copy it replaces; not re-keyed, so the caller's "not saved" sentence and typed words stay.
+        restore: (next) => {
+          loaded.current = next;
+          flushSync(() => setData(next));
+        },
       },
     );
   }
@@ -592,8 +598,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   /** Writes the data, and tells the other tabs. A copy another tab made stale is never written. */
   const write = useCallback(
-    async (next: AppData, records?: RecordChange): Promise<WriteOutcome> => {
-      const outcome = await tabSync.write(next, records);
+    async (next: AppData, records?: RecordChange, takeBack?: TakeBack): Promise<WriteOutcome> => {
+      const outcome = await tabSync.write(next, records, takeBack);
       wrote(outcome);
       return outcome;
     },
@@ -733,8 +739,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
        * change, so it can use what the change worked out from the newest data.
        */
       records?: RecordChange | (() => RecordChange | undefined),
+      /**
+       * For a change whose caller tells the user when it wasn't saved: then the change comes off the screen, and no
+       * copy holding it is ever written (TakeBack). Without it, a failed write is retried by the next one.
+       */
+      ifNotSaved?: 'take-back',
     ): Promise<CommitOutcome> => {
-      const next: { data: AppData | null; unchanged: boolean } = { data: null, unchanged: false };
+      const next: { data: AppData | null; before: AppData | null; unchanged: boolean } = { data: null, before: null, unchanged: false };
       // Opened only when this commit will write, so a copy it can't write is left to the save effect, as before.
       const entry = !savingOffRef.current && canSave.current ? committed.current.open() : null;
       try {
@@ -744,6 +755,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // update before it was skipped (that run comes after the entry closed, so the save effect writes it).
             const made = change(current);
             next.data = made;
+            next.before = current;
             next.unchanged = made === current;
             entry?.note(made, current);
             return made;
@@ -752,21 +764,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } finally {
         entry?.close();
       }
+      // Read now: a run of the change after flushSync returned (a rebase) sets the holder again.
+      const made = next.data;
+      const before = next.before;
+      const takingBack = ifNotSaved === 'take-back' && !next.unchanged && before !== null;
       const recordChange = typeof records === 'function' ? records() : records;
       if (savingOffRef.current) {
         // Nothing can be stored: the records stay in memory beside the data, as the rows do.
         if (!recordChange) return Promise.resolve('memory');
         return Promise.resolve(applyInMemory(memoryRecords.current, recordChange) ? 'memory' : 'dropped');
       }
-      if (!canSave.current || !next.data) return Promise.resolve('failed');
+      if (!canSave.current || !made) {
+        if (takingBack) flushSync(() => setData(before));
+        return Promise.resolve('failed');
+      }
       // A change that changed nothing writes nothing, so the other tabs aren't made to read again. It still waits
       // for the writes before it, and writes this tab's copy if the last write failed (TabSync.settle). It leaves
       // `loaded` alone: the copy may come from a plain setData whose save effect hasn't run yet, and that effect
       // must still find the copy unwritten and write it.
-      if (next.unchanged && !recordChange) return settleWrite(next.data);
+      if (next.unchanged && !recordChange) return settleWrite(made);
+      // `unstored`: no write was handed the copy the change was made on (read before `loaded` moves on).
+      const takeBack = takingBack ? { to: before, unstored: loaded.current !== before } : undefined;
       // Written here, with its records, so the lock is held until it lands. The save effect left this copy alone.
-      loaded.current = next.data;
-      const writing = write(next.data, recordChange);
+      loaded.current = made;
+      const writing = write(made, recordChange, takeBack);
       persistOnce();
       return writing;
     },
@@ -1201,6 +1222,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return block ? applyBlocks(dropped.data, [block]).data : dropped.data;
           },
           () => (posts ? { each: posts } : undefined),
+          'take-back',
         );
         if (!found) return { outcome: 'gone', longerLeft: 0, reportsDeleted: 0, reportsStill: [] };
         const done = outcome === 'saved' || outcome === 'memory';
@@ -1234,7 +1256,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // shows is the one that was applied, even when another tab's save landed a moment before.
         let result: AcceptResult | null = null;
         const banks: { before: FactBank | null; after: FactBank | null } = { before: null, after: null };
-        await commit(
+        const outcome = await commit(
           (current) => {
             const change = acceptInto(current, entry, acceptance, reserved);
             result = change.result;
@@ -1245,8 +1267,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return change.data;
           },
           () => bankRepair(banks.before, banks.after),
+          'take-back',
         );
-        return result ?? { kind: 'invalid', problems: [strings.bank.import.notApplied] };
+        const accepted = result as AcceptResult | null;
+        // Not saved: the entry came off the screen with the rest of the change, so it is never said to be added.
+        if (!accepted || (accepted.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory')) {
+          return { kind: 'invalid', problems: [strings.bank.import.notApplied] };
+        }
+        return accepted;
       },
 
       applicationsNaming: async (skill) => {
@@ -1280,6 +1308,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           },
           // Stored briefs follow the bank in the same transaction: evidence, then requirements' skills (FRD D24).
           () => bankRepair(banks.before, banks.after),
+          'take-back',
         );
         const applied = result as EditResult | null;
         if (!applied) return { kind: 'not-saved' };
@@ -1312,6 +1341,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return result.data;
           },
           () => result?.records,
+          'take-back',
         );
         // The merge always runs inside commit; this only satisfies the type.
         if (!result) throw new Error('The backup could not be merged');
@@ -1339,47 +1369,59 @@ export function AppProvider({ children }: { children: ReactNode }) {
             return { ...current, applications: [...rows, { row, extraFields: [], needsReview: [] }] };
           },
           () => ({ create: [{ folder, posting: made.posting }] }),
+          // Not saved: the row comes off the screen, so it is never saved later without its post.
+          'take-back',
         );
         if (outcome === 'saved' || outcome === 'memory') return { kind: 'ok', folder, lead: tie };
-        // Storage failed (not another tab): the row is taken back out, so it is never saved later without its post.
-        if (outcome === 'failed') setData((current) => ({ ...current, applications: (current.applications ?? []).filter((application) => application.row.folder !== folder) }));
         return { kind: 'not-saved' };
       },
 
       moveApplication: async (folder, to) => {
         const holder: { result: ApplicationMoved } = { result: { kind: 'refused', reason: strings.applications.gone } };
-        const outcome = await commit((current) => {
-          const moved = moveIn(current, folder, to, localDate(new Date()));
-          holder.result = moved.result;
-          return moved.data;
-        });
+        const outcome = await commit(
+          (current) => {
+            const moved = moveIn(current, folder, to, localDate(new Date()));
+            holder.result = moved.result;
+            return moved.data;
+          },
+          undefined,
+          'take-back',
+        );
         if (holder.result.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory') return { kind: 'refused', reason: strings.applications.notSaved };
         return holder.result;
       },
 
       undoApplicationMove: async (record) => {
         const holder: { result: 'undone' | 'changed' | 'gone' } = { result: 'gone' };
-        const outcome = await commit((current) => {
-          const undone = undoMoveIn(current, record);
-          holder.result = undone.result;
-          return undone.data;
-        });
+        const outcome = await commit(
+          (current) => {
+            const undone = undoMoveIn(current, record);
+            holder.result = undone.result;
+            return undone.data;
+          },
+          undefined,
+          'take-back',
+        );
         if (holder.result === 'undone' && outcome !== 'saved' && outcome !== 'memory') return 'not-saved';
         return holder.result;
       },
 
       setNextAction: async (folder, day) => {
         const holder: { result: NextActionResult } = { result: { kind: 'refused', reason: strings.applications.gone } };
-        const outcome = await commit((current) => {
-          const index = (current.applications ?? []).findIndex((application) => application.row.folder === folder);
-          const application = current.applications?.[index];
-          if (!application) return current;
-          const result = setNextActionOn(application, day, localDate(new Date()));
-          holder.result = result;
-          if (result.kind !== 'ok') return current;
-          const { row, needsReview } = result;
-          return { ...current, applications: (current.applications ?? []).map((known, at) => (at === index ? { ...known, row, needsReview } : known)) };
-        });
+        const outcome = await commit(
+          (current) => {
+            const index = (current.applications ?? []).findIndex((application) => application.row.folder === folder);
+            const application = current.applications?.[index];
+            if (!application) return current;
+            const result = setNextActionOn(application, day, localDate(new Date()));
+            holder.result = result;
+            if (result.kind !== 'ok') return current;
+            const { row, needsReview } = result;
+            return { ...current, applications: (current.applications ?? []).map((known, at) => (at === index ? { ...known, row, needsReview } : known)) };
+          },
+          undefined,
+          'take-back',
+        );
         if (holder.result.kind !== 'ok') return holder.result;
         if (outcome !== 'saved' && outcome !== 'memory') return { kind: 'refused', reason: strings.applications.notSaved };
         return { kind: 'ok', day: holder.result.row.next_action_on };
@@ -1401,17 +1443,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           },
           // The record goes in the data's transaction, so a refused save deletes nothing.
           () => (holder.removal && holder.removal.records.length > 0 ? { remove: holder.removal.records } : undefined),
+          // Not saved: the row comes back on screen and its name off the list, as storage still holds them.
+          'take-back',
         );
-        const removal = holder.removal;
-        if (!removal || outcome === 'saved' || outcome === 'memory') return holder.result;
-        // Not written, and this tab's copy was not replaced by another tab's: storage still holds the row and its
-        // record, so the row goes back on screen and its name off the list.
-        if (outcome === 'failed' || outcome === 'newer') setData((current) => putBack(current, removal));
+        if (!holder.removal || outcome === 'saved' || outcome === 'memory') return holder.result;
         return { kind: 'not-saved' };
       },
 
       allowApplicationAgain: async (folder) => {
-        const outcome = await commit((current) => allowAgainIn(current, folder));
+        const outcome = await commit((current) => allowAgainIn(current, folder), undefined, 'take-back');
         return outcome === 'saved' || outcome === 'memory';
       },
 
