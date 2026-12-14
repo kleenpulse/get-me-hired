@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyData, type AppData } from './data';
-import { NewerDataError, revisionOf, StaleDataError } from './storage';
+import { NewerDataError, revisionOf, StaleDataError, StaleRecordError } from './storage';
 import { needsRekey, TabSync, type SyncStorage } from './tab-sync';
 
 /** One stored record shared by "tabs", with saveData's check: write only over the revision you have. */
@@ -59,10 +59,16 @@ function sharedStorage(initial: AppData | null) {
 
 function tab(storage: SyncStorage) {
   const shown: AppData[] = [];
+  const restored: AppData[] = [];
   let dropped = 0;
   let newer = 0;
-  const sync = new TabSync(storage, { replace: (data) => shown.push(data), dropped: () => (dropped += 1), newer: () => (newer += 1) });
-  return { sync, shown, dropped: () => dropped, newer: () => newer };
+  const sync = new TabSync(storage, {
+    replace: (data) => shown.push(data),
+    dropped: () => (dropped += 1),
+    newer: () => (newer += 1),
+    restore: (data) => restored.push(data),
+  });
+  return { sync, shown, restored, dropped: () => dropped, newer: () => newer };
 }
 
 const at = (revision: number, dailyTarget = 20): AppData => ({
@@ -315,5 +321,198 @@ describe('a change that changed nothing (one commit, one transaction)', () => {
     release();
     await Promise.all([reading, writing, settling]);
     expect(order).toEqual(['reload', 'write', 'settle']);
+  });
+});
+
+describe('a change that says it was not saved takes itself back', () => {
+  /** The copy without the generation the tab stamps on it. */
+  const plain = ({ tabGeneration: _, ...rest }: AppData) => rest;
+  const target = (data: AppData, dailyTarget: number): AppData => ({ ...data, settings: { ...data.settings, dailyTarget } });
+
+  /** Storage that answers each save from a script: an error to throw, or undefined to save. Counts loads and saves. */
+  function scripted(initial: AppData, errors: (Error | undefined)[]) {
+    let record = initial;
+    let loads = 0;
+    let saves = 0;
+    const storage: SyncStorage = {
+      load: async () => {
+        loads += 1;
+        return record;
+      },
+      save: async (data, base) => {
+        saves += 1;
+        const error = errors.shift();
+        if (error) throw error;
+        record = { ...data, revision: base + 1 };
+        return base + 1;
+      },
+    };
+    return { storage, record: () => record, loads: () => loads, saves: () => saves };
+  }
+
+  it('shows the copy the change was made on, not what storage holds, and reads nothing', async () => {
+    const stored = at(5, 99);
+    let loads = 0;
+    let saves = 0;
+    const mine = tab({
+      load: async () => {
+        loads += 1;
+        return stored;
+      },
+      save: async () => {
+        saves += 1;
+        throw new Error('disk full');
+      },
+    });
+    const before = mine.sync.start(at(2))!;
+    // A change kept on screen that storage never took (a full disk): the banner is up.
+    expect(await mine.sync.write(before)).toBe('failed');
+    const changed = target(before, 30);
+    expect(await mine.sync.write(changed, undefined, { to: before, unstored: false })).toBe('failed');
+    expect(mine.restored).toHaveLength(1);
+    const shown = mine.restored[0]!;
+    expect(plain(shown)).toEqual(plain(before));
+    expect(shown.tabGeneration).not.toBe(before.tabGeneration);
+    expect(loads).toBe(0);
+    // The copy before the change is still not stored: saving again writes it.
+    expect(await mine.sync.settle(shown)).toEqual({ outcome: 'failed', wrote: true });
+    // The changed copy is never written, and says nothing more: its caller said it.
+    const count = saves;
+    expect(await mine.sync.write(changed)).toBe('dropped');
+    expect(saves).toBe(count);
+    expect(mine.dropped()).toBe(0);
+    expect(mine.shown).toEqual([]);
+  });
+
+  it('owes no write when storage held the copy before the change', async () => {
+    const shared = scripted(at(2), [new Error('disk full')]);
+    const mine = tab(shared.storage);
+    const before = mine.sync.start(at(2))!;
+    expect(await mine.sync.write(target(before, 30), undefined, { to: before, unstored: false })).toBe('failed');
+    const shown = mine.restored[0]!;
+    expect(plain(shown)).toEqual(plain(before));
+    expect(await mine.sync.settle(shown)).toEqual({ outcome: 'saved', wrote: false });
+    // A second take-back change queued behind it was built on the change too: dropped, silently, nothing restored.
+    expect(await mine.sync.write(target(before, 40), undefined, { to: before, unstored: false })).toBe('dropped');
+    expect(mine.restored).toHaveLength(1);
+    expect(mine.dropped()).toBe(0);
+    expect(shared.saves()).toBe(1);
+    expect(shared.loads()).toBe(0);
+  });
+
+  it('writes the copy before the change when no write was handed it yet', async () => {
+    const shared = scripted(at(2), [new Error('disk full')]);
+    const mine = tab(shared.storage);
+    const before = target(mine.sync.start(at(2))!, 25);
+    expect(await mine.sync.write(target(before, 30), undefined, { to: before, unstored: true })).toBe('failed');
+    const shown = mine.restored[0]!;
+    expect(await mine.sync.settle(shown)).toEqual({ outcome: 'saved', wrote: true });
+    expect(shared.record()).toMatchObject({ revision: 3, settings: { dailyTarget: 25 } });
+  });
+
+  it('reads the failure before it in the queue, not at the call', async () => {
+    const shared = scripted(at(2), [new Error('disk full'), new Error('disk full')]);
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    const before = target(data, 25);
+    const first = mine.sync.write(before);
+    const second = mine.sync.write(target(before, 30), undefined, { to: before, unstored: false });
+    expect(await Promise.all([first, second])).toEqual(['failed', 'failed']);
+    const shown = mine.restored[0]!;
+    expect(plain(shown)).toEqual(plain(before));
+    // The first copy failed, so the one on screen is owed a write.
+    expect(await mine.sync.settle(shown)).toEqual({ outcome: 'saved', wrote: true });
+    expect(shared.record()).toMatchObject({ settings: { dailyTarget: 25 } });
+  });
+
+  it('takes back a change whose record moved, and leaves a failed write owed as it was', async () => {
+    const shared = scripted(at(2), [new StaleRecordError()]);
+    const mine = tab(shared.storage);
+    const before = mine.sync.start(at(2))!;
+    expect(await mine.sync.write(target(before, 30), undefined, { to: before, unstored: false })).toBe('stale');
+    expect(mine.restored.map(plain)).toEqual([plain(before)]);
+    expect(await mine.sync.settle(mine.restored[0]!)).toEqual({ outcome: 'saved', wrote: false });
+    expect(shared.loads()).toBe(0);
+  });
+
+  it('keeps today’s answer without a take-back', async () => {
+    const shared = scripted(at(2), [new StaleRecordError(), new Error('disk full')]);
+    const mine = tab(shared.storage);
+    const before = mine.sync.start(at(2))!;
+    expect(await mine.sync.write(target(before, 30))).toBe('stale');
+    expect(await mine.sync.write(target(before, 30))).toBe('failed');
+    expect(mine.restored).toEqual([]);
+    expect(mine.shown).toEqual([]);
+    expect(shared.loads()).toBe(0);
+  });
+
+  it('takes back a change refused at the same revision (a record moved), and says it as before', async () => {
+    const shared = scripted(at(2), [new StaleDataError()]);
+    const mine = tab(shared.storage);
+    const before = mine.sync.start(at(2))!;
+    expect(await mine.sync.write(target(before, 30), undefined, { to: before, unstored: false })).toBe('dropped');
+    expect(mine.restored.map(plain)).toEqual([plain(before)]);
+    expect(mine.shown).toEqual([]);
+    expect(mine.dropped()).toBe(1);
+    expect(shared.loads()).toBe(1);
+  });
+
+  it('shows the other tab’s data when the revision moved, and restores nothing', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const before = mine.sync.start(at(2))!;
+    shared.otherTabSaves({ settings: { ...at(2).settings, monthlyCap: 9 } });
+    expect(await mine.sync.write(target(before, 30), undefined, { to: before, unstored: false })).toBe('dropped');
+    expect(mine.shown).toHaveLength(1);
+    expect(mine.restored).toEqual([]);
+    expect(mine.dropped()).toBe(1);
+  });
+
+  it('takes back a change when the data is in a newer format, before the save and when the save finds it', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const before = mine.sync.start(at(2))!;
+    shared.newerTabSaves();
+    const record = shared.record();
+    // Found by the save: refused, read, newer.
+    expect(await mine.sync.write(target(before, 30), undefined, { to: before, unstored: false })).toBe('newer');
+    expect(mine.restored).toHaveLength(1);
+    const shown = mine.restored[0]!;
+    expect(plain(shown)).toEqual(plain(before));
+    // Already known: nothing tried.
+    const saves = shared.saves();
+    expect(await mine.sync.write(target(shown, 40), undefined, { to: shown, unstored: false })).toBe('newer');
+    expect(mine.restored.map(plain)).toEqual([plain(before), plain(before)]);
+    expect(mine.newer()).toBe(1);
+    expect(shared.saves()).toBe(saves);
+    expect(shared.record()).toBe(record);
+  });
+
+  it('takes back a change built before a read, drops what was built on it since, and shows the copy read', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const old = mine.sync.start(at(2))!;
+    shared.otherTabSaves({ settings: { ...at(2).settings, monthlyCap: 9 } });
+    await mine.sync.reload();
+    const read = mine.shown[0]!;
+    // Made on the old copy (the sync render skipped the read); React then runs the change again on the copy read.
+    expect(await mine.sync.write(target(old, 30), undefined, { to: old, unstored: false })).toBe('dropped');
+    expect(mine.dropped()).toBe(1);
+    expect(mine.restored).toHaveLength(1);
+    const shown = mine.restored[0]!;
+    expect(plain(shown)).toEqual(plain(read));
+    // The change run again on the copy read, as the save effect would write it: never stored.
+    const saves = shared.saves();
+    expect(await mine.sync.write(target(read, 30))).toBe('dropped');
+    expect(shared.saves()).toBe(saves);
+    expect(mine.dropped()).toBe(1);
+    expect(shown.tabGeneration).not.toBe(old.tabGeneration);
+    expect(shown.tabGeneration).not.toBe(read.tabGeneration);
+    // The copy shown is what storage holds: saving again with nothing new writes nothing.
+    expect(await mine.sync.settle(shown)).toEqual({ outcome: 'saved', wrote: false });
+    expect(shared.saves()).toBe(saves);
+    // A change made on what the screen shows now saves.
+    expect(await mine.sync.write(target(shown, 35))).toBe('saved');
+    expect(shared.record()).toMatchObject({ settings: { dailyTarget: 35, monthlyCap: 9 } });
   });
 });

@@ -6,7 +6,7 @@ import type { Brief } from '@/core/brief';
 import type { Posting } from '@/core/posting';
 import { fakeIndexedDb } from '@/fixtures/idb';
 import { memFolder } from '@/fixtures/mem-folder';
-import { allowAgainIn, putBack, removeCase, removeFrom, removeIfSaid, removeSentence, reservedFolders, settledLists, type RemoveTarget } from './application-remove';
+import { allowAgainIn, removeCase, removeFrom, removeIfSaid, removeSentence, reservedFolders, settledLists, type RemoveTarget } from './application-remove';
 import { backupFiles, backupZip, mergeApplications, mergeBackup, readBackupFiles, type Incoming, type MergeSummary } from './backup';
 import { emptyData, FILE_FORMAT_VERSION, FORMAT_VERSION, formatVersionFor, withDefaults, type AppApplication, type AppData } from './data';
 import { checkFirst, folderSaveWithMerge, importMessage } from './folder-message';
@@ -144,25 +144,6 @@ describe('the three cases of a removal', () => {
     const shown = target(data, 0);
     const now = withApps(app(ACME, {}, 'Other notes'), app(BIRCH, { company: 'Birch' }));
     expect(removeCase(now.applications ?? [], shown)).toBe('listed');
-  });
-
-  it('a failed save is taken back exactly: the entry at its place and the list as it was', () => {
-    for (const [start, index] of [
-      [data, 0],
-      [data, 1],
-      [withApps(app(ODD), app(ACME)), 0],
-      [withApps(app(BIRCH, {}, 'Notes'), app(ACME), app(BIRCH, { role: 'Designer' })), 2],
-      [removed(data, CEDAR), 0],
-    ] as const) {
-      const removal = removeFrom(start, target(start, index))!;
-      expect(putBack(removal.data, removal)).toEqual(start);
-    }
-  });
-
-  it('putting back changes nothing when a row on that folder is here again', () => {
-    const removal = removeFrom(data, target(data, 0))!;
-    const again = { ...removal.data, applications: [...(removal.data.applications ?? []), app(ACME)] };
-    expect(putBack(again, removal)).toBe(again);
   });
 });
 

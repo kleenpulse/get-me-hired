@@ -76,9 +76,6 @@ export interface Removal {
   kind: RemoveCase;
   /** The records to delete in the same save: the folder, for the last row on a name the app made. */
   records: string[];
-  /** The entry taken out and its place, so a save that failed can put it back (putBack). */
-  index: number;
-  entry: AppApplication;
 }
 
 /**
@@ -91,11 +88,11 @@ export function removeFrom(data: AppData, target: RemoveTarget): Removal | null 
   const held = applications[target.index];
   if (kind === null || !held) return null;
   const left = applications.filter((_, at) => at !== target.index);
-  if (kind !== 'listed') return { data: { ...data, applications: left }, kind, records: [], index: target.index, entry: held };
+  if (kind !== 'listed') return { data: { ...data, applications: left }, kind, records: [] };
   const folder = held.row.folder;
   const removed = [...(data.removedApplications ?? []), folder];
   const allowed = (data.allowedAgain ?? []).filter((name) => name !== folder);
-  return { data: withLists({ ...data, applications: left }, removed, allowed), kind, records: [folder], index: target.index, entry: held };
+  return { data: withLists({ ...data, applications: left }, removed, allowed), kind, records: [folder] };
 }
 
 /** What a removal did: done, or nothing, because the sentence changed (ask again with it) or the entry is gone. */
@@ -113,25 +110,6 @@ export function removeIfSaid(data: AppData, target: RemoveTarget, linked: boolea
   if (sentence !== shown) return { kind: 'changed', sentence };
   const removal = removeFrom(data, target);
   return removal ? { kind: 'ok', removal } : { kind: 'gone' };
-}
-
-/**
- * The data with a removal taken back, for a save that failed: storage still holds the row and its record, so
- * the screen must too. The entry goes back at its place, and its name leaves the list. Nothing changes when a
- * row with that folder is here again already.
- */
-export function putBack(data: AppData, removal: Pick<Removal, 'kind' | 'index' | 'entry'>): AppData {
-  const applications = data.applications ?? [];
-  const folder = removal.entry.row.folder;
-  if (removal.kind !== 'shared' && applications.some((known) => known.row.folder === folder)) return data;
-  const at = Math.min(removal.index, applications.length);
-  const back = { ...data, applications: [...applications.slice(0, at), removal.entry, ...applications.slice(at)] };
-  if (removal.kind !== 'listed') return back;
-  return withLists(
-    back,
-    (data.removedApplications ?? []).filter((name) => name !== folder),
-    data.allowedAgain ?? [],
-  );
 }
 
 /**
