@@ -72,6 +72,11 @@ export class TabSync {
   private generation = 0;
   /** Set for good once the saved data is in a newer format. */
   private outdated = false;
+  /**
+   * True while this tab's last write failed, so its copy is not stored. Cleared by a write that saved, and by a
+   * read that replaced the copy. A record refused ('stale') or a newer format leaves it as it was.
+   */
+  private failed = false;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -109,25 +114,44 @@ export class TabSync {
 
   /** Writes a copy of the data. Never over another tab's newer save, and never a copy built before a reload. */
   write(data: AppData, change?: RecordChange): Promise<WriteOutcome> {
-    return this.run(async (): Promise<WriteOutcome> => {
-      if (this.outdated) return 'newer';
-      if ((data.tabGeneration ?? 0) !== this.generation) {
-        this.events.dropped();
-        return 'dropped';
-      }
-      const { tabGeneration: _, ...stored } = data;
-      try {
-        this.revision = await this.storage.save(stored, this.revision, change);
-        return 'saved';
-      } catch (error) {
-        if (error instanceof StaleRecordError) return 'stale';
-        if (!(error instanceof StaleDataError)) return 'failed';
-        await this.readNow();
-        if (this.outdated) return 'newer';
-        this.events.dropped();
-        return 'dropped';
-      }
+    return this.run(() => this.writeNow(data, change));
+  }
+
+  /**
+   * For a change that changed nothing: in the queue, after everything before it. Writes nothing, unless this tab's
+   * last write failed: then its copy is not stored, so it is written now (saving again is the only retry there is).
+   * `wrote` says whether a write was tried.
+   */
+  settle(data: AppData): Promise<{ outcome: WriteOutcome; wrote: boolean }> {
+    return this.run(async () => {
+      if (this.outdated) return { outcome: 'newer' as const, wrote: false };
+      if (!this.failed) return { outcome: 'saved' as const, wrote: false };
+      return { outcome: await this.writeNow(data), wrote: true };
     });
+  }
+
+  private async writeNow(data: AppData, change?: RecordChange): Promise<WriteOutcome> {
+    if (this.outdated) return 'newer';
+    if ((data.tabGeneration ?? 0) !== this.generation) {
+      this.events.dropped();
+      return 'dropped';
+    }
+    const { tabGeneration: _, ...stored } = data;
+    try {
+      this.revision = await this.storage.save(stored, this.revision, change);
+      this.failed = false;
+      return 'saved';
+    } catch (error) {
+      if (error instanceof StaleRecordError) return 'stale';
+      if (!(error instanceof StaleDataError)) {
+        this.failed = true;
+        return 'failed';
+      }
+      await this.readNow();
+      if (this.outdated) return 'newer';
+      this.events.dropped();
+      return 'dropped';
+    }
   }
 
   /**
@@ -160,6 +184,7 @@ export class TabSync {
     return this.run(async () => {
       await work();
       this.revision = 0;
+      this.failed = false;
     });
   }
 
@@ -179,6 +204,8 @@ export class TabSync {
     if (revisionOf(saved) === this.revision) return;
     this.revision = revisionOf(saved);
     this.generation += 1;
+    // This tab's copy is replaced by what is stored, so nothing of it is left unwritten.
+    this.failed = false;
     // No record any more: another tab chose Delete everything.
     this.events.replace(this.stamp(saved ?? emptyData()));
   }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sampleBank } from '@/fixtures/bank';
-import { BANK_VERSION, bankProblems, emptyBank, holdsNumber, readBank, writeBank, type Bank } from './bank';
+import { BANK_VERSION, bankProblems, emptyBank, holdsNumber, idHash, readBank, sameBank, writeBank, type Bank } from './bank';
+import { renameSkill, setSkillGroup, type EditResult } from './bank-edit';
 
 describe('bank.json (FRD §11.6)', () => {
   it('loads what it writes, to an equal bank and the same bytes (AC-16.4)', () => {
@@ -123,6 +124,44 @@ describe('what the bank keeps exactly', () => {
       `bank.facts[0].numbers[0]: "8" is not in the fact's text`,
       `bank.facts[0].numbers[1]: "" is not in the fact's text`,
     ]);
+  });
+});
+
+describe('an edit that changed nothing (sameBank)', () => {
+  const edited = (result: EditResult): Bank => {
+    if (result.kind !== 'ok') throw new Error(`not ok: ${result.kind}`);
+    return result.bank;
+  };
+
+  it('is the same bank after a rename to the same name, or a pick of the group a skill has', () => {
+    const bank = sampleBank();
+    expect(sameBank(bank, edited(renameSkill(bank, 'React', 'React')))).toBe(true);
+    const regrouped = edited(setSkillGroup(bank, 'Figma', 'tool'));
+    expect(regrouped).not.toBe(bank);
+    expect(sameBank(bank, regrouped)).toBe(true);
+  });
+
+  it('is the same bank for an equal copy built apart', () => {
+    expect(sameBank(sampleBank(), sampleBank())).toBe(true);
+  });
+
+  it('is another bank after a real rename or another group', () => {
+    const bank = sampleBank();
+    expect(sameBank(bank, edited(renameSkill(bank, 'React', 'React Native')))).toBe(false);
+    expect(sameBank(bank, edited(setSkillGroup(bank, 'Figma', 'language')))).toBe(false);
+  });
+
+  it('is another bank when only a field it does not know changed', () => {
+    const bank = sampleBank();
+    const one = { ...bank, extra: 'one' } as unknown as Bank;
+    const two = { ...bank, extra: 'two' } as unknown as Bank;
+    expect(sameBank(one, two)).toBe(false);
+    expect(sameBank(one, { ...one })).toBe(true);
+  });
+
+  it('is another bank when only a retired id hash was added', () => {
+    const bank = sampleBank();
+    expect(sameBank(bank, { ...bank, retiredIdHashes: [idHash('f_gone')] })).toBe(false);
   });
 });
 
