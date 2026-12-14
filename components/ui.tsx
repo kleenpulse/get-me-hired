@@ -4,6 +4,7 @@
 
 import { Circle, X } from 'lucide-react';
 import type { ButtonHTMLAttributes, ComponentProps, ComponentType, HTMLAttributes, ReactNode } from 'react';
+import { focusFell } from '@/app/focus';
 
 export type Icon = ComponentType<{ size?: number; strokeWidth?: number; className?: string; 'aria-hidden'?: boolean }>;
 
@@ -188,14 +189,32 @@ export function Banner({
 }
 
 /**
+ * A Reason's ref with `takeLostFocus`: one function for every line, so React attaches it once per line drawn, not
+ * again on each render of its holder.
+ */
+function focusIfFell(node: HTMLParagraphElement | null) {
+  if (node && focusFell(document.activeElement, document.body)) node.focus();
+}
+
+/**
  * One line of Small text under anything refused, starting with the cause
  * (DESIGN.md, Reason line). `alert` is for a refusal that answers a button the
  * user pressed: focus stays on the button, so a screen reader is told this way
  * (WCAG 4.1.3). A line tied to a field by `aria-describedby` needs none.
+ * `takeLostFocus`: when the focus has fallen to the page as the line appears, the
+ * line takes it. A change drawn and then taken back may have taken the control
+ * that was used with it, or a button went disabled while the change ran and
+ * dropped the focus. It never moves a focus that is somewhere.
  */
-export function Reason({ id, alert, children }: { id?: string; alert?: boolean; children: ReactNode }) {
+export function Reason({ id, alert, takeLostFocus, children }: { id?: string; alert?: boolean; takeLostFocus?: boolean; children: ReactNode }) {
   return (
-    <p id={id} role={alert ? 'alert' : undefined} className="flex items-start gap-1.5 type-small wrap-anywhere">
+    <p
+      id={id}
+      role={alert ? 'alert' : undefined}
+      tabIndex={takeLostFocus ? -1 : undefined}
+      ref={takeLostFocus ? focusIfFell : undefined}
+      className="flex items-start gap-1.5 type-small wrap-anywhere"
+    >
       <X size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
       {children}
     </p>
