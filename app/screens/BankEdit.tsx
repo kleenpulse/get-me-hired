@@ -39,6 +39,7 @@ import {
   removeFactSentence,
   startTyping,
   confirmedBankChange,
+  type HeldProblem,
 } from '../bank-screen';
 import { askConfirm, askLeave } from '../confirm';
 import { setLeaveGuard } from '../router';
@@ -50,42 +51,71 @@ const e = t.entries;
 const w = t.edit;
 const mg = t.merge;
 
+/**
+ * Where `useEdit` keeps the refusal it says. By default its own state; a holder whose card can go and come back with
+ * a change (a skill card, keyed by name) passes one kept above it, so the card a take-back draws says it.
+ */
+export interface ProblemStore {
+  problem: HeldProblem | null;
+  /** A change begins: before it is drawn. */
+  start: () => void;
+  refuse: (text: string) => void;
+  /** The change saved. */
+  clear: () => void;
+  /** The change is over, whatever came of it. */
+  end: () => void;
+}
+
+const nothing = () => {};
+
 /** One change at a time, with the reason for a refusal, announced. */
-export function useEdit() {
+export function useEdit(held?: ProblemStore) {
   const { actions } = useApp();
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<{
-    text: string;
-    attempt: number;
-  } | null>(null);
+  const [own, setOwn] = useState<HeldProblem | null>(null);
   const working = useRef(false);
-  const refuse = (text: string) => setProblem((current) => ({ text, attempt: (current?.attempt ?? 0) + 1 }));
+  // Its own store keeps a refusal up while the next change runs, as it always has: start and end do nothing.
+  const store: ProblemStore = held ?? {
+    problem: own,
+    start: nothing,
+    refuse: (text) => setOwn((current) => ({ text, attempt: (current?.attempt ?? 0) + 1 })),
+    clear: () => setOwn(null),
+    end: nothing,
+  };
   const run = async (change: (bank: FactBank, reserved: ReadonlySet<string>) => EditResult): Promise<EditResult | null> => {
     if (working.current) return null;
     working.current = true;
     setBusy(true);
-    const result = await actions.editBank(change).finally(() => {
-      working.current = false;
-      setBusy(false);
-    });
-    if (result.kind === 'not-saved') {
-      refuse(w.notSaved);
-      return null;
+    store.start();
+    try {
+      const result = await actions.editBank(change).finally(() => {
+        working.current = false;
+        setBusy(false);
+      });
+      if (result.kind === 'not-saved') {
+        store.refuse(w.notSaved);
+        return null;
+      }
+      if (result.kind === 'invalid') {
+        // A confirm sentence that went stale says nothing here: confirmedChange asks again with the new one.
+        if (result.code !== 'changed') store.refuse(result.problem);
+        return null;
+      }
+      store.clear();
+      return result;
+    } finally {
+      store.end();
     }
-    if (result.kind === 'invalid') {
-      // A confirm sentence that went stale says nothing here: confirmedChange asks again with the new one.
-      if (result.code !== 'changed') refuse(result.problem);
-      return null;
-    }
-    setProblem(null);
-    return result;
   };
+  const problem = store.problem;
+  // A change that was drawn and taken back may have taken the control that was used, and the focus, with it: then
+  // the sentence takes the focus (takeLostFocus), never the page.
   const reason = problem ? (
-    <Reason key={problem.attempt} alert>
+    <Reason key={problem.attempt} alert takeLostFocus>
       {problem.text}
     </Reason>
   ) : null;
-  return { run, busy, reason, refuse };
+  return { run, busy, reason, refuse: store.refuse };
 }
 
 type Change = (bank: FactBank, reserved: ReadonlySet<string>) => EditResult;

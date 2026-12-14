@@ -770,3 +770,55 @@ export function readLimitField(text: string): { kind: 'ok'; value: number } | { 
   const value = Number(typed);
   return value === 0 ? { kind: 'zero' } : { kind: 'ok', value };
 }
+
+/** A refusal's sentence as `useEdit` holds it: `attempt` is new for each refusal, so the same words are said again. */
+export interface HeldProblem {
+  text: string;
+  attempt: number;
+}
+
+/**
+ * What the Skills panel keeps for one skill card, by the skill's name, since the card itself goes when a change moves
+ * it (a rename, a group, a delete) and again when that change is taken back: the refusal it said, and the name typed
+ * in a rename that was not saved, for the card the take-back draws.
+ */
+export interface CardMemory {
+  problem: HeldProblem | null;
+  rename: string | null;
+}
+
+export type HeldAction = { kind: 'start' | 'clear' } | { kind: 'refuse'; text: string; attempt: number } | { kind: 'draft'; text: string | null };
+
+/**
+ * One card's memory after an action. `start` (a change begins) and `clear` (it saved) take away only the refusal,
+ * never the draft; `draft` sets or drops only the draft. An entry left holding nothing is removed. The map passed in
+ * is never changed, and is given back when nothing changes. A Map, since a name is the user's text.
+ */
+export function heldProblems(map: ReadonlyMap<string, CardMemory>, name: string, action: HeldAction): ReadonlyMap<string, CardMemory> {
+  const was = map.get(name) ?? { problem: null, rename: null };
+  const now: CardMemory =
+    action.kind === 'refuse'
+      ? { ...was, problem: { text: action.text, attempt: action.attempt } }
+      : action.kind === 'draft'
+        ? { ...was, rename: action.text }
+        : { ...was, problem: null };
+  if (now.problem === was.problem && now.rename === was.rename) return map;
+  const next = new Map(map);
+  if (now.problem === null && now.rename === null) next.delete(name);
+  else next.set(name, now);
+  return next;
+}
+
+/**
+ * The memory kept only for skills the bank shown holds, or whose change is still running: its own name may be gone
+ * from the bank while the change is drawn, and the card the take-back draws reads the entry. Given back unchanged
+ * when nothing is dropped.
+ */
+export function pruneHeld(map: ReadonlyMap<string, CardMemory>, names: Iterable<string>, inFlight: ReadonlySet<string>): ReadonlyMap<string, CardMemory> {
+  const held = new Set(names);
+  const gone = [...map.keys()].filter((name) => !held.has(name) && !inFlight.has(name));
+  if (gone.length === 0) return map;
+  const next = new Map(map);
+  for (const name of gone) next.delete(name);
+  return next;
+}

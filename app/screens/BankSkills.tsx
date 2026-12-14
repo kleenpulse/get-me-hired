@@ -11,10 +11,10 @@ import { Select } from '@/components/Select';
 import { Button, Card, Eyebrow, IconButton } from '@/components/ui';
 import { SKILL_GROUPS, type Bank as FactBank, type Skill, type SkillGroup } from '@/core/bank';
 import { addAlias, addSkill, removeAlias, removeSkill, renameSkill, setSkillGroup, skillReach } from '@/core/bank-edit';
-import { removeSkillSentence } from '../bank-screen';
+import { heldProblems, pruneHeld, removeSkillSentence, type CardMemory } from '../bank-screen';
 import { useApp } from '../state';
 import { strings } from '../strings';
-import { confirmedChange, useEdit, useLeaveGuard } from './BankEdit';
+import { confirmedChange, useEdit, useLeaveGuard, type ProblemStore } from './BankEdit';
 
 const w = strings.bank.edit;
 const s = strings.bank.skills;
@@ -74,6 +74,9 @@ function SkillCard({
   focusAsk,
   askFocus,
   onFocused,
+  held,
+  draft,
+  keepDraft,
 }: {
   bank: FactBank;
   skill: Skill;
@@ -86,9 +89,15 @@ function SkillCard({
   askFocus: (name: string) => void;
   /** Called once the request is used, so it never moves the focus again. */
   onFocused: (ask: number) => void;
+  /** This card's refusal, kept by the panel under the skill's name: the card goes and comes back with a change. */
+  held: ProblemStore;
+  /** The name typed in a rename of this skill that was not saved, read only as the card is made. */
+  draft: string | null;
+  /** Keeps the name typed in a rename while it saves, for the card a take-back draws; null drops it. */
+  keepDraft: (text: string | null) => void;
 }) {
   const id = useId();
-  const { run, busy, reason, refuse } = useEdit();
+  const { run, busy, reason, refuse } = useEdit(held);
   // The bank as this card holds it now, read after an await: the confirm is worked out from it.
   const shownBank = useRef(bank);
   shownBank.current = bank;
@@ -97,8 +106,9 @@ function SkillCard({
     document.getElementById(`${id}-name`)?.focus();
     onFocused(focusAsk);
   }, [focusAsk, id, onFocused]);
-  const [renaming, setRenaming] = useState(false);
-  const [newName, setNewName] = useState(skill.name);
+  // A rename that was not saved draws this card again with no state of its own: it opens with the name typed.
+  const [renaming, setRenaming] = useState(draft !== null);
+  const [newName, setNewName] = useState(draft ?? skill.name);
   const [alias, setAlias] = useState('');
   useLeaveGuard((renaming && newName.trim() !== skill.name) || alias.trim() !== '');
   const facts = skillReach(bank, skill.name).facts;
@@ -108,7 +118,10 @@ function SkillCard({
     notice(changed > 0 ? s.requirementsChanged(changed) : null);
   };
   const rename = async () => {
+    keepDraft(newName);
     const result = await run((current) => renameSkill(current, skill.name, newName));
+    // By now the card a take-back drew has read it.
+    keepDraft(null);
     if (result?.kind === 'ok') {
       after(result);
       setRenaming(false);
@@ -179,8 +192,9 @@ function SkillCard({
           }}
           className="flex flex-col gap-2 rounded-tile bg-background p-3"
         >
-          {/* The form opens only on the user's Rename, which leaves the page as the form takes its place: the field
-              takes the focus, where typing starts. */}
+          {/* The form opens on the user's Rename, which leaves the page as the form takes its place, or on the card a
+              rename that was not saved draws again, with the name typed: either way the field takes the focus, where
+              typing goes on. */}
           <TextField label={s.newName} value={newName} onChange={setNewName} help={s.renameHelp} autoFocus />
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="primary" disabled={busy}>
@@ -278,6 +292,41 @@ export function SkillsPanel({ bank }: { bank: FactBank }) {
   const askFocus = useCallback((name: string) => setFocus({ name, ask: ++asks.current }), []);
   // Only its own request: a newer one asked in the meantime stays.
   const focused = useCallback((ask: number) => setFocus((current) => (current?.ask === ask ? null : current)), []);
+  // Each card's refusal and unsaved rename, by skill name (cardStore). A refusal's attempt comes from one counter,
+  // so a refusal after a start is always new. Kept only for skills the bank holds or a change on them still running:
+  // the Bank screen isn't drawn again when another tab changes the data, so a gone skill's entry would otherwise
+  // open a card added later under its name.
+  const [memory, setMemory] = useState<ReadonlyMap<string, CardMemory>>(() => new Map());
+  const attempts = useRef(0);
+  const inFlight = useRef(new Set<string>());
+  const names = bank.skills.map((skill) => skill.name);
+  const shownNames = useRef(names);
+  shownNames.current = names;
+  useEffect(() => {
+    const flying = new Set(inFlight.current);
+    setMemory((current) => pruneHeld(current, bank.skills.map((skill) => skill.name), flying));
+  }, [bank.skills]);
+  const cardStore = (name: string): ProblemStore => ({
+    problem: memory.get(name)?.problem ?? null,
+    // Called by run before editBank, so the change is drawn with this name's old refusal gone: a card it moves (a new
+    // group) shows none. A change asked first (a delete) starts after the confirm, not in the click's handler.
+    start: () => {
+      inFlight.current.add(name);
+      setMemory((current) => heldProblems(current, name, { kind: 'start' }));
+    },
+    refuse: (text) => {
+      const attempt = ++attempts.current;
+      setMemory((current) => heldProblems(current, name, { kind: 'refuse', text, attempt }));
+    },
+    clear: () => setMemory((current) => heldProblems(current, name, { kind: 'clear' })),
+    // Pruned again once the change is over: another tab may have taken the skill while it ran.
+    end: () => {
+      inFlight.current.delete(name);
+      const flying = new Set(inFlight.current);
+      const held = shownNames.current;
+      setMemory((current) => pruneHeld(current, held, flying));
+    },
+  });
   const groups = SKILL_GROUPS.map((group) => ({ group, skills: bank.skills.filter((skill) => skill.group === group) })).filter((entry) => entry.skills.length > 0);
   return (
     <div className="flex flex-col gap-gutter">
@@ -310,6 +359,9 @@ export function SkillsPanel({ bank }: { bank: FactBank }) {
                   focusAsk={focus?.name === skill.name ? focus.ask : 0}
                   askFocus={askFocus}
                   onFocused={focused}
+                  held={cardStore(skill.name)}
+                  draft={memory.get(skill.name)?.rename ?? null}
+                  keepDraft={(text) => setMemory((current) => heldProblems(current, skill.name, { kind: 'draft', text }))}
                 />
               ))}
             </div>
