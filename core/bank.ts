@@ -424,6 +424,15 @@ export function writeBank(bank: Bank): string {
 }
 
 /**
+ * True when two banks would be the same bank.json: `writeBank` writes every field, unknown ones and the retired
+ * hashes included, and gives the same bytes for the same bank (AC-16.4). An edit that gives the same bank changed
+ * nothing, so nothing needs saving.
+ */
+export function sameBank(a: Bank, b: Bank): boolean {
+  return a === b || writeBank(a) === writeBank(b);
+}
+
+/**
  * A short hash of an id (FNV-1a, 32 bits, 8 hex characters). It answers "was this id handed out?" without the file
  * holding the id, whose words come from the user's text. Not a secret: anyone who guesses the words can find it
  * again. A collision only blocks an id that was never used, and freshId moves to the next one.

@@ -9,6 +9,7 @@ function sharedStorage(initial: AppData | null) {
   let gate: Promise<void> = Promise.resolve();
   let newer = false;
   let saves = 0;
+  let failing = 0;
   const storage: SyncStorage = {
     load: async () => {
       await gate;
@@ -18,6 +19,10 @@ function sharedStorage(initial: AppData | null) {
     },
     save: async (data, base) => {
       saves += 1;
+      if (failing > 0) {
+        failing -= 1;
+        throw new Error('The save failed');
+      }
       if (revisionOf(record) !== base) throw new StaleDataError();
       record = { ...data, revision: base + 1 };
       return base + 1;
@@ -28,6 +33,10 @@ function sharedStorage(initial: AppData | null) {
     record: () => record,
     /** How many times a save reached storage. */
     saves: () => saves,
+    /** The next `count` saves fail for a reason that isn't another tab (a plain Error), as a broken store would. */
+    failSaves: (count: number) => {
+      failing = count;
+    },
     /** Another tab, running a newer app, saves data in a format this one can't read. */
     newerTabSaves: () => {
       record = { ...(record ?? emptyData()), formatVersion: 99, revision: revisionOf(record) + 1 };
@@ -205,5 +214,106 @@ describe('another tab saved data in a newer format (FRD §11.4, D24)', () => {
     const data = mine.sync.start(null) ?? mine.sync.stamp(emptyData());
     expect(await mine.sync.write(data)).toBe('failed');
     expect(mine.newer()).toBe(0);
+  });
+
+  it('settles a change that changed nothing as newer, writing nothing', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.newerTabSaves();
+    expect(await mine.sync.write(data)).toBe('newer');
+    const saves = shared.saves();
+    expect(await mine.sync.settle(data)).toEqual({ outcome: 'newer', wrote: false });
+    expect(shared.saves()).toBe(saves);
+  });
+});
+
+describe('a change that changed nothing (one commit, one transaction)', () => {
+  it('writes nothing when the last write saved, or when nothing was written yet', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    expect(await mine.sync.settle(data)).toEqual({ outcome: 'saved', wrote: false });
+    expect(await mine.sync.write({ ...data, settings: { ...data.settings, dailyTarget: 30 } })).toBe('saved');
+    expect(await mine.sync.settle(data)).toEqual({ outcome: 'saved', wrote: false });
+    expect(shared.saves()).toBe(1);
+    expect(shared.record()).toMatchObject({ revision: 3 });
+  });
+
+  it("writes this tab's copy once after a failed write, since that copy isn't stored", async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    const changed = { ...data, settings: { ...data.settings, dailyTarget: 30 } };
+    shared.failSaves(1);
+    expect(await mine.sync.write(changed)).toBe('failed');
+    expect(shared.saves()).toBe(1);
+    // Save again with nothing new: the copy goes to storage now.
+    expect(await mine.sync.settle(changed)).toEqual({ outcome: 'saved', wrote: true });
+    expect(shared.saves()).toBe(2);
+    expect(shared.record()).toMatchObject({ revision: 3, settings: { dailyTarget: 30 } });
+    // Stored now: the next one writes nothing.
+    expect(await mine.sync.settle(changed)).toEqual({ outcome: 'saved', wrote: false });
+    expect(shared.saves()).toBe(2);
+  });
+
+  it('keeps trying on each settle while the store still fails', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.failSaves(2);
+    expect(await mine.sync.write(data)).toBe('failed');
+    expect(await mine.sync.settle(data)).toEqual({ outcome: 'failed', wrote: true });
+    expect(await mine.sync.settle(data)).toEqual({ outcome: 'saved', wrote: true });
+    expect(shared.saves()).toBe(3);
+  });
+
+  it('writes nothing after a failed write when a later write saved', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.failSaves(1);
+    expect(await mine.sync.write(data)).toBe('failed');
+    expect(await mine.sync.write({ ...data, settings: { ...data.settings, dailyTarget: 30 } })).toBe('saved');
+    expect(await mine.sync.settle(data)).toEqual({ outcome: 'saved', wrote: false });
+    expect(shared.saves()).toBe(2);
+  });
+
+  it("writes nothing after a failed write when a read replaced this tab's copy", async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.failSaves(1);
+    expect(await mine.sync.write(data)).toBe('failed');
+    shared.otherTabSaves({ settings: { ...at(2).settings, monthlyCap: 9 } });
+    await mine.sync.reload();
+    const fresh = mine.shown.at(-1)!;
+    expect(await mine.sync.settle(fresh)).toEqual({ outcome: 'saved', wrote: false });
+    expect(shared.saves()).toBe(1);
+  });
+
+  it('writes nothing after a failed write when everything was deleted', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.failSaves(1);
+    expect(await mine.sync.write(data)).toBe('failed');
+    await mine.sync.clear(async () => {});
+    expect(await mine.sync.settle(mine.sync.stamp(emptyData()))).toEqual({ outcome: 'saved', wrote: false });
+    expect(shared.saves()).toBe(1);
+  });
+
+  it('resolves after everything queued before it', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    const order: string[] = [];
+    const release = shared.holdReads();
+    const reading = mine.sync.reload().then(() => order.push('reload'));
+    const writing = mine.sync.write({ ...data, settings: { ...data.settings, dailyTarget: 30 } }).then(() => order.push('write'));
+    const settling = mine.sync.settle(data).then(() => order.push('settle'));
+    release();
+    await Promise.all([reading, writing, settling]);
+    expect(order).toEqual(['reload', 'write', 'settle']);
   });
 });

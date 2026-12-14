@@ -68,6 +68,7 @@ import { NO_FILTER, type BoardFilter } from './board-filter';
 import { shouldRunOnOpen } from './run-on-open';
 import { anySourceOn, huntListings, huntSources, stepsWhenLoadFailed } from './sources';
 import { needsRekey, TabSync, type RecordOutcome, type WriteOutcome } from './tab-sync';
+import { commitLedger } from './commit-ledger';
 import { applyInMemory, editInMemory } from './memory-records';
 import type { CvSaved, RecordRead, SaveKind } from './cv-store';
 import type { CvVersion } from '@/core/cv';
@@ -86,7 +87,7 @@ import {
 import { moveIn, undoMoveIn, type ApplicationMoved } from './applications-board';
 import { newPosting } from '@/core/posting';
 import type { Brief } from '@/core/brief';
-import { emptyBank, type Bank as FactBank } from '@/core/bank';
+import { emptyBank, sameBank, type Bank as FactBank } from '@/core/bank';
 import type { EditResult } from '@/core/bank-edit';
 
 /** What a commit did: written, kept in memory (saving is off), or not saved. */
@@ -492,6 +493,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const huntControl = useRef<AbortController | null>(null);
   const askedToPersist = useRef(false);
   const loaded = useRef<AppData | null>(null);
+  // The copies a commit writes itself, with its records: the save effect leaves them to it (commit-ledger.ts).
+  const committed = useRef(commitLedger<AppData>());
   // The newest data, for code that runs outside a render (a hunt finishing).
   const latest = useRef(data);
   latest.current = data;
@@ -579,18 +582,43 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await takeKeys(await loadKeyRecord());
   }, [tabSync, takeKeys]);
 
+  /** What a write's outcome means here: the banner, and the other tabs told of a save. */
+  const wrote = useCallback((outcome: WriteOutcome) => {
+    if (outcome === 'saved') {
+      setSaveFailed(false);
+      channel.current?.postMessage('saved');
+    } else if (outcome === 'failed') setSaveFailed(true);
+  }, []);
+
   /** Writes the data, and tells the other tabs. A copy another tab made stale is never written. */
   const write = useCallback(
     async (next: AppData, records?: RecordChange): Promise<WriteOutcome> => {
       const outcome = await tabSync.write(next, records);
-      if (outcome === 'saved') {
-        setSaveFailed(false);
-        channel.current?.postMessage('saved');
-      } else if (outcome === 'failed') setSaveFailed(true);
+      wrote(outcome);
       return outcome;
     },
-    [tabSync],
+    [tabSync, wrote],
   );
+
+  /**
+   * For a change that changed nothing: writes nothing, unless this tab's last write failed, when the copy is
+   * written again (TabSync.settle). Only a write that happened clears the banner or tells the other tabs.
+   */
+  const settleWrite = useCallback(
+    async (next: AppData): Promise<WriteOutcome> => {
+      const settled = await tabSync.settle(next);
+      if (settled.wrote) wrote(settled.outcome);
+      return settled.outcome;
+    },
+    [tabSync, wrote],
+  );
+
+  /** The first real save asks the browser to keep the data (AC-9.1), once. */
+  const persistOnce = useCallback(() => {
+    if (askedToPersist.current) return;
+    askedToPersist.current = true;
+    requestPersistence().then(setPersistence, () => setPersistence('unsupported'));
+  }, []);
 
   // Application records for a session that can't store anything (memory-records.ts).
   const memoryRecords = useRef(new Map<string, ApplicationRecord>());
@@ -625,16 +653,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Save after every change. The first real save also asks the browser to keep the data (AC-9.1).
+  // Save after every change. The first real save also asks the browser to keep the data (AC-9.1). A copy a commit
+  // made is written by that commit, with its records in the same transaction (FRD D24): this effect runs inside
+  // the commit's flushSync, before the commit writes, so it must not write that copy too.
   useEffect(() => {
-    if (!ready || loadFailed || savingOff || data === loaded.current) return;
+    if (!ready || loadFailed || savingOff || data === loaded.current || committed.current.made(data)) return;
     loaded.current = data;
     void write(data);
-    if (!askedToPersist.current) {
-      askedToPersist.current = true;
-      requestPersistence().then(setPersistence, () => setPersistence('unsupported'));
-    }
-  }, [data, ready, loadFailed, savingOff, write]);
+    persistOnce();
+  }, [data, ready, loadFailed, savingOff, write, persistOnce]);
 
   // Other tabs: read the data again when one of them saves, and when this tab is shown
   // again, in case a message was missed. Changes save as they're made, so there's no
@@ -707,13 +734,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
        */
       records?: RecordChange | (() => RecordChange | undefined),
     ): Promise<CommitOutcome> => {
-      const next: { data: AppData | null } = { data: null };
-      flushSync(() =>
-        setData((current) => {
-          next.data = change(current);
-          return next.data;
-        }),
-      );
+      const next: { data: AppData | null; unchanged: boolean } = { data: null, unchanged: false };
+      // Opened only when this commit will write, so a copy it can't write is left to the save effect, as before.
+      const entry = !savingOffRef.current && canSave.current ? committed.current.open() : null;
+      try {
+        flushSync(() =>
+          setData((current) => {
+            // Set by every run: React runs the change twice in development, and again in a later render when an
+            // update before it was skipped (that run comes after the entry closed, so the save effect writes it).
+            const made = change(current);
+            next.data = made;
+            next.unchanged = made === current;
+            entry?.note(made, current);
+            return made;
+          }),
+        );
+      } finally {
+        entry?.close();
+      }
       const recordChange = typeof records === 'function' ? records() : records;
       if (savingOffRef.current) {
         // Nothing can be stored: the records stay in memory beside the data, as the rows do.
@@ -721,11 +759,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return Promise.resolve(applyInMemory(memoryRecords.current, recordChange) ? 'memory' : 'dropped');
       }
       if (!canSave.current || !next.data) return Promise.resolve('failed');
-      // Written here, so the lock is held until it lands. The save effect then has nothing to do.
+      // A change that changed nothing writes nothing, so the other tabs aren't made to read again. It still waits
+      // for the writes before it, and writes this tab's copy if the last write failed (TabSync.settle). It leaves
+      // `loaded` alone: the copy may come from a plain setData whose save effect hasn't run yet, and that effect
+      // must still find the copy unwritten and write it.
+      if (next.unchanged && !recordChange) return settleWrite(next.data);
+      // Written here, with its records, so the lock is held until it lands. The save effect left this copy alone.
       loaded.current = next.data;
-      return write(next.data, recordChange);
+      const writing = write(next.data, recordChange);
+      persistOnce();
+      return writing;
     },
-    [write],
+    [write, settleWrite, persistOnce],
   );
 
   /** One hunt, from loading the runner to saving what it found. Resolves once its run is written. */
@@ -1226,7 +1271,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const before = current.bank ?? emptyBank();
             const applied = change(before, reserved);
             result = applied;
-            if (applied.kind !== 'ok') return current;
+            // A refused edit, or one that gives the same bank (a rename to the same name, a skill's own group, a
+            // form saved unchanged), changed nothing: nothing is written. With no bank yet, none is made.
+            if (applied.kind !== 'ok' || sameBank(before, applied.bank)) return current;
             banks.before = before;
             banks.after = applied.bank;
             return { ...current, bank: applied.bank };
