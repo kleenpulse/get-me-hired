@@ -316,13 +316,72 @@ export function conflictKey(conflict: Conflict): string {
 }
 
 /**
+ * One value of a conflict as a key. Two options of one conflict never share it: findConflicts merges equal values,
+ * and two links that differ there differ here too.
+ */
+export function optionKey(value: ClaimValue): string {
+  return value.field === 'dates' ? `${value.start}..${value.end}` : value.url.trim();
+}
+
+/**
  * What a settled conflict is remembered by for the session: its subject, its
  * field and the values it showed. A new value for the same field, from a file
  * picked later, is a new disagreement, so it shows again.
  */
 export function settledKey(conflict: Conflict): string {
-  const values = conflict.options.map(({ value }) => (value.field === 'dates' ? `${value.start}..${value.end}` : value.url.trim())).sort();
+  const values = conflict.options.map(({ value }) => optionKey(value)).sort();
   return `${conflictKey(conflict)}|${values.join('|')}`;
+}
+
+/** What the user picked on a conflict card: one of its values, by the value and never by its place, or "Neither, I'll type it". */
+export type ConflictPick = { kind: 'value'; key: string } | { kind: 'typed' } | null;
+
+/**
+ * What a conflict card holds before it is settled: the pick, the words typed under "Neither, I'll type it", and the
+ * refusal it said. Kept above the card, under its settledKey, since the card itself goes when its pick is drawn (the
+ * conflict leaves the list, or shows other values) and a new one is drawn when that pick is taken back.
+ */
+export interface ConflictDraft {
+  picked: ConflictPick;
+  typed: { start: string; end: string; present: boolean; link: string };
+  problem: HeldProblem | null;
+}
+
+/** A card nobody has touched: nothing is preselected (FR-11.7). */
+export const NO_DRAFT: ConflictDraft = { picked: null, typed: { start: '', end: '', present: false, link: '' }, problem: null };
+
+const samePick = (a: ConflictPick, b: ConflictPick) => a?.kind === b?.kind && (a?.kind !== 'value' || b?.kind !== 'value' || a.key === b.key);
+const sameDraft = (a: ConflictDraft, b: ConflictDraft) =>
+  samePick(a.picked, b.picked) &&
+  a.typed.start === b.typed.start &&
+  a.typed.end === b.typed.end &&
+  a.typed.present === b.typed.present &&
+  a.typed.link === b.typed.link &&
+  a.problem?.text === b.problem?.text &&
+  a.problem?.attempt === b.problem?.attempt;
+
+/**
+ * The place, among the conflict's options as they stand now, of the value the user picked. The options change places
+ * when a file is picked again, and the pick stays with its value. None for nothing picked, for typed words, and for a
+ * value the card doesn't hold.
+ */
+export function pickedOption(conflict: Conflict, picked: ConflictPick): number | null {
+  if (picked?.kind !== 'value') return null;
+  const at = conflict.options.findIndex(({ value }) => optionKey(value) === picked.key);
+  return at < 0 ? null : at;
+}
+
+/**
+ * The drafts with one card's draft set. A draft back at NO_DRAFT is removed. The map passed in is never changed, and
+ * is given back when nothing changes. A Map, since a key holds the user's text.
+ */
+export function draftFor(map: ReadonlyMap<string, ConflictDraft>, key: string, draft: ConflictDraft): ReadonlyMap<string, ConflictDraft> {
+  const was = map.get(key);
+  if (sameDraft(draft, was ?? NO_DRAFT)) return map;
+  const next = new Map(map);
+  if (sameDraft(draft, NO_DRAFT)) next.delete(key);
+  else next.set(key, draft);
+  return next;
 }
 
 /** True when the bank holds the one role or project a conflict is about, so a pick can be applied to it. */
@@ -812,9 +871,9 @@ export function heldProblems(map: ReadonlyMap<string, CardMemory>, name: string,
 /**
  * The memory kept only for skills the bank shown holds, or whose change is still running: its own name may be gone
  * from the bank while the change is drawn, and the card the take-back draws reads the entry. Given back unchanged
- * when nothing is dropped.
+ * when nothing is dropped. The conflict cards' drafts are kept the same way, by settledKey.
  */
-export function pruneHeld(map: ReadonlyMap<string, CardMemory>, names: Iterable<string>, inFlight: ReadonlySet<string>): ReadonlyMap<string, CardMemory> {
+export function pruneHeld<T>(map: ReadonlyMap<string, T>, names: Iterable<string>, inFlight: ReadonlySet<string>): ReadonlyMap<string, T> {
   const held = new Set(names);
   const gone = [...map.keys()].filter((name) => !held.has(name) && !inFlight.has(name));
   if (gone.length === 0) return map;

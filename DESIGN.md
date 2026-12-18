@@ -567,7 +567,7 @@ Clicking a line selects it. The page is never edited by typing on it: edits happ
 
 **Change row.** The reference's task row. A 40px circle on the left, lilac for a reword and grey for the rest, holding an icon for the kind (shown, hidden, moved, reworded). Then the line in Body, a meta line in Small (`REWORDED · Acme`), and the Accept checkbox on the right. A reworded row opens to show the master wording and the new wording stacked, word by word: removed words are struck through in `ink-2`, added words sit on a `bg-tint-lilac-deep` highlight with rounded ends (FR-16.4). Strike and highlight shape carry the meaning, so it reads without colour.
 
-**Conflict card.** `rounded-card bg-tint-peach p-4`. Two nested tiles side by side, one per source, each with the value in Cascadia Code, its source badge and its file. One radio per tile and a third option: "Neither, I'll type it". Nothing is preselected (FR-11.7). The picked tile turns inverse.
+**Conflict card.** `rounded-card bg-tint-peach p-4`. Two nested tiles side by side, one per source, each with the value in Cascadia Code, its source badge and its file. One radio per tile and a third option: "Neither, I'll type it". Nothing is preselected (FR-11.7). The picked tile turns inverse. When a pick can't be saved, the card stays as the user left it, the pick and any typed value included, with the reason line under it.
 
 **Check row.** A card filled by result: lime (pass), peach (warn), rose (fail), with the mark tile, the check's name, the result in one line, and "Show me". Fails are listed first. A waived fail returns to `bg-card` and shows "Waived" with the reason and time.
 

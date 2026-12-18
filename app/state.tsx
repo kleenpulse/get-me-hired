@@ -1323,12 +1323,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       settleConflict: async (conflict, pick) => {
         const { settleInto } = await import('./bank-screen');
         let result: SettleResult | null = null;
-        await commit((current) => {
-          const change = settleInto(current, conflict, pick);
-          result = change.result;
-          return change.data;
-        });
-        return result ?? { kind: 'invalid', problem: strings.bank.import.notApplied };
+        // No records: a settle changes one role's dates, or one role's or project's link, and stored briefs follow
+        // only the bank's facts and skill names (evidence-repair.ts).
+        const outcome = await commit(
+          (current) => {
+            const change = settleInto(current, conflict, pick);
+            result = change.result;
+            return change.data;
+          },
+          undefined,
+          'take-back',
+        );
+        const settled = result as SettleResult | null;
+        // Not saved: the pick came off the screen with the rest of the change, so it is never said to be saved.
+        if (!settled || (settled.kind === 'ok' && outcome !== 'saved' && outcome !== 'memory')) {
+          return { kind: 'invalid', problem: strings.bank.import.notApplied };
+        }
+        return settled;
       },
 
       importBackup: async (incoming, replaceProfile, replaceBank, replaceApplications = false) => {
