@@ -6,7 +6,7 @@
 // changed in the meantime is built on, never written over (FRD D24). The screen
 // keeps only the suggestions and the user's choices.
 
-import { emptyBank, oneLine, type Bank, type Fact, type PersonLink, type RoleKind, type SkillGroup } from '@/core/bank';
+import { emptyBank, oneLine, sameBank, type Bank, type Fact, type PersonLink, type RoleKind, type SkillGroup } from '@/core/bank';
 import { entryReach, factReach, mergeReach, skillReach, type DetailChange, type EditResult, type SummaryProblem } from '@/core/bank-edit';
 import { bankClaims, findConflicts, resolveConflict, valueKey, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
 import { acceptSuggestion, type Acceptance, type AcceptResult, type FactDecision } from '@/core/bank-import';
@@ -447,7 +447,9 @@ export type SettleResult = { kind: 'ok' } | { kind: 'invalid'; problem: string }
 /**
  * Applies the user's pick to the bank in `data`: one of the conflict's values,
  * or one the user typed ("Neither, I'll type it"). A typed value goes through
- * the same checks as a picked one. On a problem, `data` comes back as it was.
+ * the same checks as a picked one. `data` comes back as it was on a problem, and
+ * for a pick that gives the same bank (the value the bank already holds, picked
+ * or typed): that pick is fine and changes nothing, so nothing is written for it.
  */
 export function settleInto(data: AppData, conflict: Conflict, pick: { option: number } | { typed: ClaimValue }): BankChange<SettleResult> {
   if (!data.bank) return { data, result: { kind: 'invalid', problem: strings.bank.import.noBank } };
@@ -455,7 +457,7 @@ export function settleInto(data: AppData, conflict: Conflict, pick: { option: nu
   const index = 'typed' in pick ? conflict.options.length : pick.option;
   const result = resolveConflict(data.bank, withTyped, index);
   if (result.kind !== 'ok') return { data, result: { kind: 'invalid', problem: result.problem } };
-  return { data: { ...data, bank: result.bank }, result: { kind: 'ok' } };
+  return { data: sameBank(data.bank, result.bank) ? data : { ...data, bank: result.bank }, result: { kind: 'ok' } };
 }
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;

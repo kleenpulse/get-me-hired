@@ -309,6 +309,52 @@ describe('a change that changed nothing (one commit, one transaction)', () => {
     expect(shared.saves()).toBe(1);
   });
 
+  it('answers dropped, and writes nothing, for a copy a read replaced', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.otherTabSaves({ settings: { ...at(2).settings, monthlyCap: 9 } });
+    await mine.sync.reload();
+    // The change that changed nothing was made on the copy the read replaced: what it left alone is no longer shown.
+    expect(await mine.sync.settle(data)).toEqual({ outcome: 'dropped', wrote: false });
+    expect(shared.saves()).toBe(0);
+    // No change of the user's was lost, so the tab is not told that one was.
+    expect(mine.dropped()).toBe(0);
+    expect(mine.restored).toEqual([]);
+    // The copy the read put on screen is this tab's copy, and storage holds it.
+    expect(await mine.sync.settle(mine.shown.at(-1)!)).toEqual({ outcome: 'saved', wrote: false });
+    expect(shared.saves()).toBe(0);
+  });
+
+  it('answers dropped when the read was still in the queue as the change was made', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    shared.otherTabSaves({ settings: { ...at(2).settings, monthlyCap: 9 } });
+    const release = shared.holdReads();
+    const reading = mine.sync.reload();
+    const settling = mine.sync.settle(data);
+    release();
+    await reading;
+    expect(await settling).toEqual({ outcome: 'dropped', wrote: false });
+    expect(shared.saves()).toBe(0);
+    expect(mine.dropped()).toBe(0);
+  });
+
+  it('goes by the generation alone: a read of another tab’s hunt progress replaces the copy too', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const data = mine.sync.start(at(2))!;
+    // Nothing a screen shows changed (needsRekey says no), but the copy is another one.
+    const progress = { at: '2026-11-15T09:00:00.000Z', date: '2026-11-15', provider: 'gemini' as const, steps: [], leads: [], dropped: [], usage: { calls: 1, inputTokens: 10, outputTokens: 10, unreported: 0 }, chargedUsd: 0.001 };
+    shared.otherTabSaves({ huntInProgress: progress });
+    await mine.sync.reload();
+    expect(needsRekey(data, mine.shown.at(-1)!)).toBe(false);
+    expect(await mine.sync.settle(data)).toEqual({ outcome: 'dropped', wrote: false });
+    expect(shared.saves()).toBe(0);
+    expect(mine.dropped()).toBe(0);
+  });
+
   it('resolves after everything queued before it', async () => {
     const shared = sharedStorage(at(2));
     const mine = tab(shared.storage);
@@ -398,6 +444,23 @@ describe('a change that says it was not saved takes itself back', () => {
     expect(mine.dropped()).toBe(0);
     expect(shared.saves()).toBe(1);
     expect(shared.loads()).toBe(0);
+  });
+
+  it('answers dropped for a change that changed nothing, made on the copy a take-back dropped', async () => {
+    const shared = scripted(at(2), [new Error('disk full')]);
+    const mine = tab(shared.storage);
+    const before = mine.sync.start(at(2))!;
+    const changed = target(before, 30);
+    expect(await mine.sync.write(changed, undefined, { to: before, unstored: false })).toBe('failed');
+    expect(mine.restored).toHaveLength(1);
+    // Made while the change was still on screen, and queued behind its write: the copy it left alone was taken back.
+    expect(await mine.sync.settle(changed)).toEqual({ outcome: 'dropped', wrote: false });
+    expect(shared.saves()).toBe(1);
+    expect(shared.loads()).toBe(0);
+    // It says nothing more, and restores nothing more: the take-back's caller said it.
+    expect(mine.dropped()).toBe(0);
+    expect(mine.restored).toHaveLength(1);
+    expect(mine.shown).toEqual([]);
   });
 
   it('writes the copy before the change when no write was handed it yet', async () => {
