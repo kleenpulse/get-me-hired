@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sampleBank } from '@/fixtures/bank';
-import { emptyBank, readBank, writeBank, type Bank } from '@/core/bank';
+import { emptyBank, idHash, readBank, sameBank, writeBank, type Bank } from '@/core/bank';
 import { addSummary, CHAR_LIMIT, DEFAULT_CHAR_LIMIT, editFact, MAX_AVOID_CHARS, MAX_SAMPLES, summaryProblems } from '@/core/bank-edit';
 import type { FactDecision } from '@/core/bank-import';
 import type { WriteUpFile } from '@/core/write-ups';
@@ -84,11 +84,45 @@ describe('settling a conflict (FR-11.7)', () => {
   const conflict = () => importView(bankWithOtherDates(), writeUps).conflicts[0]!;
 
   it('applies only the value the user picked, to that one role', () => {
-    const { data: next, result } = settleInto(data(), conflict(), { option: 1 });
+    const given = data();
+    const { data: next, result } = settleInto(given, conflict(), { option: 1 });
     expect(result).toEqual({ kind: 'ok' });
     expect(next.bank?.roles.find((role) => role.id === 'r_acme')).toMatchObject({ start: '2024-09', end: '2025-03' });
     expect(next.bank?.roles.find((role) => role.id === 'r_own')).toEqual(sampleBank().roles[1]);
     expect(next.bank?.facts).toEqual(sampleBank().facts);
+    // A real change is new data holding another bank.
+    expect(next).not.toBe(given);
+    expect(sameBank(given.bank!, next.bank!)).toBe(false);
+  });
+
+  it('gives the data back as it was when the pick is the value the bank holds, so nothing is written', () => {
+    const given = data();
+    const own = settleInto(given, conflict(), { option: 0 });
+    expect(own.result).toEqual({ kind: 'ok' });
+    expect(own.data).toBe(given);
+    // The bank's own months, typed under "Neither, I'll type it".
+    const typed = settleInto(given, conflict(), { typed: { field: 'dates', start: '2024-10', end: '2025-03' } });
+    expect(typed.result).toEqual({ kind: 'ok' });
+    expect(typed.data).toBe(given);
+  });
+
+  it('gives newer data back as it was when its bank already holds the value picked', () => {
+    // The card was drawn when the bank said 2024-10. Since then the bank took the write-up's 2024-09.
+    const newer: AppData = { ...emptyData(), bank: sampleBank() };
+    const late = settleInto(newer, conflict(), { option: 1 });
+    expect(late.result).toEqual({ kind: 'ok' });
+    expect(late.data).toBe(newer);
+  });
+
+  it('compares the whole bank: retired ids and a field the app doesn’t know are kept, and make no change', () => {
+    const bank = { ...bankWithOtherDates(), retiredIdHashes: [idHash('f_gone')], madeBy: 'another app' } as Bank;
+    const given: AppData = { ...emptyData(), bank };
+    const asked = importView(bank, writeUps).conflicts[0]!;
+    expect(settleInto(given, asked, { option: 0 }).data).toBe(given);
+    const changed = settleInto(given, asked, { option: 1 });
+    expect(changed.result).toEqual({ kind: 'ok' });
+    expect(changed.data).not.toBe(given);
+    expect(changed.data.bank).toMatchObject({ retiredIdHashes: [idHash('f_gone')], madeBy: 'another app' });
   });
 
   it('takes a value the user typed, through the same checks', () => {

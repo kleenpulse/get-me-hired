@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyBank, type Bank } from '@/core/bank';
+import { emptyBank, sameBank, type Bank } from '@/core/bank';
 import { bankClaims, findConflicts, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
 import type { WriteUpFile } from '@/core/write-ups';
 import { draftFor, importView, NO_DRAFT, optionKey, pickedOption, pruneHeld, settledAfter, settledKey, settleInto, type ConflictDraft } from './bank-screen';
@@ -133,15 +133,20 @@ describe('settledAfter', () => {
   it('is the key the conflict has once the pick is in the bank, for every pick a card offers', () => {
     const left: string[] = [];
     const refused: string[] = [];
+    const unchanged: string[] = [];
     for (const files of [[sep], [sep, oct], [sep, oct, years]]) {
       const asked = shown(acme(), files)!;
       for (const { name, pick, value } of picksOn(asked)) {
-        const change = settleInto({ ...emptyData(), bank: acme() }, asked, pick);
+        const start = { ...emptyData(), bank: acme() };
+        const change = settleInto(start, asked, pick);
         const row = `${files.length} file(s), ${name}`;
         if (change.result.kind !== 'ok') {
           refused.push(row);
           continue;
         }
+        // The data comes back as it was exactly when the pick leaves the bank the same bank: then nothing is written.
+        expect(change.data === start, row).toBe(sameBank(start.bank, change.data.bank!));
+        if (sameBank(start.bank, change.data.bank!)) unchanged.push(row);
         const after = shown(change.data.bank!, files);
         if (!after) continue;
         left.push(row);
@@ -154,6 +159,15 @@ describe('settledAfter', () => {
     expect(left).toContain('2 file(s), option 2024-09..2025-03');
     expect(left).toContain('2 file(s), typed 2024-07..2025-03');
     expect(left).toHaveLength(18);
+    // The bank's own value, picked or typed, in each set of files: the picks that change nothing.
+    expect(unchanged).toEqual([
+      '1 file(s), option 2024-08..2025-03',
+      '1 file(s), typed 2024-08..2025-03',
+      '2 file(s), option 2024-08..2025-03',
+      '2 file(s), typed 2024-08..2025-03',
+      '3 file(s), option 2024-08..2025-03',
+      '3 file(s), typed 2024-08..2025-03',
+    ]);
   });
 
   it('is the conflict’s own key when the bank’s value is the pick', () => {
@@ -209,8 +223,10 @@ describe('settledAfter', () => {
     /** The pick put in the bank, and the conflict that is left, as the Import tab would find it. */
     const settle = (bank: Bank, sources: Claim[], pick: { option: number } | { typed: ClaimValue }) => {
       const asked = found(bank, sources)!;
-      const change = settleInto({ ...emptyData(), bank }, asked, pick);
+      const start = { ...emptyData(), bank };
+      const change = settleInto(start, asked, pick);
       expect(change.result).toEqual({ kind: 'ok' });
+      expect(change.data === start).toBe(sameBank(bank, change.data.bank!));
       return { asked, after: found(change.data.bank!, sources) };
     };
     const a = says('a.md', 'tide.example');
@@ -234,6 +250,20 @@ describe('settledAfter', () => {
         expect(after).toBeDefined();
         expect(settledKey(after!)).toBe(settledAfter(asked, typed));
       }
+    });
+
+    it('gives the data back as it was for the bank’s own link, and new data for another link', () => {
+      const bank = tide('https://tide.example/app');
+      const asked = found(bank, [c])!;
+      const own = asked.options.findIndex((option) => option.claims.some((claim) => claim.source.kind === 'bank'));
+      expect(asked.options).toHaveLength(2);
+      const start = { ...emptyData(), bank };
+      expect(settleInto(start, asked, { option: own })).toEqual({ data: start, result: { kind: 'ok' } });
+      expect(settleInto(start, asked, { option: own }).data).toBe(start);
+      const other = settleInto(start, asked, { option: 1 - own });
+      expect(other.result).toEqual({ kind: 'ok' });
+      expect(other.data).not.toBe(start);
+      expect(other.data.bank?.projects[0]?.link).toBe('https://other.example/tide');
     });
 
     it('is the key after the pick when the bank held no link before it', () => {

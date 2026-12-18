@@ -145,10 +145,15 @@ export class TabSync {
    * For a change that changed nothing: in the queue, after everything before it. Writes nothing, unless this tab's
    * last write failed: then its copy is not stored, so it is written now (saving again is the only retry there is).
    * `wrote` says whether a write was tried.
+   *
+   * A copy that is no longer this tab's (a read replaced it, or a take-back dropped it, before this ran) is answered
+   * `dropped`: what the change left alone is not what the tab shows now, so "saved" could be untrue. Nothing is
+   * written and nothing is said (no `dropped` event): no change of the user's was lost, and the caller says it.
    */
   settle(data: AppData): Promise<{ outcome: WriteOutcome; wrote: boolean }> {
     return this.run(async () => {
       if (this.outdated) return { outcome: 'newer' as const, wrote: false };
+      if ((data.tabGeneration ?? 0) !== this.generation) return { outcome: 'dropped' as const, wrote: false };
       if (!this.failed) return { outcome: 'saved' as const, wrote: false };
       return { outcome: await this.writeNow(data), wrote: true };
     });

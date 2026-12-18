@@ -520,11 +520,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // Only another tab's hunt progress changed: take it in, but don't make the screens start over.
           const rekey = needsRekey(latest.current, next);
           loaded.current = next;
-          setData(next);
-          if (!rekey) return;
-          setReloads((count) => count + 1);
-          // Profile with unsaved changes keeps them (App.tsx doesn't re-key it). Say so.
-          if (unsavedScreen() === 'profile') setChangedElsewhere((current) => current || 'draft-kept');
+          // Rendered at once, as a restore is: what is queued behind the read (a change that changed nothing, made
+          // on the copy this replaces) is answered 'dropped' right after it, and the screen that hears that answer
+          // must already show the copy read, or it would say it on a card that is about to go.
+          flushSync(() => {
+            setData(next);
+            if (!rekey) return;
+            setReloads((count) => count + 1);
+            // Profile with unsaved changes keeps them (App.tsx doesn't re-key it). Say so.
+            if (unsavedScreen() === 'profile') setChangedElsewhere((current) => current || 'draft-kept');
+          });
         },
         dropped: () => setChangedElsewhere('dropped'),
         // Another tab saved data in a newer format (FRD D24). This tab can't save any more, so a hunt
@@ -779,7 +784,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return Promise.resolve('failed');
       }
       // A change that changed nothing writes nothing, so the other tabs aren't made to read again. It still waits
-      // for the writes before it, and writes this tab's copy if the last write failed (TabSync.settle). It leaves
+      // for the writes before it, and writes this tab's copy if the last write failed (TabSync.settle). A copy a
+      // read replaced or a take-back dropped meanwhile is answered 'dropped', never 'saved'. It leaves
       // `loaded` alone: the copy may come from a plain setData whose save effect hasn't run yet, and that effect
       // must still find the copy unwritten and write it.
       if (next.unchanged && !recordChange) return settleWrite(made);
@@ -1324,7 +1330,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const { settleInto } = await import('./bank-screen');
         let result: SettleResult | null = null;
         // No records: a settle changes one role's dates, or one role's or project's link, and stored briefs follow
-        // only the bank's facts and skill names (evidence-repair.ts).
+        // only the bank's facts and skill names (evidence-repair.ts). A pick that gives the same bank comes back from
+        // settleInto as the data it was given, so commit writes nothing for it (as for editBank above).
         const outcome = await commit(
           (current) => {
             const change = settleInto(current, conflict, pick);
