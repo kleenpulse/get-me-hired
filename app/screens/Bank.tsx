@@ -36,6 +36,7 @@ import {
   profileExtras,
   profileHasAny,
   pruneHeld,
+  settledAfter,
   settledKey,
   readCvImport,
   readMonth,
@@ -81,7 +82,10 @@ export function Bank() {
   latest.current = { pending, extras, bank, profile };
   const waiting = pending.length + extras.length;
   const [read, setRead] = useState<ReadState | null>(null);
+  // Conflicts not drawn, each by the key it has once its pick is in the bank (settledAfter): `settled` for the
+  // session, `landing` while the pick is being saved. Both here, since Bank stays when the Import tab is left.
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
+  const [landing, setLanding] = useState<ReadonlySet<string>>(new Set());
   // Lime only for what reached the bank (DESIGN.md, Tints). A skip is plain news.
   const [status, setStatus] = useState<{ text: string; saved: boolean; at: number } | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -102,7 +106,15 @@ export function Bank() {
 
   const view = useMemo(() => importView(bank, files, cvs), [bank, files, cvs]);
   // Memoised: ConflictCards drops drafts when this list changes, and it changes only with the view or a settle.
-  const conflicts = useMemo(() => view.conflicts.filter((conflict) => !settled.has(settledKey(conflict))), [view.conflicts, settled]);
+  const conflicts = useMemo(
+    () =>
+      view.conflicts.filter((conflict) => {
+        const key = settledKey(conflict);
+        return !settled.has(key) && !landing.has(key);
+      }),
+    [view.conflicts, settled, landing],
+  );
+  const landed = (after: string) => setLanding((current) => (current.has(after) ? new Set([...current].filter((key) => key !== after)) : current));
 
   const announce = (text: string, saved: boolean) => setStatus({ text, saved, at: Date.now() });
 
@@ -236,10 +248,13 @@ export function Bank() {
         <ConflictCards
           conflicts={conflicts}
           bank={bank}
-          onSettled={(key, what) => {
-            setSettled((current) => new Set([...current, key]));
+          onLanding={(after) => setLanding((current) => new Set([...current, after]))}
+          onSettled={(after, what) => {
+            landed(after);
+            setSettled((current) => new Set([...current, after]));
             announce(im.settled(what), true);
           }}
+          onNotSettled={landed}
           onLost={() => announce(im.notApplied, false)}
         />
         {pending.length > 0 && (
@@ -827,17 +842,28 @@ type SettlePick = { option: number } | { typed: ClaimValue };
  * one fixed place and also when it has no card to show. So every draft goes when the tab's content goes (the leave
  * ask says typed words will be lost, and a refusal is never said again on the way back), and none goes while its
  * settle runs.
+ *
+ * A pick that changes the bank's value leaves a conflict with other values, so another key. That key (settledAfter)
+ * is what Bank is told: while the pick is being saved (onLanding) it draws no card for it, since a card for a question
+ * being saved could be pressed, and once saved (onSettled) it remembers it for the session.
  */
 function ConflictCards({
   conflicts,
   bank,
+  onLanding,
   onSettled,
+  onNotSettled,
   onLost,
 }: {
+  /** The conflicts to draw: none that is settled, and none whose pick is being saved. */
   conflicts: readonly Conflict[];
   bank: FactBank | null;
-  /** The pick was saved. Also called when the tab was left meanwhile: the save landed all the same. */
-  onSettled: (key: string, what: string) => void;
+  /** A pick is being saved. `after` is the key its conflict will have with the pick in the bank; only told when that is another key than the card's. */
+  onLanding: (after: string) => void;
+  /** The pick was saved: `after` is the key the conflict has now. Also called when the tab was left meanwhile: the save landed all the same. */
+  onSettled: (after: string, what: string) => void;
+  /** The try ended with nothing saved (refused, taken back, or thrown). */
+  onNotSettled: (after: string) => void;
   /** The pick wasn't saved, and no card is left to say so. */
   onLost: () => void;
 }) {
@@ -882,22 +908,29 @@ function ConflictCards({
     const key = settledKey(conflict);
     // One try at a time on a conflict: the card a take-back draws is new, and not busy.
     if (inFlight.current.has(key)) return;
+    const value = 'typed' in pick ? pick.typed : conflict.options[pick.option]?.value;
+    // The conflict as it will stand with the pick in the bank. "Your bank" leaves it as it is: its card stays, busy.
+    const after = value ? settledAfter(conflict, value) : key;
     inFlight.current.add(key);
     change(key, (was) => ({ ...was, problem: null }));
+    // Before the try: the pick is drawn at once, and the conflict it leaves gets no card while it is being saved.
+    if (after !== key) onLanding(after);
     let result: Awaited<ReturnType<typeof actions.settleConflict>>;
     try {
       result = await actions.settleConflict(conflict, pick);
     } catch (error) {
       inFlight.current.delete(key);
       prune();
+      onNotSettled(after);
       throw error;
     }
     if (result.kind === 'ok') {
       inFlight.current.delete(key);
       setDrafts((current) => draftFor(current, key, NO_DRAFT));
-      onSettled(key, conflictWhat(conflict));
+      onSettled(after, conflictWhat(conflict));
       return;
     }
+    onNotSettled(after);
     if (mounted.current && drawn.current.includes(key)) {
       // The sentence first, and only then is the key out of the flight: a draft is never left under a key no card holds.
       refuse(key, result.problem);
