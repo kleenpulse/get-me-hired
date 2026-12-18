@@ -822,3 +822,16 @@ export function pruneHeld(map: ReadonlyMap<string, CardMemory>, names: Iterable<
   for (const name of gone) next.delete(name);
   return next;
 }
+
+/**
+ * The arrow a fact keeps the focus on after a move, for the row it now stands on: the one that was pressed while
+ * it can be pressed again, else the other one (at an edge the pressed arrow is disabled). None with one row, or a
+ * place outside the list.
+ */
+export function arrowAfterMove(index: number, count: number, way: 'up' | 'down'): 'up' | 'down' | null {
+  if (index < 0 || index >= count) return null;
+  const can = { up: index > 0, down: index < count - 1 };
+  if (can[way]) return way;
+  const other = way === 'up' ? 'down' : 'up';
+  return can[other] ? other : null;
+}

@@ -31,6 +31,7 @@ import {
   type EditResult,
 } from '@/core/bank-edit';
 import {
+  arrowAfterMove,
   entryFactIds,
   entryLabels,
   mergeChoice,
@@ -42,6 +43,7 @@ import {
   type HeldProblem,
 } from '../bank-screen';
 import { askConfirm, askLeave } from '../confirm';
+import { focusLost } from '../focus';
 import { setLeaveGuard } from '../router';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -601,6 +603,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   const [mergeTarget, setMergeTarget] = useState('');
   const { run, busy, reason, refuse } = useEdit();
   const headingId = `${useId()}-entry`;
+  const arrowId = (index: number, way: 'up' | 'down') => `${headingId}-fact-${index}-${way}`;
   // Whether the open form holds words not yet saved: switching away asks first.
   const formDirty = useRef(false);
   const onDirty = useCallback((dirty: boolean) => {
@@ -694,6 +697,30 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     sayRemoved(w.factRemoved);
     focusEntry();
   };
+
+  // A move disables both arrows while it is saved, and the one that was pressed drops the focus. The move only asks
+  // for the focus here; the effect below gives it once the arrows can be used again.
+  const [moved, setMoved] = useState<{ id: string; way: 'up' | 'down' } | null>(null);
+  const moveOne = async (fact: Fact, way: 'up' | 'down') => {
+    const result = await run((latest) => moveFact(latest, fact.id, way));
+    if (result?.kind === 'ok') setMoved({ id: fact.id, way });
+  };
+
+  // No list of deps: `facts` is a new array on every render, so a list would say the same. With nothing asked this
+  // returns at once. It is a passive effect, run after the render where `busy` is false is on the page, so the arrow
+  // it names is enabled there (a frame callback could run before that render, and focus a disabled button).
+  useEffect(() => {
+    if (!moved || busy) return;
+    // Used once: a later render never moves the focus.
+    setMoved(null);
+    // The focus stays wherever the user put it while the move was saved.
+    if (!focusLost(document.activeElement, document.body)) return;
+    // The place is read from the facts this render drew, the shown entry's alone: the fact's row, or none.
+    const index = facts.findIndex((fact) => fact.id === moved.id);
+    const arrow = arrowAfterMove(index, facts.length, moved.way);
+    const target = (arrow ? document.getElementById(arrowId(index, arrow)) : null) ?? document.getElementById(headingId) ?? addRole.current;
+    target?.focus();
+  });
 
   const fields: [string, string][] = role
     ? [
@@ -864,8 +891,8 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                         <Button icon={Pencil} onClick={() => switchTo({ kind: 'edit-fact', id: fact.id })}>
                           {w.edit}
                         </Button>
-                        <IconButton icon={ArrowUp} label={w.up} disabled={busy || index === 0} onClick={() => void run((latest) => moveFact(latest, fact.id, 'up'))} />
-                        <IconButton icon={ArrowDown} label={w.down} disabled={busy || index === facts.length - 1} onClick={() => void run((latest) => moveFact(latest, fact.id, 'down'))} />
+                        <IconButton id={arrowId(index, 'up')} icon={ArrowUp} label={w.up} disabled={busy || index === 0} onClick={() => void moveOne(fact, 'up')} />
+                        <IconButton id={arrowId(index, 'down')} icon={ArrowDown} label={w.down} disabled={busy || index === facts.length - 1} onClick={() => void moveOne(fact, 'down')} />
                         <IconButton icon={X} label={w.removeFactLabel} disabled={busy} onClick={(event) => void removeOne(fact, event.currentTarget)} />
                       </div>
                     </Card>

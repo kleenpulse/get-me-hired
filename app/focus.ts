@@ -5,3 +5,12 @@
 export function focusFell(active: Element | null, body: Element | null): boolean {
   return active === null || active === body;
 }
+
+/**
+ * True when the focus is where no key can use it: it fell to the page, or the control holding it went disabled.
+ * Chrome drops the focus from a button that goes disabled; a browser that leaves it there has lost it as well.
+ * A control that only says it is disabled (`aria-disabled`) still holds the focus, and is not counted.
+ */
+export function focusLost(active: Element | null, body: Element | null): boolean {
+  return focusFell(active, body) || (active as { disabled?: unknown }).disabled === true;
+}
