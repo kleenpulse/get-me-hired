@@ -8,6 +8,7 @@ import type { WriteUpFile } from '@/core/write-ups';
 import { strings } from './strings';
 import {
   acceptInto,
+  arrowAfterMove,
   beforeRowChange,
   holdsTyping,
   startTyping,
@@ -396,5 +397,33 @@ describe('the voice\'s sentences name the limits core holds (FRD D29, the owner\
     expect(v.samplesHelp).toContain(`Up to ${MAX_SAMPLES} lines`);
     expect(v.samplesFull(MAX_SAMPLES)).toBe(`You have ${MAX_SAMPLES} sample lines, the most you can add.`);
     expect(v.samplesFull(MAX_SAMPLES + 1)).toContain(`fewer than ${MAX_SAMPLES}.`);
+  });
+});
+
+describe('arrowAfterMove: the arrow a moved fact keeps the focus on', () => {
+  it('is the arrow that was pressed while it can be pressed again', () => {
+    expect(arrowAfterMove(1, 3, 'up')).toBe('up');
+    expect(arrowAfterMove(1, 3, 'down')).toBe('down');
+    expect(arrowAfterMove(2, 4, 'up')).toBe('up');
+  });
+
+  it('is the other arrow at an edge', () => {
+    expect(arrowAfterMove(0, 3, 'up')).toBe('down');
+    expect(arrowAfterMove(2, 3, 'down')).toBe('up');
+  });
+
+  it('holds with two rows', () => {
+    expect(arrowAfterMove(0, 2, 'up')).toBe('down');
+    expect(arrowAfterMove(1, 2, 'down')).toBe('up');
+    expect(arrowAfterMove(1, 2, 'up')).toBe('up');
+    expect(arrowAfterMove(0, 2, 'down')).toBe('down');
+  });
+
+  it('is none with one row, or a place outside the list', () => {
+    expect(arrowAfterMove(0, 1, 'up')).toBeNull();
+    expect(arrowAfterMove(0, 1, 'down')).toBeNull();
+    expect(arrowAfterMove(-1, 3, 'up')).toBeNull();
+    expect(arrowAfterMove(3, 3, 'down')).toBeNull();
+    expect(arrowAfterMove(0, 0, 'up')).toBeNull();
   });
 });
