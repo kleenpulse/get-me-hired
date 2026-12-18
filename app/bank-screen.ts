@@ -8,7 +8,7 @@
 
 import { emptyBank, oneLine, type Bank, type Fact, type PersonLink, type RoleKind, type SkillGroup } from '@/core/bank';
 import { entryReach, factReach, mergeReach, skillReach, type DetailChange, type EditResult, type SummaryProblem } from '@/core/bank-edit';
-import { bankClaims, findConflicts, resolveConflict, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
+import { bankClaims, findConflicts, resolveConflict, valueKey, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
 import { acceptSuggestion, type Acceptance, type AcceptResult, type FactDecision } from '@/core/bank-import';
 import { cvClaims, writeUpClaims } from '@/core/claims';
 import { cvEntries, cvLinks, cvSkills, linkHeld, skillHeld, type SuggestedLink, type SuggestedSkill } from '@/core/cv-import';
@@ -303,33 +303,52 @@ export function importView(bank: Bank | null, files: readonly WriteUpFile[], cvs
   return { entries: [...importWriteUps(files), ...cvs.flatMap((cv) => cvEntries(cv.text, cv.name))], conflicts, untied };
 }
 
-/** Two names are the same with case and spacing aside. */
-const same = (a: string, b: string) => a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
+/** A name with case and spacing set aside, as findConflicts compares names. */
+const plain = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** A conflict's key, so a screen can remember which ones the user settled. */
+/** Two names are the same with case and spacing aside. */
+const same = (a: string, b: string) => plain(a) === plain(b);
+
+/**
+ * A conflict's key, so a screen can remember which ones the user settled. The names as findConflicts compares them:
+ * a conflict takes its subject from its first claim, a source's before a pick and the bank's after it, and the two
+ * may space a name differently.
+ */
 export function conflictKey(conflict: Conflict): string {
   const subject =
-    conflict.subject.kind === 'role'
-      ? `role|${conflict.subject.employer.trim().toLowerCase()}|${(conflict.subject.title ?? '').trim().toLowerCase()}`
-      : `project|${conflict.subject.name.trim().toLowerCase()}`;
+    conflict.subject.kind === 'role' ? `role|${plain(conflict.subject.employer)}|${plain(conflict.subject.title ?? '')}` : `project|${plain(conflict.subject.name)}`;
   return `${subject}|${conflict.field}`;
 }
 
 /**
- * One value of a conflict as a key. Two options of one conflict never share it: findConflicts merges equal values,
- * and two links that differ there differ here too.
+ * One value of a conflict as a pick knows it: the value as its tile spells it. Two options of one conflict never
+ * share it: findConflicts merges equal values, and two links that differ there differ here too.
  */
 export function optionKey(value: ClaimValue): string {
   return value.field === 'dates' ? `${value.start}..${value.end}` : value.url.trim();
 }
 
 /**
- * What a settled conflict is remembered by for the session: its subject, its
- * field and the values it showed. A new value for the same field, from a file
- * picked later, is a new disagreement, so it shows again.
+ * A conflict as it stands, as a key: its subject, its field and the values it holds, each as findConflicts compares
+ * values (valueKey), so one address spelled two ways is one value whichever file came first. A card and its draft
+ * are kept under it. A settled conflict is remembered for the session by settledAfter, which is this key once the
+ * pick is in the bank.
  */
 export function settledKey(conflict: Conflict): string {
-  const values = conflict.options.map(({ value }) => optionKey(value)).sort();
+  const values = conflict.options.map(({ value }) => valueKey(value)).sort();
+  return `${conflictKey(conflict)}|${values.join('|')}`;
+}
+
+/**
+ * The settledKey a conflict has once `picked` is the bank's value: the pick, and every value a source other than
+ * the bank gave. The bank's old value is in it only when a source gives it too. This is what a settled conflict is
+ * remembered by, so its card doesn't come back because the pick changed the bank's value. A value the conflict
+ * didn't hold then, from a file picked later or from the bank changed another way, makes another key: a new
+ * disagreement, shown again.
+ */
+export function settledAfter(conflict: Conflict, picked: ClaimValue): string {
+  const sources = conflict.options.flatMap((option) => option.claims.filter((claim) => claim.source.kind !== 'bank').map((claim) => valueKey(claim.value)));
+  const values = [...new Set([valueKey(picked), ...sources])].sort();
   return `${conflictKey(conflict)}|${values.join('|')}`;
 }
 

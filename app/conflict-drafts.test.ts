@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
-import { draftFor, NO_DRAFT, optionKey, pickedOption, pruneHeld, settledKey, type ConflictDraft } from './bank-screen';
+import { emptyBank, type Bank } from '@/core/bank';
+import { bankClaims, findConflicts, type Claim, type ClaimValue, type Conflict } from '@/core/bank-conflicts';
+import type { WriteUpFile } from '@/core/write-ups';
+import { draftFor, importView, NO_DRAFT, optionKey, pickedOption, pruneHeld, settledAfter, settledKey, settleInto, type ConflictDraft } from './bank-screen';
+import { emptyData } from './data';
 
 const dates = (start: string, end = '2025-03'): ClaimValue => ({ field: 'dates', start, end });
 const link = (url: string): ClaimValue => ({ field: 'link', url });
@@ -20,7 +23,7 @@ describe('optionKey', () => {
     expect(optionKey(link('  https://ada-okoro.example/acme  '))).toBe('https://ada-okoro.example/acme');
   });
 
-  it('is what settledKey joins, so one settled key means the same set of option keys', () => {
+  it('is, for dates, the text settledKey joins: one settled key means the same set of dates', () => {
     const shown = conflict(dates('2024-10'), dates('2024-09'));
     expect(settledKey(shown)).toBe(`role|acme|frontend engineer|dates|${optionKey(dates('2024-09'))}|${optionKey(dates('2024-10'))}`);
   });
@@ -104,5 +107,147 @@ describe('pruneHeld, over conflict drafts', () => {
 
   it('drops every draft with no settle running when no key is listed', () => {
     expect([...pruneHeld(held, [], new Set(['X'])).keys()]).toEqual(['X']);
+  });
+});
+
+// A settled conflict is remembered by the values it holds once its pick is in the bank (settledAfter), so its card
+// doesn't come back because the pick changed the bank's value.
+describe('settledAfter', () => {
+  const acme = (start = '2024-08'): Bank => ({
+    ...emptyBank(),
+    roles: [{ id: 'acme-frontend', employer: 'Acme', title: 'Frontend Engineer', start, end: '2025-03', kind: 'employee', stack: [] }],
+  });
+  const writeUp = (name: string, from: string, to = 'Mar 2025'): WriteUpFile => ({ name, text: `# Work at Acme\n\nI was a frontend engineer at Acme from ${from} to ${to}.\n` });
+  const sep = writeUp('acme-sep.md', 'Sep 2024');
+  const oct = writeUp('acme-oct.md', 'Oct 2024');
+  const years = writeUp('acme-years.md', '2024', '2025');
+  const shown = (bank: Bank, files: WriteUpFile[]) => importView(bank, files).conflicts.find((found) => found.subject.kind === 'role' && found.subject.employer === 'Acme');
+  const KEY = 'role|acme|frontend engineer|dates';
+
+  /** Every pick the card offers on a conflict: each of its values, and values typed under "Neither, I’ll type it". */
+  const picksOn = (asked: Conflict): { name: string; pick: { option: number } | { typed: ClaimValue }; value: ClaimValue }[] => [
+    ...asked.options.map((option, index) => ({ name: `option ${optionKey(option.value)}`, pick: { option: index }, value: option.value })),
+    ...[dates('2024-07'), dates('2024-09'), dates('2024-08'), dates('2024-07', 'present')].map((value) => ({ name: `typed ${optionKey(value)}`, pick: { typed: value }, value })),
+  ];
+
+  it('is the key the conflict has once the pick is in the bank, for every pick a card offers', () => {
+    const left: string[] = [];
+    const refused: string[] = [];
+    for (const files of [[sep], [sep, oct], [sep, oct, years]]) {
+      const asked = shown(acme(), files)!;
+      for (const { name, pick, value } of picksOn(asked)) {
+        const change = settleInto({ ...emptyData(), bank: acme() }, asked, pick);
+        const row = `${files.length} file(s), ${name}`;
+        if (change.result.kind !== 'ok') {
+          refused.push(row);
+          continue;
+        }
+        const after = shown(change.data.bank!, files);
+        if (!after) continue;
+        left.push(row);
+        expect(settledKey(after), row).toBe(settledAfter(asked, value));
+      }
+    }
+    // Only a value with no months is refused, and the rows that leave a conflict are the ones the card came back in.
+    expect(refused).toEqual(['3 file(s), option 2024..2025']);
+    expect(left).toContain('1 file(s), typed 2024-07..2025-03');
+    expect(left).toContain('2 file(s), option 2024-09..2025-03');
+    expect(left).toContain('2 file(s), typed 2024-07..2025-03');
+    expect(left).toHaveLength(18);
+  });
+
+  it('is the conflict’s own key when the bank’s value is the pick', () => {
+    for (const files of [[sep], [sep, oct]]) {
+      const asked = shown(acme(), files)!;
+      expect(settledAfter(asked, dates('2024-08'))).toBe(settledKey(asked));
+    }
+  });
+
+  it('leaves the bank’s old value out, unless a source gives it too', () => {
+    expect(settledAfter(shown(acme(), [sep])!, dates('2024-07'))).toBe(`${KEY}|2024-07..2025-03|2024-09..2025-03`);
+    const aug = writeUp('acme-aug.md', 'Aug 2024');
+    expect(settledAfter(shown(acme(), [aug, sep])!, dates('2024-09'))).toBe(`${KEY}|2024-08..2025-03|2024-09..2025-03`);
+  });
+
+  it('holds one value when the pick is what every source says: no conflict is left to hide', () => {
+    const asked = shown(acme(), [sep])!;
+    expect(settledAfter(asked, dates('2024-09'))).toBe(`${KEY}|2024-09..2025-03`);
+    expect(shown(settleInto({ ...emptyData(), bank: acme() }, asked, { option: 1 }).data.bank!, [sep])).toBeUndefined();
+  });
+
+  it('keeps a source’s value with no months in the key after a pick with months', () => {
+    const asked = shown(acme(), [sep, years])!;
+    const key = settledAfter(asked, dates('2024-09'));
+    expect(key).toBe(`${KEY}|2024-09..2025-03|2024..2025`);
+    expect(settledKey(shown(acme('2024-09'), [sep, years])!)).toBe(key);
+  });
+
+  it('is another key once a file gives a new value or the bank’s value changes again, and the same key for the same values', () => {
+    const asked = shown(acme(), [sep])!;
+    const key = settledAfter(asked, dates('2024-07'));
+    expect(settledKey(shown(acme('2024-07'), [sep])!)).toBe(key);
+    expect(settledKey(shown(acme('2024-07'), [sep, writeUp('acme-again.md', 'Sep 2024')])!)).toBe(key);
+    expect(settledKey(shown(acme('2024-07'), [sep, oct])!)).not.toBe(key);
+    expect(settledKey(shown(acme('2024-06'), [sep])!)).not.toBe(key);
+    // Typed back to what it was before the pick: the user is asked again.
+    expect(settledKey(shown(acme('2024-08'), [sep])!)).not.toBe(key);
+  });
+
+  it('never changes the conflict passed in', () => {
+    const asked = shown(acme(), [sep, oct])!;
+    const before = JSON.stringify(asked);
+    settledAfter(asked, dates('2024-07'));
+    settledAfter(asked, asked.options[1]!.value);
+    expect(JSON.stringify(asked)).toBe(before);
+  });
+
+  // No reader of a write-up or a CV makes a link claim today, so these claims are made by hand.
+  describe('for links', () => {
+    const tide = (link?: string): Bank => ({ ...emptyBank(), projects: [{ id: 'tide', name: 'Tide Chart', tagline: '', stack: [], ...(link ? { link } : {}) }] });
+    const says = (ref: string, url: string, name = 'Tide Chart'): Claim => ({ subject: { kind: 'project', name }, value: link(url), source: { kind: 'portfolio', ref }, quote: url });
+    const found = (bank: Bank, sources: Claim[]) => findConflicts([...bankClaims(bank), ...sources]).conflicts[0];
+    /** The pick put in the bank, and the conflict that is left, as the Import tab would find it. */
+    const settle = (bank: Bank, sources: Claim[], pick: { option: number } | { typed: ClaimValue }) => {
+      const asked = found(bank, sources)!;
+      const change = settleInto({ ...emptyData(), bank }, asked, pick);
+      expect(change.result).toEqual({ kind: 'ok' });
+      return { asked, after: found(change.data.bank!, sources) };
+    };
+    const a = says('a.md', 'tide.example');
+    const b = says('b.md', 'https://TIDE.example');
+    const c = says('c.md', 'https://other.example/tide');
+
+    it('gives one key to one address spelled two ways, whichever file came first', () => {
+      const bank = tide('https://tide.example/app');
+      expect(found(bank, [a, b])!.options).toHaveLength(2);
+      expect(settledKey(found(bank, [b, a])!)).toBe(settledKey(found(bank, [a, b])!));
+      expect(settledKey(found(bank, [a, b])!)).toBe('project|tide chart|link|https://tide.example/|https://tide.example/app');
+    });
+
+    it('is the key after a picked link, a typed link another source spells its own way, and a new typed link', () => {
+      const bank = tide('https://tide.example/app');
+      const picked = settle(bank, [a, b, c], { option: 1 });
+      expect(picked.after).toBeDefined();
+      expect(settledKey(picked.after!)).toBe(settledAfter(picked.asked, picked.asked.options[1]!.value));
+      for (const typed of [link('tide.example/'), link('https://third.example/x')]) {
+        const { asked, after } = settle(bank, [a, b, c], { typed });
+        expect(after).toBeDefined();
+        expect(settledKey(after!)).toBe(settledAfter(asked, typed));
+      }
+    });
+
+    it('is the key after the pick when the bank held no link before it', () => {
+      const { asked, after } = settle(tide(), [a, c], { option: 0 });
+      expect(settledKey(after!)).toBe(settledAfter(asked, a.value));
+    });
+
+    it('knows a name by its words, as findConflicts does: a source’s extra space is not another conflict', () => {
+      const spaced = says('a.md', 'tide.example', 'Tide  Chart');
+      const { asked, after } = settle(tide(), [spaced, c], { option: 0 });
+      // Before the pick the first claim is the source’s; after it, the bank’s.
+      expect(asked.subject).toEqual({ kind: 'project', name: 'Tide  Chart' });
+      expect(after!.subject).toEqual({ kind: 'project', name: 'Tide Chart' });
+      expect(settledKey(after!)).toBe(settledAfter(asked, spaced.value));
+    });
   });
 });

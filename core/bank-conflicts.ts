@@ -83,7 +83,7 @@ const subjectKey = (subject: ClaimSubject) =>
   subject.kind === 'role' ? `role:${sameName(subject.employer)}|${sameName(subject.title ?? '')}` : `project:${sameName(subject.name)}`;
 
 /** What two values must share to agree (see the top of this file). */
-function valueKey(value: ClaimValue): string {
+export function valueKey(value: ClaimValue): string {
   return value.field === 'dates' ? `${value.start}..${value.end}` : (webAddress(value.url) ?? value.url.trim());
 }
 
