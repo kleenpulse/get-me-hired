@@ -23,14 +23,19 @@ import {
   bankCounts,
   canSettle,
   cvExtras,
+  draftFor,
   existingChoices,
   extrasOpen,
   heldHere,
   holdsTyping,
   importView,
   newSuggestion,
+  NO_DRAFT,
+  optionKey,
+  pickedOption,
   profileExtras,
   profileHasAny,
+  pruneHeld,
   settledKey,
   readCvImport,
   readMonth,
@@ -38,6 +43,8 @@ import {
   tabSwitch,
   targetOf,
   targetProblems,
+  type ConflictDraft,
+  type ConflictPick,
   type CvFile,
   type ImportExtras,
   type Suggestion,
@@ -94,7 +101,8 @@ export function Bank() {
   }, [waiting]);
 
   const view = useMemo(() => importView(bank, files, cvs), [bank, files, cvs]);
-  const conflicts = view.conflicts.filter((conflict) => !settled.has(settledKey(conflict)));
+  // Memoised: ConflictCards drops drafts when this list changes, and it changes only with the view or a settle.
+  const conflicts = useMemo(() => view.conflicts.filter((conflict) => !settled.has(settledKey(conflict))), [view.conflicts, settled]);
 
   const announce = (text: string, saved: boolean) => setStatus({ text, saved, at: Date.now() });
 
@@ -224,27 +232,16 @@ export function Bank() {
             {status.text}
           </p>
         )}
-        {conflicts.length > 0 && (
-          <section aria-labelledby="conflicts-title" className="flex flex-col gap-3">
-            <header className="px-2">
-              <h2 id="conflicts-title" className="type-card-title">
-                {im.conflictsTitle}
-              </h2>
-              <p className="mt-1 max-w-[68ch] text-ink-2 type-body">{im.conflictsBody}</p>
-            </header>
-            {conflicts.map((conflict) => (
-              <ConflictCard
-                key={settledKey(conflict)}
-                conflict={conflict}
-                settleable={canSettle(bank, conflict)}
-                onSettled={(what) => {
-                  setSettled((current) => new Set([...current, settledKey(conflict)]));
-                  announce(im.settled(what), true);
-                }}
-              />
-            ))}
-          </section>
-        )}
+        {/* Always drawn here, with no card too: it holds the cards' drafts, and a pick being saved has no card. */}
+        <ConflictCards
+          conflicts={conflicts}
+          bank={bank}
+          onSettled={(key, what) => {
+            setSettled((current) => new Set([...current, key]));
+            announce(im.settled(what), true);
+          }}
+          onLost={() => announce(im.notApplied, false)}
+        />
         {pending.length > 0 && (
           <ol className="flex flex-col gap-gutter">
             {pending.map((item) => (
@@ -817,57 +814,194 @@ function EditBox({ value, invalid, onChange }: { value: string; invalid: boolean
 
 const valueText = (value: ClaimValue) => (value.field === 'dates' ? e.dates(value.start, value.end) : value.url);
 
-function ConflictCard({ conflict, settleable, onSettled }: { conflict: Conflict; settleable: boolean; onSettled: (what: string) => void }) {
+const conflictWhat = (conflict: Conflict) =>
+  conflict.subject.kind === 'role' ? im.roleWhat(conflict.subject.title ?? '', conflict.subject.employer) : conflict.subject.name;
+
+type SettlePick = { option: number } | { typed: ClaimValue };
+
+/**
+ * The conflict cards of the Import tab, and what each one holds before it is settled (its ConflictDraft, by
+ * settledKey). The drafts are kept here, not in a card: a pick is drawn at once, so the card that asked is gone
+ * before the answer comes (the conflict leaves the list, or shows other values), and a pick that couldn't be saved is
+ * taken back as a new card, which reads its draft. And here, not in Bank: this is drawn with the Import tab only, at
+ * one fixed place and also when it has no card to show. So every draft goes when the tab's content goes (the leave
+ * ask says typed words will be lost, and a refusal is never said again on the way back), and none goes while its
+ * settle runs.
+ */
+function ConflictCards({
+  conflicts,
+  bank,
+  onSettled,
+  onLost,
+}: {
+  conflicts: readonly Conflict[];
+  bank: FactBank | null;
+  /** The pick was saved. Also called when the tab was left meanwhile: the save landed all the same. */
+  onSettled: (key: string, what: string) => void;
+  /** The pick wasn't saved, and no card is left to say so. */
+  onLost: () => void;
+}) {
   const { actions } = useApp();
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, ConflictDraft>>(() => new Map());
+  // One counter for every refusal on every card, the checks before a try included: each refusal is a new line, so
+  // it is read out again and takes a lost focus again.
+  const attempts = useRef(0);
+  const inFlight = useRef(new Set<string>());
+  // The cards drawn now, set as they are drawn: a settle that ends right after its take-back finds the list the
+  // take-back drew.
+  const keys = conflicts.map(settledKey);
+  const drawn = useRef(keys);
+  drawn.current = keys;
+  // Set by every run of the effect: in development React runs it, cleans it up and runs it again.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // A draft is kept only for a conflict in the list, or one whose settle is still running.
+  const prune = () => {
+    const flying = new Set(inFlight.current);
+    const held = drawn.current;
+    setDrafts((current) => pruneHeld(current, held, flying));
+  };
+  useEffect(() => {
+    const flying = new Set(inFlight.current);
+    setDrafts((current) => pruneHeld(current, conflicts.map(settledKey), flying));
+  }, [conflicts]);
+
+  const change = (key: string, make: (was: ConflictDraft) => ConflictDraft) =>
+    setDrafts((current) => draftFor(current, key, make(current.get(key) ?? NO_DRAFT)));
+  const refuse = (key: string, text: string) => {
+    const attempt = ++attempts.current;
+    change(key, (was) => ({ ...was, problem: { text, attempt } }));
+  };
+
+  const settle = async (conflict: Conflict, pick: SettlePick) => {
+    const key = settledKey(conflict);
+    // One try at a time on a conflict: the card a take-back draws is new, and not busy.
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    change(key, (was) => ({ ...was, problem: null }));
+    let result: Awaited<ReturnType<typeof actions.settleConflict>>;
+    try {
+      result = await actions.settleConflict(conflict, pick);
+    } catch (error) {
+      inFlight.current.delete(key);
+      prune();
+      throw error;
+    }
+    if (result.kind === 'ok') {
+      inFlight.current.delete(key);
+      setDrafts((current) => draftFor(current, key, NO_DRAFT));
+      onSettled(key, conflictWhat(conflict));
+      return;
+    }
+    if (mounted.current && drawn.current.includes(key)) {
+      // The sentence first, and only then is the key out of the flight: a draft is never left under a key no card holds.
+      refuse(key, result.problem);
+      inFlight.current.delete(key);
+      prune();
+      return;
+    }
+    // No card to say it on: the conflict isn't in the copy now shown, or the tab was left. The status line says it.
+    inFlight.current.delete(key);
+    prune();
+    onLost();
+  };
+
+  if (conflicts.length === 0) return null;
+  return (
+    <section aria-labelledby="conflicts-title" className="flex flex-col gap-3">
+      <header className="px-2">
+        <h2 id="conflicts-title" className="type-card-title">
+          {im.conflictsTitle}
+        </h2>
+        <p className="mt-1 max-w-[68ch] text-ink-2 type-body">{im.conflictsBody}</p>
+      </header>
+      {conflicts.map((conflict) => {
+        const key = settledKey(conflict);
+        return (
+          <ConflictCard
+            key={key}
+            conflict={conflict}
+            settleable={canSettle(bank, conflict)}
+            draft={drafts.get(key) ?? NO_DRAFT}
+            onDraft={(make) => change(key, make)}
+            onRefuse={(text) => refuse(key, text)}
+            onUse={(pick) => settle(conflict, pick)}
+          />
+        );
+      })}
+    </section>
+  );
+}
+
+function ConflictCard({
+  conflict,
+  settleable,
+  draft,
+  onDraft,
+  onRefuse,
+  onUse,
+}: {
+  conflict: Conflict;
+  settleable: boolean;
+  /** The pick, the typed words and the refusal: held by ConflictCards, so the card a take-back draws shows them. */
+  draft: ConflictDraft;
+  onDraft: (make: (was: ConflictDraft) => ConflictDraft) => void;
+  onRefuse: (text: string) => void;
+  onUse: (pick: SettlePick) => Promise<void>;
+}) {
   const id = useId();
-  const [picked, setPicked] = useState<number | 'typed' | null>(null);
-  const [typed, setTyped] = useState({ start: '', end: '', present: false, link: '' });
-  // "Neither, I'll type it" keeps its words here, not in the Bank: lost with the card, so a tab switch asks first. Only
-  // for the tab switch: the router holds one leave guard, and setting one here would replace the import's own.
-  useTyping(picked === 'typed' && (typed.start.trim() !== '' || typed.end.trim() !== '' || typed.present || typed.link.trim() !== ''));
-  const [problem, setProblem] = useState<{ text: string; attempt: number } | null>(null);
+  const { picked, typed, problem } = draft;
+  // The picked value's place now: the tiles change places when a file is picked again, and the pick stays with its value.
+  const at = pickedOption(conflict, picked);
+  const neither = picked?.kind === 'typed';
+  // "Neither, I'll type it" keeps its words in the draft, not in the bank: lost with the tab's content, so a tab switch
+  // asks first. Only for the tab switch: the router holds one leave guard, and setting one here would replace the import's own.
+  useTyping(neither && (typed.start.trim() !== '' || typed.end.trim() !== '' || typed.present || typed.link.trim() !== ''));
   const [busy, setBusy] = useState(false);
-  const working = useRef(false);
-  const refuse = (text: string) => setProblem((current) => ({ text, attempt: (current?.attempt ?? 0) + 1 }));
-  const what =
-    conflict.subject.kind === 'role' ? im.roleWhat(conflict.subject.title ?? '', conflict.subject.employer) : conflict.subject.name;
+  const what = conflictWhat(conflict);
+  const setTyped = (next: ConflictDraft['typed']) => onDraft((was) => ({ ...was, typed: next }));
 
   const use = async () => {
-    if (working.current) return;
-    if (picked === null) return refuse(im.pickFirst);
-    let pick: { option: number } | { typed: ClaimValue };
-    if (picked === 'typed') {
+    let pick: SettlePick;
+    if (neither) {
       if (conflict.field === 'dates') {
         const start = readMonth(typed.start);
         const end = typed.present ? 'present' : readMonth(typed.end);
-        if (!start || !end) return refuse(im.problems['not-a-month']);
-        if (end !== 'present' && end < start) return refuse(im.problems['end-before-start']);
+        if (!start || !end) return onRefuse(im.problems['not-a-month']);
+        if (end !== 'present' && end < start) return onRefuse(im.problems['end-before-start']);
         pick = { typed: { field: 'dates', start, end } };
       } else {
-        if (!typed.link.trim()) return refuse(im.problems.empty);
+        if (!typed.link.trim()) return onRefuse(im.problems.empty);
         pick = { typed: { field: 'link', url: typed.link.trim() } };
       }
-    } else pick = { option: picked };
-    working.current = true;
+    } else if (at === null) return onRefuse(im.pickFirst);
+    else pick = { option: at };
+    // A second try on this conflict while one runs is refused by ConflictCards.
     setBusy(true);
-    const result = await actions.settleConflict(conflict, pick).finally(() => {
-      working.current = false;
-      setBusy(false);
-    });
-    if (result.kind !== 'ok') return refuse(result.problem);
-    onSettled(what);
+    await onUse(pick).finally(() => setBusy(false));
   };
 
-  const tile = (index: number | 'typed', body: ReactNode) => (
+  const tile = (name: number | 'typed', checked: boolean, pick: ConflictPick, body: ReactNode) => (
     <label
-      key={index}
+      key={name}
       className={cx(
         'flex min-w-0 flex-1 basis-56 cursor-pointer flex-col gap-2 rounded-tile p-4',
         'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring',
-        picked === index ? 'on-inverse' : 'bg-background',
+        checked ? 'on-inverse' : 'bg-background',
       )}
     >
-      <input type="radio" name={`${id}-pick`} checked={picked === index} onChange={() => (setPicked(index), setProblem(null))} className="sr-only" />
+      <input
+        type="radio"
+        name={`${id}-pick`}
+        checked={checked}
+        onChange={() => onDraft((was) => ({ ...was, picked: pick, problem: null }))}
+        className="sr-only"
+      />
       {body}
     </label>
   );
@@ -882,7 +1016,7 @@ function ConflictCard({ conflict, settleable, onSettled }: { conflict: Conflict;
         <div className="flex flex-wrap gap-3">
           {conflict.options.map((option, index) =>
             settleable ? (
-              tile(index, <OptionBody value={option.value} claims={option.claims} checked={picked === index} />)
+              tile(index, at === index, { kind: 'value', key: optionKey(option.value) }, <OptionBody value={option.value} claims={option.claims} checked={at === index} />)
             ) : (
               <div key={index} className="flex min-w-0 flex-1 basis-56 flex-col gap-2 rounded-tile bg-background p-4">
                 <OptionBody value={option.value} claims={option.claims} checked={false} />
@@ -892,14 +1026,16 @@ function ConflictCard({ conflict, settleable, onSettled }: { conflict: Conflict;
           {settleable &&
             tile(
               'typed',
+              neither,
+              { kind: 'typed' },
               <span className="flex items-center gap-2 type-body-strong">
-                {picked === 'typed' ? <Check size={16} strokeWidth={1.75} aria-hidden /> : <CircleDashed size={16} strokeWidth={1.75} aria-hidden />}
+                {neither ? <Check size={16} strokeWidth={1.75} aria-hidden /> : <CircleDashed size={16} strokeWidth={1.75} aria-hidden />}
                 {im.neither}
               </span>,
             )}
         </div>
       </fieldset>
-      {settleable && picked === 'typed' && (
+      {settleable && neither && (
         <div className="grid gap-4 rounded-tile bg-background p-4 sm:grid-cols-2">
           {conflict.field === 'dates' ? (
             <>
@@ -925,7 +1061,7 @@ function ConflictCard({ conflict, settleable, onSettled }: { conflict: Conflict;
       {settleable ? (
         <div className="flex flex-col gap-2">
           {problem && (
-            <Reason key={problem.attempt} alert>
+            <Reason key={problem.attempt} alert takeLostFocus>
               {problem.text}
             </Reason>
           )}
