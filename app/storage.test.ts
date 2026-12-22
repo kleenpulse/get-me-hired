@@ -120,6 +120,31 @@ function memoryDatabase(initial: unknown): { factory: Pick<IDBFactory, 'open'>; 
   return { factory: idb.factory as unknown as Pick<IDBFactory, 'open'>, record: () => idb.records.get('data') };
 }
 
+describe('reading the data with every application record', () => {
+  it('fails when the browser stops the read with no error of its own, and never waits for good', async () => {
+    const idb = fakeIndexedDb({ data: emptyData() });
+    vi.stubGlobal('IDBKeyRange', idb.keyRange);
+    // 'abort' fires alone, with no 'error' before it.
+    const open = () => {
+      const request = idb.factory.open();
+      const { transaction } = request.result;
+      return Object.assign(request, {
+        result: {
+          ...request.result,
+          transaction: () => {
+            const made = transaction();
+            setTimeout(() => made.abort(), 0);
+            return made;
+          },
+        },
+      });
+    };
+    vi.stubGlobal('indexedDB', { open });
+    const waited = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 200));
+    await expect(Promise.race([loadApplicationRecords(), waited])).rejects.toThrow('The read was stopped');
+  });
+});
+
 describe('saving over another tab (NFR-7)', () => {
   const data = (marker: string): AppData => ({ ...emptyData(), notes: marker }) as unknown as AppData;
 

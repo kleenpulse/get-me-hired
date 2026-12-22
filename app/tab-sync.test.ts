@@ -181,6 +181,28 @@ describe("another tab's hunt progress (FR-4.15)", () => {
 });
 
 describe('another tab saved data in a newer format (FRD §11.4, D24)', () => {
+  it('is found by a read of the records too, said once, and the read still fails', async () => {
+    const shared = sharedStorage(emptyData());
+    const one = tab(shared.storage);
+    await one.sync.reload();
+    shared.newerTabSaves();
+    const read = () => Promise.reject(new NewerDataError());
+    await expect(one.sync.reading(read)).rejects.toBeInstanceOf(NewerDataError);
+    expect(one.newer()).toBe(1);
+    await expect(one.sync.reading(read)).rejects.toBeInstanceOf(NewerDataError);
+    expect(one.newer()).toBe(1);
+  });
+
+  it('is not said for a read that failed for another reason, which gives its own error', async () => {
+    const shared = sharedStorage(emptyData());
+    const one = tab(shared.storage);
+    // A save a reload would show: none is made for this failure.
+    shared.otherTabSaves({});
+    await expect(one.sync.reading(() => Promise.reject(new Error('The read failed')))).rejects.toThrow('The read failed');
+    expect([one.newer(), one.shown.length]).toEqual([0, 0]);
+    await expect(one.sync.reading(async () => 'read')).resolves.toBe('read');
+  });
+
   it('says so once, writes nothing, and every later write comes back unsaved', async () => {
     const shared = sharedStorage(at(2));
     const mine = tab(shared.storage);
