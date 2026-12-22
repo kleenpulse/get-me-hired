@@ -46,10 +46,14 @@ This is being built in the open. It is not deployed yet, so for now you run it o
 
 | Works today | Not yet |
 |---|---|
-| Sample mode: explore the whole app with invented leads and no key | Fresh LinkedIn and X posts (they need web search on a paid key) |
-| A real hunt of the Hacker News "Who is hiring?" thread, on a free Google Gemini key or OpenRouter | Funding news (it needs a page reader that returns links) |
-| Today, Board, Draft checker, History, Profile, Data and Settings | Building your profile from a CV or a LinkedIn PDF |
-| Follow-up rules, a do-not-contact list, undo, notes, search and filters | Fitting one true CV to one job (specified in the FRD, not built) |
+| Sample mode: explore the app with invented leads and no key | Reading a PDF, such as a PDF CV or a LinkedIn export |
+| A real hunt of the Hacker News "Who is hiring?" thread, on a free Google Gemini key or OpenRouter | Reading a job post from its link (you paste the text for now) |
+| Funding news (Worldwide, UK, France) and fresh LinkedIn and X posts, once you add a Firecrawl key. Posts are read from search previews only | Turning a CV into a finished page or PDF |
+| Your profile, filled in from a Word CV or a portfolio page (the page needs a Firecrawl key). You check every field before it is saved | AI rewording of CV lines, with a check of each line against your facts |
+| A bank of true facts about your work, from your write-ups, your CV, your profile, or typed by hand | |
+| Applications: keep the job post, mark what it asks for, link the facts that back it, and track each one on a board | |
+| A CV proposed for one job from your facts, which you edit by hand and save | |
+| Follow-up rules, a do-not-contact list, a draft checker, undo, notes, search and filters | |
 | Backup as a ZIP, and a linked folder in Chrome and Edge | |
 | Install as an app and read your leads offline | |
 | A monthly spending cap, and an optional passphrase for your keys | |
