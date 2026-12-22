@@ -134,6 +134,20 @@ export class TabSync {
   }
 
   /**
+   * Runs a read of what is stored that is not this class's own, such as the applications' records. It fails as the
+   * read does; one that found data in a newer format marks this tab first, as a reload does, so the screen that says
+   * to reload shows, and never only a "try again" that can't work.
+   */
+  async reading<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (error) {
+      if (error instanceof NewerDataError) await this.reload().catch(() => {});
+      throw error;
+    }
+  }
+
+  /**
    * Writes a copy of the data. Never over another tab's newer save, and never a copy built before a reload. With
    * `takeBack`, a write that doesn't land takes its change back in the same queue run (TakeBack).
    */

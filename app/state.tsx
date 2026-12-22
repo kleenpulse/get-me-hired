@@ -279,14 +279,15 @@ interface Actions {
   /**
    * Edits the fact bank by hand (FR-11.8): the change runs on the bank in the newest data, inside the
    * save, so another tab's bank is built on, and the answer is the one applied. `not-saved` when
-   * another tab saved at the same moment: nothing changed.
+   * another tab saved at the same moment, `not-read` when the stored applications couldn't be read first:
+   * nothing changed.
    */
   /**
    * Applies a bank edit to the newest bank. `reserved` holds the fact ids stored evidence names, for a new
    * fact to avoid; stored briefs are brought in line with the new bank in the same save (FRD D24).
    * `applicationsChanged` counts applications a requirement of which changed its skills, for the screen to say.
    */
-  editBank: (change: (bank: FactBank, reserved: ReadonlySet<string>) => EditResult) => Promise<(EditResult & { applicationsChanged?: number }) | { kind: 'not-saved' }>;
+  editBank: (change: (bank: FactBank, reserved: ReadonlySet<string>) => EditResult) => Promise<(EditResult & { applicationsChanged?: number }) | { kind: 'not-saved' } | { kind: 'not-read' }>;
   /** How many applications' evidence links any of these facts (for a delete confirm). */
   applicationsLinking: (factIds: readonly string[]) => Promise<number>;
   /** How many applications have a requirement that names this skill (for the delete confirm). */
@@ -1040,6 +1041,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [hunt.running, hunt.sample]);
 
   const actions = useMemo<Actions>(() => {
+    /** Every application record as held now: in memory with saving off, else read from storage. */
+    const heldRecords = async (): Promise<ApplicationRecord[]> =>
+      savingOffRef.current ? [...memoryRecords.current.values()] : await tabSync.reading(loadApplicationRecords);
     const update = (key: string, change: (lead: Lead, moment: Date) => Lead) =>
       setData((current) => {
         const moment = new Date();
@@ -1256,8 +1260,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // Loaded with the screen that uses them, so the first page load doesn't pay for the bank's code.
       acceptSuggestion: async (entry, acceptance) => {
-        const [{ acceptInto }, { evidenceFactIds, bankRepair }] = await Promise.all([import('./bank-screen'), import('./evidence-repair')]);
-        const reserved = evidenceFactIds(savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords());
+        // Only this first step is caught: nothing has changed yet, so it is true that the change wasn't applied.
+        let screen: typeof import('./bank-screen');
+        let repair: typeof import('./evidence-repair');
+        let held: ApplicationRecord[];
+        try {
+          [screen, repair] = await Promise.all([import('./bank-screen'), import('./evidence-repair')]);
+          held = await heldRecords();
+        } catch {
+          return { kind: 'invalid', problems: [strings.bank.import.notApplied] };
+        }
+        const { acceptInto } = screen;
+        const { evidenceFactIds, bankRepair } = repair;
+        const reserved = evidenceFactIds(held);
         // Worked out on the data React holds as it applies the change (commit), so the answer the screen
         // shows is the one that was applied, even when another tab's save landed a moment before.
         let result: AcceptResult | null = null;
@@ -1286,19 +1301,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       applicationsNaming: async (skill) => {
-        const held = savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords();
+        const held = await heldRecords();
         return held.filter((record) => record.brief?.requirements.some((requirement) => requirement.skills.includes(skill))).length;
       },
 
       applicationsLinking: async (factIds) => {
         const wanted = new Set(factIds);
-        const held = savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords();
+        const held = await heldRecords();
         return held.filter((record) => record.brief?.evidence?.some((link) => link.factIds.some((id) => wanted.has(id)))).length;
       },
 
       editBank: async (change) => {
-        const { evidenceFactIds, bankRepair, repairedRecord } = await import('./evidence-repair');
-        const held = savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords();
+        // Only this first step is caught, as in acceptSuggestion.
+        let repair: typeof import('./evidence-repair');
+        let held: ApplicationRecord[];
+        try {
+          repair = await import('./evidence-repair');
+          held = await heldRecords();
+        } catch {
+          return { kind: 'not-read' };
+        }
+        const { evidenceFactIds, bankRepair, repairedRecord } = repair;
         const reserved = evidenceFactIds(held);
         let result: EditResult | null = null;
         const banks: { before: FactBank | null; after: FactBank | null } = { before: null, after: null };

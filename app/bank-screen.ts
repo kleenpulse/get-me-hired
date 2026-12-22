@@ -791,12 +791,21 @@ export async function confirmedBankChange(
     change: GuardedChange;
   },
 ): Promise<EditResult | null> {
-  let first = options.sentence(options.bank(), await options.apps());
+  // The count is read from storage. With no count there is no true sentence to ask, so the change is not made.
+  const count = () => options.apps().catch(() => null);
+  const unread = () => {
+    refuse(strings.bank.import.notApplied);
+    return null;
+  };
+  const counted = await count();
+  if (counted === null) return unread();
+  let first = options.sentence(options.bank(), counted);
   if (first === null) {
     // Not in the bank this screen shows. The newest bank may hold it again (a skill is found by name, and one can
     // come back), so the change runs guarded by a sentence nothing matches: gone, the change refuses in its own
     // words; back, nothing is changed and the question is asked about what is there now.
-    const apps = await options.apps();
+    const apps = await count();
+    if (apps === null) return unread();
     const guarded = unlessChanged('', (bank) => options.sentence(bank, apps), options.change);
     const result = await run(guarded.change);
     first = guarded.changedTo();
@@ -804,7 +813,11 @@ export async function confirmedBankChange(
   }
   const done: { result: EditResult | null } = { result: null };
   const outcome = await askThenAct(ask, first, async (shown) => {
-    const apps = await options.apps();
+    const apps = await count();
+    if (apps === null) {
+      unread();
+      return { kind: 'refused' };
+    }
     const guarded = unlessChanged(shown, (bank) => options.sentence(bank, apps), options.change);
     done.result = await run(guarded.change);
     const changedTo = guarded.changedTo();

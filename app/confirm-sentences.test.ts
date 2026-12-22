@@ -73,6 +73,39 @@ describe('a bank delete never runs on a stale sentence (confirmedBankChange)', (
     expect(s.held.bank.roles.some((role) => role.id === 'r_acme')).toBe(false);
   });
 
+  // The count is read from storage before the first ask, again when the entry isn't on the screen, and after the yes.
+  it.each([
+    { reads: 1, gone: false, asks: 0, when: 'before the ask' },
+    { reads: 2, gone: true, asks: 0, when: 'when the screen no longer holds the entry' },
+    { reads: 2, gone: false, asks: 1, when: 'after the yes' },
+  ])('changes nothing and says so when the count can’t be read $when', async ({ reads, gone, asks }) => {
+    const s = store(sampleBank());
+    const shown = gone ? ok(removeEntry(s.held.bank, 'r_acme')) : s.held.bank;
+    let asked = 0;
+    let read = 0;
+    const result = await confirmedBankChange(
+      s.run,
+      s.refuse,
+      async () => {
+        asked += 1;
+        return true;
+      },
+      {
+        bank: () => shown,
+        apps: async () => {
+          read += 1;
+          if (read === reads) throw new Error('The read failed');
+          return 0;
+        },
+        sentence: (bank, apps) => removeEntrySentence(bank, 'r_acme', apps),
+        change: (bank) => removeEntry(bank, 'r_acme'),
+      },
+    );
+    expect(result).toBeNull();
+    expect({ asked, read, runs: s.held.runs, refused: s.held.refused }).toEqual({ asked: asks, read: reads, runs: 0, refused: [strings.bank.import.notApplied] });
+    expect(s.held.bank).toEqual(sampleBank());
+  });
+
   it('changes nothing when the user says no to the new sentence', async () => {
     const s = store(sampleBank());
     let asks = 0;

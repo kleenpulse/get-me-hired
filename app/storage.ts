@@ -410,6 +410,8 @@ export async function loadSavedState(): Promise<{ data: AppData | null; records:
         resolve({ data: saved ? withDefaults(saved) : null, records: (all.result as unknown[]).filter(isApplicationRecord) });
       };
       transaction.onerror = () => reject(transaction.error ?? new Error('The read failed'));
+      // One stopped after its requests were answered fires no error, and a caller would wait on it for good.
+      transaction.onabort = () => reject(transaction.error ?? new Error('The read was stopped'));
     });
   } finally {
     database.close();

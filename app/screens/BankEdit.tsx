@@ -106,6 +106,11 @@ export function useEdit(held?: ProblemStore) {
         store.refuse(w.notSaved);
         return null;
       }
+      // The stored applications couldn't be read, so nothing was tried. Never notSaved: that names another tab.
+      if (result.kind === 'not-read') {
+        store.refuse(t.import.notApplied);
+        return null;
+      }
       if (result.kind === 'invalid') {
         // A confirm sentence that went stale says nothing here: confirmedChange asks again with the new one.
         if (result.code !== 'changed') store.refuse(result.problem);
