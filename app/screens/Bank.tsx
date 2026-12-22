@@ -21,6 +21,7 @@ import { webAddress } from '@/core/web-address';
 import type { WriteUpFile } from '@/core/write-ups';
 import {
   addedLine,
+  addGate,
   bankCounts,
   canSettle,
   cvExtras,
@@ -42,9 +43,11 @@ import {
   readCvImport,
   readMonth,
   readWriteUpFiles,
+  refusedSuggestion,
   tabSwitch,
   targetOf,
   targetProblems,
+  type CardAdd,
   type ConflictDraft,
   type ConflictPick,
   type CvFile,
@@ -87,6 +90,11 @@ export function Bank() {
   // session, `landing` while the pick is being saved. Both here, since Bank stays when the Import tab is left.
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const [landing, setLanding] = useState<ReadonlySet<string>>(new Set());
+  // The cards whose add runs now, here for the same reason: one drawn again after a switch of tabs still knows.
+  const running = useRef(new Set<string>());
+  const [adding, setAdding] = useState<ReadonlySet<string>>(new Set());
+  const gate = addGate(running.current, setAdding);
+  const cardAdd = (key: string): CardAdd => ({ busy: adding.has(key), run: (work) => gate(key, work) });
   // Lime only for what reached the bank (DESIGN.md, Tints). A skip is plain news.
   const [status, setStatus] = useState<{ text: string; saved: boolean; at: number } | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -265,7 +273,8 @@ export function Bank() {
                 <SuggestionCard
                   item={item}
                   bank={bank}
-                  onChange={(next) => setPending((current) => current.map((known) => (known.id === item.id ? next : known)))}
+                  adding={cardAdd(item.id)}
+                  onChange={(update) => setPending((current) => current.map((known) => (known.id === item.id ? update(known) : known)))}
                   onDone={(message, saved) => {
                     setPending((current) => current.filter((known) => known.id !== item.id));
                     announce(message, saved);
@@ -300,21 +309,21 @@ export function Bank() {
               if (item.skills.some((row) => !row.held)) {
                 cards.push(
                   <li key={`${item.id}-skills`}>
-                    <CvSkillsCard extras={item} onChange={changeSkills} onDone={done('skills')} />
+                    <CvSkillsCard extras={item} adding={cardAdd(`${item.id}-skills`)} onChange={changeSkills} onDone={done('skills')} />
                   </li>,
                 );
               }
               if (item.links.some((row) => !row.held)) {
                 cards.push(
                   <li key={`${item.id}-links`}>
-                    <CvLinksCard extras={item} onChange={changeLinks} onDone={done('links')} />
+                    <CvLinksCard extras={item} adding={cardAdd(`${item.id}-links`)} onChange={changeLinks} onDone={done('links')} />
                   </li>,
                 );
               }
               if (item.details.length > 0) {
                 cards.push(
                   <li key={`${item.id}-details`}>
-                    <ProfileDetailsCard extras={item} onChange={changeDetails} onDone={done('details')} />
+                    <ProfileDetailsCard extras={item} adding={cardAdd(`${item.id}-details`)} onChange={changeDetails} onDone={done('details')} />
                   </li>,
                 );
               }
@@ -571,20 +580,19 @@ function ReadSummary({ read, waiting }: { read: ReadState; waiting: number }) {
 function SuggestionCard({
   item,
   bank,
+  adding,
   onChange,
   onDone,
 }: {
   item: Suggestion;
   bank: FactBank | null;
-  onChange: (next: Suggestion) => void;
+  adding: CardAdd;
+  /** Changes the card as it is held then, never as it was drawn: an add may be running, and it ends later. */
+  onChange: (update: (held: Suggestion) => Suggestion) => void;
   onDone: (message: string, saved: boolean) => void;
 }) {
   const { actions } = useApp();
   const id = useId();
-  // While an add is being applied, a second press can't add the same entry twice. The ref is set at once, so two
-  // presses before the next render are caught too; the state only greys the button.
-  const [busy, setBusy] = useState(false);
-  const working = useRef(false);
   // A refusal outlives a switch to another tab (Bank holds it), so its line can be drawn again on the way back. Only one
   // made while this card is drawn takes a lost focus: an old one would pull the page to it.
   const [drawnAt] = useState(item.attempt);
@@ -596,27 +604,25 @@ function SuggestionCard({
   const hasBankItems = bank !== null && bank.roles.length + bank.projects.length > 0;
   const kinds: TargetForm['kind'][] = hasBankItems ? ['project', 'role', 'existing'] : ['project', 'role'];
 
-  const setForm = (change: Partial<TargetForm>) => onChange({ ...item, form: { ...form, ...change }, problem: null });
-  const setProject = (change: Partial<TargetForm['project']>) => setForm({ project: { ...form.project, ...change } });
-  const setRole = (change: Partial<TargetForm['role']>) => setForm({ role: { ...form.role, ...change } });
-  const decide = (index: number, decision: Decision) => onChange({ ...item, decisions: decisions.map((known, at) => (at === index ? decision : known)), problem: null });
+  const changeForm = (update: (form: TargetForm) => TargetForm) => onChange((held) => ({ ...held, form: update(held.form), problem: null }));
+  const setForm = (change: Partial<TargetForm>) => changeForm((held) => ({ ...held, ...change }));
+  const setProject = (change: Partial<TargetForm['project']>) => changeForm((held) => ({ ...held, project: { ...held.project, ...change } }));
+  const setRole = (change: Partial<TargetForm['role']>) => changeForm((held) => ({ ...held, role: { ...held.role, ...change } }));
+  const decide = (index: number, decision: Decision) =>
+    onChange((held) => ({ ...held, decisions: held.decisions.map((known, at) => (at === index ? decision : known)), problem: null }));
 
-  const refuse = (problem: string) => onChange({ ...item, showErrors: true, problem, attempt: item.attempt + 1 });
+  const refuse = (problem: string) => onChange((held) => refusedSuggestion(held, problem));
 
   const add = async () => {
-    if (working.current) return;
     if (Object.keys(problems).length > 0 || left > 0 || emptyEdits.some(Boolean)) {
       return refuse(Object.keys(problems).length > 0 ? im.fixFirst : left > 0 ? im.left(left) : im.emptyEdit);
     }
     const facts: FactDecision[] = decisions.map((decision, index) =>
       decision === 'edit' ? { kind: 'edit', text: edits[index] ?? '' } : decision === 'drop' ? { kind: 'drop' } : { kind: 'keep' },
     );
-    working.current = true;
-    setBusy(true);
-    const result = await actions.acceptSuggestion(entry, { target: targetOf(form), facts }).finally(() => {
-      working.current = false;
-      setBusy(false);
-    });
+    const result = await adding.run(() => actions.acceptSuggestion(entry, { target: targetOf(form), facts }));
+    // This card's add already runs: a second press adds nothing.
+    if (result === null) return;
     // The choices stay on the card when it can't be added, so another target can be picked without deciding again.
     if (result.kind !== 'ok') return refuse(im.couldNotAdd(result.problems.join('; ')));
     const name =
@@ -743,7 +749,7 @@ function SuggestionCard({
           {left > 0 && (
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-ink-2 type-small">{im.left(left)}</span>
-              <Button variant="quiet" onClick={() => onChange({ ...item, decisions: decisions.map((known) => known ?? 'keep'), problem: null })}>
+              <Button variant="quiet" onClick={() => onChange((held) => ({ ...held, decisions: held.decisions.map((known) => known ?? 'keep'), problem: null }))}>
                 {im.keepRest}
               </Button>
             </div>
@@ -783,7 +789,7 @@ function SuggestionCard({
                   <EditBox
                     value={edits[index] ?? ''}
                     invalid={showErrors && emptyEdits[index] === true}
-                    onChange={(text) => onChange({ ...item, edits: edits.map((known, at) => (at === index ? text : known)), problem: null })}
+                    onChange={(text) => onChange((held) => ({ ...held, edits: held.edits.map((known, at) => (at === index ? text : known)), problem: null }))}
                   />
                 )}
               </li>
@@ -798,10 +804,11 @@ function SuggestionCard({
         </Reason>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={Plus} disabled={busy} onClick={() => void add()}>
+        <Button icon={Plus} disabled={adding.busy} onClick={() => void add()}>
           {im.add}
         </Button>
-        <Button variant="quiet" onClick={() => onDone(fromCv ? im.skippedRole(entry.title) : im.skippedFile(entry.file), false)}>
+        {/* Off while the add runs: it says nothing from the entry was saved, and the add may yet save it. */}
+        <Button variant="quiet" disabled={adding.busy} onClick={() => onDone(fromCv ? im.skippedRole(entry.title) : im.skippedFile(entry.file), false)}>
           {fromCv ? im.skipRole : im.skip}
         </Button>
       </div>
