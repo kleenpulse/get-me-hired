@@ -23,8 +23,8 @@ const BY_SOURCE: Record<Source, { own: Record<DialogWord, string>; said: typeof 
 };
 type DialogWord = 'confirmTitle' | 'replaceProfile' | 'replaceBank' | 'replaceApplications';
 
-/** The words of the "bring it in?" dialog that name the source, and the sentence when nothing could be saved. */
-export function importDialogWords(from: Source): Record<DialogWord | 'keepNote' | 'notSaved', string> {
+/** The words of the "bring it in?" dialog that name the source, and the two sentences when nothing was brought in. */
+export function importDialogWords(from: Source): Record<DialogWord | 'keepNote' | 'notSaved' | 'notRead', string> {
   const { own, said, keepNote } = BY_SOURCE[from];
   return {
     confirmTitle: own.confirmTitle,
@@ -33,6 +33,7 @@ export function importDialogWords(from: Source): Record<DialogWord | 'keepNote' 
     replaceApplications: own.replaceApplications,
     keepNote,
     notSaved: said.notSaved,
+    notRead: said.notRead,
   };
 }
 

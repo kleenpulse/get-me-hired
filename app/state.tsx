@@ -52,7 +52,7 @@ import {
   type Persistence,
   type StoredKeys,
 } from './storage';
-import type { Incoming, MergeSummary } from './backup';
+import type { ImportOutcome, Incoming } from './backup';
 import { downloadBlob } from './download';
 import { addressesAt, deletePerson, deleteShownReports, longerLeft, personToFind, reportsNaming, type ShownReport } from './erase';
 import { capAllowsStart, capState, spendRecords, type CapState } from './cap';
@@ -197,15 +197,16 @@ interface Actions {
     block: BlockEntry | null,
     dropReports?: readonly ShownReport[],
   ) => Promise<{ outcome: 'deleted' | 'gone' | 'not-saved'; longerLeft: number; reportsDeleted: number; reportsStill: { date: string; reportName: string }[] }>;
-  /** Downloads a backup ZIP of the real data, and notes the date (FR-9.2). */
-  /** Downloads a backup. `cvsLeftOut` counts the stored CVs no file can hold (backup.ts, cvFile), for the screen to say. */
-  exportBackup: () => Promise<{ cvsLeftOut: number }>;
+  /**
+   * Downloads a backup ZIP of the real data, and notes the date (FR-9.2). `cvsLeftOut` counts the stored CVs no
+   * file can hold (backup.ts, cvFile), for the screen to say. `not-made`: no file was given, and no date noted.
+   */
+  exportBackup: () => Promise<{ kind: 'made'; cvsLeftOut: number } | { kind: 'not-made' }>;
   /**
    * Brings a read backup in, merged by lead key (FR-6.8). The profile and the fact bank are
    * replaced only when the user says so. Resolves with what happened.
    */
-  /** `saved` is false when nothing was brought in, because another tab saved first or storage failed. */
-  importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean, replaceApplications?: boolean) => Promise<MergeSummary & { saved: boolean }>;
+  importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean, replaceApplications?: boolean) => Promise<ImportOutcome>;
   /**
    * Starts an application from a pasted job post (FR-12.1, FR-12.3): its row and its post are saved in one
    * transaction (FRD D24). `not-saved` when another tab saved first: nothing was made.
@@ -1246,16 +1247,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // The backup code loads only when it's used, so the first page load doesn't pay for it.
       exportBackup: async () => {
-        const { backupFileName, backupZip, cvsNotInBackup } = await import('./backup');
         const now = new Date();
-        // The rows and the posts come from one read of what is saved, so a backup holds one save and never
-        // mixes two. With saving off, both are in memory.
-        const saved = savingOffRef.current ? null : await loadSavedState();
-        const records = saved ? saved.records : [...memoryRecords.current.values()];
-        const bytes = backupZip(saved?.data ?? latest.current, now, records);
-        downloadBlob(backupFileName(localDate(now)), new Blob([new Uint8Array(bytes)], { type: 'application/zip' }));
+        let cvsLeftOut: number;
+        // Caught up to the download and no further: until then no file was given, so it is true that none was made.
+        try {
+          const { backupFileName, backupZip, cvsNotInBackup } = await import('./backup');
+          // The rows and the posts come from one read of what is saved, so a backup holds one save and never
+          // mixes two. With saving off, both are in memory.
+          const saved = savingOffRef.current ? null : await tabSync.reading(loadSavedState);
+          const records = saved ? saved.records : [...memoryRecords.current.values()];
+          const bytes = backupZip(saved?.data ?? latest.current, now, records);
+          cvsLeftOut = cvsNotInBackup(records);
+          downloadBlob(backupFileName(localDate(now)), new Blob([new Uint8Array(bytes)], { type: 'application/zip' }));
+        } catch {
+          return { kind: 'not-made' };
+        }
         setData((current) => ({ ...current, settings: { ...current.settings, lastBackupOn: localDate(now) } }));
-        return { cvsLeftOut: cvsNotInBackup(records) };
+        return { kind: 'made', cvsLeftOut };
       },
 
       // Loaded with the screen that uses them, so the first page load doesn't pay for the bank's code.
@@ -1375,8 +1383,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       importBackup: async (incoming, replaceProfile, replaceBank, replaceApplications = false) => {
-        const { mergeBackup } = await import('./backup');
-        const held = savingOffRef.current ? [...memoryRecords.current.values()] : await loadApplicationRecords();
+        // Only this first step is caught, as in acceptSuggestion: nothing has changed yet.
+        let mergeBackup: typeof import('./backup')['mergeBackup'];
+        let held: ApplicationRecord[];
+        try {
+          ({ mergeBackup } = await import('./backup'));
+          held = await heldRecords();
+        } catch {
+          return { saved: false, notRead: true };
+        }
         let result: ReturnType<typeof mergeBackup> | null = null;
         const outcome = await commit(
           (current) => {
@@ -1502,7 +1517,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       savedSnapshot: async () => {
         if (savingOffRef.current) return { data: latest.current, records: [...memoryRecords.current.values()] };
-        const saved = await loadSavedState();
+        const saved = await tabSync.reading(loadSavedState);
         return { data: saved.data ?? latest.current, records: saved.records };
       },
 

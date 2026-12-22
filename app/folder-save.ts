@@ -5,7 +5,7 @@
 // merge as Read. Shared with clearing a deleted person's copies (folder-clear.ts),
 // which must Save first so today's copy can't take the person back.
 
-import type { Incoming, MergeSummary } from './backup';
+import type { ImportOutcome, Incoming } from './backup';
 import type { AppData } from './data';
 import type { LinkedFolder } from './folder';
 import { folderSaveWithMerge, saveCheckFirst } from './folder-message';
@@ -17,7 +17,7 @@ const f = strings.data.folder;
 
 export interface FolderSaveActions {
   savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[] }>;
-  importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean) => Promise<MergeSummary & { saved: boolean }>;
+  importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean) => Promise<ImportOutcome>;
 }
 
 export type FolderSaveOutcome = { ok: true; tone: 'info' | 'warning'; text: string } | { ok: false; text: string };
@@ -38,7 +38,8 @@ export async function saveToLinkedFolder(folder: LinkedFolder, actions: FolderSa
     await saveFolderBase(result.nextBase).catch(() => {});
     // What the folder held comes into this browser too, by the same merge as Read.
     const merged = result.incoming ? await actions.importBackup(result.incoming, false, false) : null;
-    // The folder was written, but what it held didn't come into this browser: say so, not "saved".
+    // The save is done, but what the folder held didn't come into this browser: say so, not "saved".
+    if (merged && 'notRead' in merged) return { ok: false, text: f.mergeNotRead };
     if (merged && !merged.saved) return { ok: false, text: f.mergeNotSaved };
     // A file left, kept out or not written, or a kept row that may hold a deleted person, is the user's to look at.
     return { ok: true, tone: saveCheckFirst(result, merged) ? 'warning' : 'info', text: folderSaveWithMerge({ ...result, added: result.summary?.added ?? 0 }, today, merged) };

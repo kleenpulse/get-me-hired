@@ -17,7 +17,7 @@ import { folderSaveMessage, folderSaveWithMerge, importDialogWords, importMessag
 import { saveToLinkedFolder } from './folder-save';
 import { baseAfterRead, emptyBase, sha256, type FolderBase } from './folder-sync';
 import { planFolderWrite, writeFolder, type WritableFolder } from './folder-write';
-import { isFolderBase, loadApplicationRecords, loadData, loadFolderBase, loadSavedState, recordKey, saveData, saveRecordEdits, type ApplicationRecord } from './storage';
+import { isFolderBase, loadApplicationRecords, loadData, loadFolderBase, loadSavedState, recordKey, saveData, saveFolderBase, saveRecordEdits, type ApplicationRecord } from './storage';
 import { strings } from './strings';
 import { TabSync } from './tab-sync';
 
@@ -794,6 +794,31 @@ describe('a Save and a Read through the tab’s queue', () => {
     expect((await loadFolderBase()).cvs).toEqual({});
   });
 
+  it.each([
+    { folder: 'has files to write', first: false },
+    { folder: 'has nothing to write', first: true },
+  ])('the read before the merge fails and the folder $folder: the Save says it finished and what is missing, and its base is kept', async ({ first }) => {
+    const idb = holding();
+    const files = folderWithCv(writeCv(version()));
+    const { folder } = linked(files);
+    const { actions } = await tab();
+    const notRead = { ...actions, importBackup: async () => ({ saved: false as const, notRead: true as const }) };
+    // A Save before this one leaves the folder with nothing to write, by the same failure, so nothing came in.
+    if (first) await saveToLinkedFolder(folder, notRead, DAY);
+    await saveFolderBase(emptyBase());
+    const before = new Map([...files].map(([name, bytes]) => [name, dec(bytes)]));
+    const record = JSON.stringify(recordIn(idb, ACME));
+    const saved = await saveToLinkedFolder(folder, notRead, DAY);
+    expect(saved).toEqual({ ok: false, text: 'The save to your folder finished, but what it held couldn’t be brought into this browser. Read the folder again.' });
+    const wrote = [...files].filter(([name, bytes]) => before.get(name) !== dec(bytes)).map(([name]) => name);
+    expect(wrote.length > 0).toBe(!first);
+    // Stored: the posts and rows both sides hold are settled. The folder’s version, which never came in, is not.
+    const base = await loadFolderBase();
+    expect(base).not.toEqual(emptyBase());
+    expect(base.cvs).toEqual({});
+    expect(JSON.stringify(recordIn(idb, ACME))).toBe(record);
+  });
+
   it('a version to check first turns the Save’s message into a check-first one, with the folder’s sentence', async () => {
     holding();
     // Its line backs a requirement neither brief holds: counted to check (backup.ts, versionToCheck).
@@ -833,7 +858,10 @@ describe('a Save and a Read through the tab’s queue', () => {
     expect(importDialogWords('folder').notSaved).toBe('Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Read the folder again.');
     expect(screen).toMatch(/<ImportConfirm\s+ref=\{dialog\}\s+pending=\{pending\}\s+from="folder"/);
     const settles = screen.indexOf('await afterSaved?.(pending)');
-    expect(refused).toBeGreaterThan(0);
+    // The same for a merge that never ran because this browser’s own data couldn’t be read.
+    const notRead = screen.indexOf("if ('notRead' in summary) return onDone({ tone: 'failure', text: words.notRead });");
+    expect(notRead).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(notRead);
     expect(settles).toBeGreaterThan(refused);
     expect(screen).toContain('afterSaved={async (incoming) => saveFolderBase(await baseAfterRead(incoming, await loadFolderBase()))}');
   });

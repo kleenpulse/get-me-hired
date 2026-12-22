@@ -1037,6 +1037,13 @@ export function mergeApplications(
   return { applications, change: { create, replace: replaceRecords, ...(versions.length > 0 ? { versions } : {}) }, summary };
 }
 
+/**
+ * What bringing files in answers. `saved` is false when nothing was brought in: another tab saved first or storage
+ * failed, or, with `notRead`, what this browser holds couldn't be read, so nothing was merged at all. A caller that
+ * passes over `notRead` still finds `saved` false, never "added".
+ */
+export type ImportOutcome = (MergeSummary & { saved: boolean }) | { saved: false; notRead: true };
+
 export interface MergeSummary {
   added: number;
   /** Leads already here. This browser's status, marks and notes were kept. */
