@@ -66,6 +66,12 @@ export interface ProblemStore {
   clear: () => void;
   /** The change is over, whatever came of it. */
   end: () => void;
+  /**
+   * Set when a refusal is kept while its card isn't drawn: the line drawn again with the card then takes no focus,
+   * only one made since does. Left out on the Skills tab, where another browser tab can move a card, and the focus on
+   * its line with it.
+   */
+  outlivesCard?: true;
 }
 
 const nothing = () => {};
@@ -84,6 +90,8 @@ export function useEdit(held?: ProblemStore) {
     clear: () => setOwn(null),
     end: nothing,
   };
+  // The refusal this card was drawn with, if any: an old one.
+  const [drawnAt] = useState(store.problem?.attempt);
   const run = async (change: (bank: FactBank, reserved: ReadonlySet<string>) => EditResult): Promise<EditResult | null> => {
     if (working.current) return null;
     working.current = true;
@@ -113,7 +121,7 @@ export function useEdit(held?: ProblemStore) {
   // A change that was drawn and taken back may have taken the control that was used, and the focus, with it: then
   // the sentence takes the focus (takeLostFocus), never the page.
   const reason = problem ? (
-    <Reason key={problem.attempt} alert takeLostFocus>
+    <Reason key={problem.attempt} alert takeLostFocus={!store.outlivesCard || problem.attempt !== drawnAt}>
       {problem.text}
     </Reason>
   ) : null;

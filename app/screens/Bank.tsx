@@ -29,6 +29,7 @@ import {
   existingChoices,
   extrasOpen,
   heldHere,
+  heldProblems,
   holdsTyping,
   importView,
   newSuggestion,
@@ -48,6 +49,7 @@ import {
   targetOf,
   targetProblems,
   type CardAdd,
+  type CardMemory,
   type ConflictDraft,
   type ConflictPick,
   type CvFile,
@@ -57,7 +59,7 @@ import {
 } from '../bank-screen';
 import { setLeaveGuard } from '../router';
 import { CvLinksCard, CvSkillsCard, ProfileDetailsCard } from './BankCvExtras';
-import { EditableEntries, PersonForm, useTyping } from './BankEdit';
+import { EditableEntries, PersonForm, useTyping, type ProblemStore } from './BankEdit';
 import { PartsPanel } from './BankParts';
 import { SkillsPanel } from './BankSkills';
 import { useApp } from '../state';
@@ -95,6 +97,22 @@ export function Bank() {
   const [adding, setAdding] = useState<ReadonlySet<string>>(new Set());
   const gate = addGate(running.current, setAdding);
   const cardAdd = (key: string): CardAdd => ({ busy: adding.has(key), run: (work) => gate(key, work) });
+  // The skills, links and details cards' refusals, by the same keys and for the same reason (a suggestion card's is in
+  // `pending`). An attempt comes from one counter, so a new refusal is always told from the one a card was drawn with.
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, CardMemory>>(() => new Map());
+  const attempts = useRef(0);
+  const cardStore = (key: string): ProblemStore => ({
+    problem: refusals.get(key)?.problem ?? null,
+    // The old line stays up while the next add runs: only a refusal, a save or a changed row replaces it.
+    start: () => {},
+    refuse: (text) => {
+      const attempt = ++attempts.current;
+      setRefusals((current) => heldProblems(current, key, { kind: 'refuse', text, attempt }));
+    },
+    clear: () => setRefusals((current) => heldProblems(current, key, { kind: 'clear' })),
+    end: () => {},
+    outlivesCard: true,
+  });
   // Lime only for what reached the bank (DESIGN.md, Tints). A skip is plain news.
   const [status, setStatus] = useState<{ text: string; saved: boolean; at: number } | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -296,6 +314,8 @@ export function Bank() {
                     return extrasOpen(next) ? [next] : [];
                   }),
                 );
+                // An add that closes its card may have been refused first (every row taken by another tab).
+                cardStore(`${item.id}-${part}`).clear();
                 announce(message, saved);
               };
               // Skills and links change by an update of the rows held then, so a choice made while an add waits stays.
@@ -309,21 +329,21 @@ export function Bank() {
               if (item.skills.some((row) => !row.held)) {
                 cards.push(
                   <li key={`${item.id}-skills`}>
-                    <CvSkillsCard extras={item} adding={cardAdd(`${item.id}-skills`)} onChange={changeSkills} onDone={done('skills')} />
+                    <CvSkillsCard extras={item} adding={cardAdd(`${item.id}-skills`)} held={cardStore(`${item.id}-skills`)} onChange={changeSkills} onDone={done('skills')} />
                   </li>,
                 );
               }
               if (item.links.some((row) => !row.held)) {
                 cards.push(
                   <li key={`${item.id}-links`}>
-                    <CvLinksCard extras={item} adding={cardAdd(`${item.id}-links`)} onChange={changeLinks} onDone={done('links')} />
+                    <CvLinksCard extras={item} adding={cardAdd(`${item.id}-links`)} held={cardStore(`${item.id}-links`)} onChange={changeLinks} onDone={done('links')} />
                   </li>,
                 );
               }
               if (item.details.length > 0) {
                 cards.push(
                   <li key={`${item.id}-details`}>
-                    <ProfileDetailsCard extras={item} adding={cardAdd(`${item.id}-details`)} onChange={changeDetails} onDone={done('details')} />
+                    <ProfileDetailsCard extras={item} adding={cardAdd(`${item.id}-details`)} held={cardStore(`${item.id}-details`)} onChange={changeDetails} onDone={done('details')} />
                   </li>,
                 );
               }

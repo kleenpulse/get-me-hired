@@ -6,7 +6,10 @@
 // change. Held rows (the bank has them already) are shown apart, with no
 // control, and never added. When an add is refused because another card or tab
 // added one of its rows since, the rows are marked held again against the
-// newest bank and the user adds the rest.
+// newest bank and the user adds the rest. A card's refusal is kept by the
+// screen (`held`), so one that lands while another tab shows is there on the way
+// back; it goes at the user's next change to a row, as a suggestion card's does.
+// The rows' own updates leave it, since an add may change them as it refuses.
 
 import { Copy, Plus } from 'lucide-react';
 import { useId } from 'react';
@@ -31,7 +34,7 @@ import {
   type SkillRow,
 } from '../bank-screen';
 import { strings } from '../strings';
-import { useEdit } from './BankEdit';
+import { useEdit, type ProblemStore } from './BankEdit';
 
 const im = strings.bank.import;
 const sk = im.cvSkills;
@@ -81,23 +84,42 @@ function CardHead({ id, source, title, body }: { id: string; source: ImportSourc
   );
 }
 
+interface CardProps {
+  extras: ImportExtras;
+  adding: CardAdd;
+  /** This card's refusal, kept by the screen: the card goes when the tab is left, and an add may be refused then. */
+  held: ProblemStore;
+  onDone: Done;
+}
+
 /**
  * An add on the newest bank, by `addOrRemark` (app/bank-screen.ts): a row taken since is marked held. Whether one runs
  * is read from `adding`, which Bank holds, since useEdit's own flag goes with the card when the tab is left.
  */
-function useAdd<Row extends SkillRow | LinkRow>(rows: readonly Row[], adding: CardAdd, onChange: Update<Row>, onDone: Done, taken: 'skill-taken' | 'link-taken') {
-  const { run, reason, refuse } = useEdit();
+function useAdd<Row extends SkillRow | LinkRow>(
+  rows: readonly Row[],
+  adding: CardAdd,
+  held: ProblemStore,
+  onChange: Update<Row>,
+  onDone: Done,
+  taken: 'skill-taken' | 'link-taken',
+) {
+  const { run, reason, refuse } = useEdit(held);
   const add = (change: (bank: Bank) => EditResult) => adding.run(() => addOrRemark({ run, rows, change, taken, onChange, onDone, refuse }));
   return { add, reason, refuse };
 }
 
-export function CvSkillsCard({ extras, adding, onChange, onDone }: { extras: ImportExtras; adding: CardAdd; onChange: Update<SkillRow>; onDone: Done }) {
+export function CvSkillsCard({ extras, adding, held, onChange, onDone }: CardProps & { onChange: Update<SkillRow> }) {
   const id = useId();
   const rows = extras.skills;
-  const { add: run, reason, refuse } = useAdd(rows, adding, onChange, onDone, 'skill-taken');
+  const { add: run, reason, refuse } = useAdd(rows, adding, held, onChange, onDone, 'skill-taken');
   const open = rows.map((row, index) => ({ row, index })).filter(({ row }) => !row.held);
   const left = open.filter(({ row }) => row.decision === null).length;
-  const set = (index: number, change: Partial<SkillRow>) => onChange((current) => current.map((row, at) => (at === index ? { ...row, ...change } : row)));
+  const changeRows: Update<SkillRow> = (update) => {
+    held.clear();
+    onChange(update);
+  };
+  const set = (index: number, change: Partial<SkillRow>) => changeRows((current) => current.map((row, at) => (at === index ? { ...row, ...change } : row)));
   const fromCv = extras.source.kind === 'cv';
 
   const add = async () => {
@@ -120,7 +142,7 @@ export function CvSkillsCard({ extras, adding, onChange, onDone }: { extras: Imp
       {left > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-ink-2 type-small">{sk.left(left)}</span>
-          <Button variant="quiet" onClick={() => onChange((current) => current.map((row) => (row.held ? row : { ...row, decision: row.decision ?? 'keep' })))}>
+          <Button variant="quiet" onClick={() => changeRows((current) => current.map((row) => (row.held ? row : { ...row, decision: row.decision ?? 'keep' })))}>
             {im.keepRest}
           </Button>
         </div>
@@ -171,13 +193,17 @@ export function CvSkillsCard({ extras, adding, onChange, onDone }: { extras: Imp
   );
 }
 
-export function CvLinksCard({ extras, adding, onChange, onDone }: { extras: ImportExtras; adding: CardAdd; onChange: Update<LinkRow>; onDone: Done }) {
+export function CvLinksCard({ extras, adding, held, onChange, onDone }: CardProps & { onChange: Update<LinkRow> }) {
   const id = useId();
   const rows = extras.links;
-  const { add: run, reason, refuse } = useAdd(rows, adding, onChange, onDone, 'link-taken');
+  const { add: run, reason, refuse } = useAdd(rows, adding, held, onChange, onDone, 'link-taken');
   const open = rows.map((row, index) => ({ row, index })).filter(({ row }) => !row.held);
   const left = open.filter(({ row }) => row.decision === null).length;
-  const set = (index: number, change: Partial<LinkRow>) => onChange((current) => current.map((row, at) => (at === index ? { ...row, ...change } : row)));
+  const changeRows: Update<LinkRow> = (update) => {
+    held.clear();
+    onChange(update);
+  };
+  const set = (index: number, change: Partial<LinkRow>) => changeRows((current) => current.map((row, at) => (at === index ? { ...row, ...change } : row)));
   const fromCv = extras.source.kind === 'cv';
 
   const add = async () => {
@@ -199,7 +225,7 @@ export function CvLinksCard({ extras, adding, onChange, onDone }: { extras: Impo
       {left > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-ink-2 type-small">{ln.left(left)}</span>
-          <Button variant="quiet" onClick={() => onChange((current) => current.map((row) => (row.held ? row : { ...row, decision: row.decision ?? 'keep' })))}>
+          <Button variant="quiet" onClick={() => changeRows((current) => current.map((row) => (row.held ? row : { ...row, decision: row.decision ?? 'keep' })))}>
             {im.keepRest}
           </Button>
         </div>
@@ -245,9 +271,9 @@ export function CvLinksCard({ extras, adding, onChange, onDone }: { extras: Impo
  * picked. A save sets each over exactly the value its row showed; when the bank's changed since, nothing is saved and
  * the rows are made again from the newest bank, or the card closes when nothing is left to pick.
  */
-export function ProfileDetailsCard({ extras, adding, onChange, onDone }: { extras: ImportExtras; adding: CardAdd; onChange: (rows: DetailRow[]) => void; onDone: Done }) {
+export function ProfileDetailsCard({ extras, adding, held, onChange, onDone }: CardProps & { onChange: (rows: DetailRow[]) => void }) {
   const id = useId();
-  const { run, reason, refuse } = useEdit();
+  const { run, reason, refuse } = useEdit(held);
   const rows = extras.details;
   const left = rows.filter((row) => row.decision === null).length;
 
@@ -299,7 +325,10 @@ export function ProfileDetailsCard({ extras, adding, onChange, onDone }: { extra
                 options={['use', 'keep'] as const}
                 labels={labels}
                 value={row.decision ?? ('' as 'use')}
-                onChange={(decision) => onChange(rows.map((known, at) => (at === index ? { ...known, decision } : known)))}
+                onChange={(decision) => {
+                  held.clear();
+                  onChange(rows.map((known, at) => (at === index ? { ...known, decision } : known)));
+                }}
               />
             </li>
           );
