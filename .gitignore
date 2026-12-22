@@ -21,3 +21,6 @@
 # Dependencies and build output
 node_modules/
 dist/
+
+# Session hand-off docs (builder and reviewer)
+/*-handoff.md
