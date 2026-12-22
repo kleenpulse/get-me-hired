@@ -48,8 +48,8 @@ This is being built in the open. It is not deployed yet, so for now you run it o
 |---|---|
 | Sample mode: explore the app with invented leads and no key | Reading a PDF, such as a PDF CV or a LinkedIn export |
 | A real hunt of the Hacker News "Who is hiring?" thread, on a free Google Gemini key or OpenRouter | Reading a job post from its link (you paste the text for now) |
-| Funding news (Worldwide, UK, France) and fresh LinkedIn and X posts, once you add a Firecrawl key. Posts are read from search previews only | Turning a CV into a finished page or PDF |
-| Your profile, filled in from a Word CV or a portfolio page (the page needs a Firecrawl key). You check every field before it is saved | AI rewording of CV lines, with a check of each line against your facts |
+| Funding news (Worldwide, UK, France) and fresh LinkedIn and X posts, once you add a Firecrawl key next to your AI key. Posts are read from search previews only | Turning a CV into a finished page or PDF |
+| Your profile, filled in by your AI from a Word CV or a portfolio page (the page also needs a Firecrawl key). Nothing is saved until you press Save | AI rewording of CV lines, with a check of each line against your facts |
 | A bank of true facts about your work, from your write-ups, your CV, your profile, or typed by hand | |
 | Applications: keep the job post, mark what it asks for, link the facts that back it, and track each one on a board | |
 | A CV proposed for one job from your facts, which you edit by hand and save | |
@@ -81,7 +81,7 @@ Open http://localhost:5173 and choose **Try with sample data**.
 - **Static.** Vite, React and TypeScript in strict mode. No server code, no proxy.
 - **Your key, your provider.** AI calls go from your browser straight to the provider you picked, through the Vercel AI SDK. Keys are stored apart from your data and never leave in a backup.
 - **Checked in code.** What a model returns is checked before it reaches a screen. A company, a quote or an address that is not in the source text is dropped.
-- **Nothing from other sites.** Fonts and icons ship with the app. A strict Content Security Policy allows requests only to the providers.
+- **Nothing from other sites.** Fonts and icons ship with the app. A strict Content Security Policy allows requests only to the app itself, the AI providers, Firecrawl and the Hacker News search API.
 - **Accessible.** WCAG 2.2 AA, full keyboard use, reduced motion.
 
 ## Read more
