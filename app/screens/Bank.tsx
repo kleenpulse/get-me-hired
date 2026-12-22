@@ -585,6 +585,9 @@ function SuggestionCard({
   // presses before the next render are caught too; the state only greys the button.
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
+  // A refusal outlives a switch to another tab (Bank holds it), so its line can be drawn again on the way back. Only one
+  // made while this card is drawn takes a lost focus: an old one would pull the page to it.
+  const [drawnAt] = useState(item.attempt);
   const { entry, form, decisions, edits, showErrors } = item;
   const problems = targetProblems(form, bank);
   const shownProblems = showErrors ? problems : {};
@@ -790,7 +793,7 @@ function SuggestionCard({
       </section>
 
       {item.problem && (
-        <Reason key={item.attempt} alert>
+        <Reason key={item.attempt} alert takeLostFocus={item.attempt !== drawnAt}>
           {item.problem}
         </Reason>
       )}
