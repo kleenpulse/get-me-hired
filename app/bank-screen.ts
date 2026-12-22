@@ -436,10 +436,26 @@ export function bankCounts(bank: Bank | null): BankCounts {
 
 export type BankChange<T> = { data: AppData; result: T };
 
-/** Adds a suggested entry to the bank in `data`, as the user decided. On a problem, `data` comes back as it was. */
+/**
+ * Adds a suggested entry to the bank in `data`, as the user decided. `data` comes back as it was on a problem, and for
+ * an add that gives the same bank (every fact dropped for an entry the bank already holds): that changes nothing, so
+ * nothing is written for it.
+ */
 export function acceptInto(data: AppData, entry: SuggestedEntry, acceptance: Acceptance, reserved: ReadonlySet<string> = new Set()): BankChange<AcceptResult> {
   const result = acceptSuggestion(data.bank ?? emptyBank(), entry, acceptance, reserved);
-  return { data: result.kind === 'ok' ? { ...data, bank: result.bank } : data, result };
+  if (result.kind !== 'ok' || (data.bank && sameBank(data.bank, result.bank))) return { data, result };
+  return { data: { ...data, bank: result.bank }, result };
+}
+
+/**
+ * What an add did, in words, and whether it earns the lime line. A new project or role is itself what was added,
+ * even with no facts. For an entry the bank already held only its facts are, so with none kept nothing was. It goes
+ * by the facts, never by whether the bank changed: any change to a bank may also put its retired list right.
+ */
+export function addedLine(kind: TargetForm['kind'], facts: number, name: string): { text: string; saved: boolean } {
+  const im = strings.bank.import;
+  if (kind !== 'existing') return { text: im.added(facts, name), saved: true };
+  return facts > 0 ? { text: im.addedFacts(facts, name), saved: true } : { text: im.nothingAdded(name), saved: false };
 }
 
 export type SettleResult = { kind: 'ok' } | { kind: 'invalid'; problem: string };

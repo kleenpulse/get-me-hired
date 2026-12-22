@@ -20,6 +20,7 @@ import type { FactDecision } from '@/core/bank-import';
 import { webAddress } from '@/core/web-address';
 import type { WriteUpFile } from '@/core/write-ups';
 import {
+  addedLine,
   bankCounts,
   canSettle,
   cvExtras,
@@ -621,7 +622,8 @@ function SuggestionCard({
         : form.kind === 'role'
           ? `${form.role.title.trim()}, ${form.role.employer.trim()}`
           : (labels.get(form.existing) ?? '');
-    onDone(im.added(result.factIds.length, name), true);
+    const line = addedLine(form.kind, result.factIds.length, name);
+    onDone(line.text, line.saved);
   };
 
   const choices = existingChoices(bank);
