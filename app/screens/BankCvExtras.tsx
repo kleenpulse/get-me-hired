@@ -22,6 +22,7 @@ import {
   linksToAdd,
   remadeDetails,
   skillsToAdd,
+  type CardAdd,
   type DetailRow,
   type ImportExtras,
   type ImportSource,
@@ -80,17 +81,20 @@ function CardHead({ id, source, title, body }: { id: string; source: ImportSourc
   );
 }
 
-/** An add on the newest bank, by `addOrRemark` (app/bank-screen.ts): a row taken since is marked held. */
-function useAdd<Row extends SkillRow | LinkRow>(rows: readonly Row[], onChange: Update<Row>, onDone: Done, taken: 'skill-taken' | 'link-taken') {
-  const { run, busy, reason, refuse } = useEdit();
-  const add = (change: (bank: Bank) => EditResult) => addOrRemark({ run, rows, change, taken, onChange, onDone, refuse });
-  return { add, busy, reason, refuse };
+/**
+ * An add on the newest bank, by `addOrRemark` (app/bank-screen.ts): a row taken since is marked held. Whether one runs
+ * is read from `adding`, which Bank holds, since useEdit's own flag goes with the card when the tab is left.
+ */
+function useAdd<Row extends SkillRow | LinkRow>(rows: readonly Row[], adding: CardAdd, onChange: Update<Row>, onDone: Done, taken: 'skill-taken' | 'link-taken') {
+  const { run, reason, refuse } = useEdit();
+  const add = (change: (bank: Bank) => EditResult) => adding.run(() => addOrRemark({ run, rows, change, taken, onChange, onDone, refuse }));
+  return { add, reason, refuse };
 }
 
-export function CvSkillsCard({ extras, onChange, onDone }: { extras: ImportExtras; onChange: Update<SkillRow>; onDone: Done }) {
+export function CvSkillsCard({ extras, adding, onChange, onDone }: { extras: ImportExtras; adding: CardAdd; onChange: Update<SkillRow>; onDone: Done }) {
   const id = useId();
   const rows = extras.skills;
-  const { add: run, busy, reason, refuse } = useAdd(rows, onChange, onDone, 'skill-taken');
+  const { add: run, reason, refuse } = useAdd(rows, adding, onChange, onDone, 'skill-taken');
   const open = rows.map((row, index) => ({ row, index })).filter(({ row }) => !row.held);
   const left = open.filter(({ row }) => row.decision === null).length;
   const set = (index: number, change: Partial<SkillRow>) => onChange((current) => current.map((row, at) => (at === index ? { ...row, ...change } : row)));
@@ -156,10 +160,10 @@ export function CvSkillsCard({ extras, onChange, onDone }: { extras: ImportExtra
       <Held title={sk.held} names={rows.filter((row) => row.held).map((row) => row.name)} />
       {reason}
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={Plus} disabled={busy} onClick={() => void add()}>
+        <Button icon={Plus} disabled={adding.busy} onClick={() => void add()}>
           {sk.add(toCount(rows))}
         </Button>
-        <Button variant="quiet" onClick={() => onDone(extras.source.kind === 'cv' ? sk.skipped(extras.source.file) : pr.skillsSkipped, false)}>
+        <Button variant="quiet" disabled={adding.busy} onClick={() => onDone(extras.source.kind === 'cv' ? sk.skipped(extras.source.file) : pr.skillsSkipped, false)}>
           {sk.skip}
         </Button>
       </div>
@@ -167,10 +171,10 @@ export function CvSkillsCard({ extras, onChange, onDone }: { extras: ImportExtra
   );
 }
 
-export function CvLinksCard({ extras, onChange, onDone }: { extras: ImportExtras; onChange: Update<LinkRow>; onDone: Done }) {
+export function CvLinksCard({ extras, adding, onChange, onDone }: { extras: ImportExtras; adding: CardAdd; onChange: Update<LinkRow>; onDone: Done }) {
   const id = useId();
   const rows = extras.links;
-  const { add: run, busy, reason, refuse } = useAdd(rows, onChange, onDone, 'link-taken');
+  const { add: run, reason, refuse } = useAdd(rows, adding, onChange, onDone, 'link-taken');
   const open = rows.map((row, index) => ({ row, index })).filter(({ row }) => !row.held);
   const left = open.filter(({ row }) => row.decision === null).length;
   const set = (index: number, change: Partial<LinkRow>) => onChange((current) => current.map((row, at) => (at === index ? { ...row, ...change } : row)));
@@ -225,10 +229,10 @@ export function CvLinksCard({ extras, onChange, onDone }: { extras: ImportExtras
       <Held title={ln.held} names={rows.filter((row) => row.held).map((row) => row.show || row.url)} />
       {reason}
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={Plus} disabled={busy} onClick={() => void add()}>
+        <Button icon={Plus} disabled={adding.busy} onClick={() => void add()}>
           {ln.add(toCount(rows))}
         </Button>
-        <Button variant="quiet" onClick={() => onDone(extras.source.kind === 'cv' ? ln.skipped(extras.source.file) : pr.linksSkipped, false)}>
+        <Button variant="quiet" disabled={adding.busy} onClick={() => onDone(extras.source.kind === 'cv' ? ln.skipped(extras.source.file) : pr.linksSkipped, false)}>
           {ln.skip}
         </Button>
       </div>
@@ -241,9 +245,9 @@ export function CvLinksCard({ extras, onChange, onDone }: { extras: ImportExtras
  * picked. A save sets each over exactly the value its row showed; when the bank's changed since, nothing is saved and
  * the rows are made again from the newest bank, or the card closes when nothing is left to pick.
  */
-export function ProfileDetailsCard({ extras, onChange, onDone }: { extras: ImportExtras; onChange: (rows: DetailRow[]) => void; onDone: Done }) {
+export function ProfileDetailsCard({ extras, adding, onChange, onDone }: { extras: ImportExtras; adding: CardAdd; onChange: (rows: DetailRow[]) => void; onDone: Done }) {
   const id = useId();
-  const { run, busy, reason, refuse } = useEdit();
+  const { run, reason, refuse } = useEdit();
   const rows = extras.details;
   const left = rows.filter((row) => row.decision === null).length;
 
@@ -251,11 +255,13 @@ export function ProfileDetailsCard({ extras, onChange, onDone }: { extras: Impor
     const ready = detailsToSet(rows);
     if (ready.kind !== 'ok') return refuse(ready.kind === 'undecided' ? dt.left(ready.count) : dt.noneKept);
     let newest = null as Bank | null;
-    const result = await run((current) => {
-      const applied = setPersonDetails(current, ready.changes);
-      newest = applied.kind === 'invalid' && applied.code === 'moved' ? current : null;
-      return applied;
-    });
+    const result = await adding.run(() =>
+      run((current) => {
+        const applied = setPersonDetails(current, ready.changes);
+        newest = applied.kind === 'invalid' && applied.code === 'moved' ? current : null;
+        return applied;
+      }),
+    );
     if (result === null && newest) {
       const again = remadeDetails(rows, newest);
       if (again.length === 0) return onDone(dt.held, false);
@@ -301,10 +307,10 @@ export function ProfileDetailsCard({ extras, onChange, onDone }: { extras: Impor
       </ol>
       {reason}
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={Plus} disabled={busy} onClick={() => void save()}>
+        <Button icon={Plus} disabled={adding.busy} onClick={() => void save()}>
           {dt.save}
         </Button>
-        <Button variant="quiet" onClick={() => onDone(dt.skipped, false)}>
+        <Button variant="quiet" disabled={adding.busy} onClick={() => onDone(dt.skipped, false)}>
           {dt.skip}
         </Button>
       </div>

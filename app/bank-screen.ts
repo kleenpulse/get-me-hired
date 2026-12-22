@@ -588,6 +588,41 @@ export function newSuggestion(id: string, entry: SuggestedEntry, bank: Bank | nu
   };
 }
 
+/**
+ * A suggestion card after its add was refused: the card as it is held when the refusal lands, never as it was at the
+ * click, so a choice made or a word typed while the add ran stays. Only the refusal itself is new.
+ */
+export function refusedSuggestion(held: Suggestion, problem: string): Suggestion {
+  return { ...held, showErrors: true, problem, attempt: held.attempt + 1 };
+}
+
+/** One card's adds, as Bank holds them: whether one runs now, and the way to run one. */
+export interface CardAdd {
+  busy: boolean;
+  /** Runs the add, or gives null at once while this card's add already runs. */
+  run: <T>(work: () => Promise<T>) => Promise<T | null>;
+}
+
+/**
+ * One add at a time for each card of the Import tab, by the card's key. Bank holds it, not the card: the card goes
+ * when the tab is left, and one drawn again on the way back must still know that its add runs, or a second press would
+ * put the same facts in twice. `running` is changed at once, so two presses before the next render are caught;
+ * `show` is given a copy to draw.
+ */
+export function addGate(running: Set<string>, show: (running: ReadonlySet<string>) => void) {
+  return async <T>(key: string, work: () => Promise<T>): Promise<T | null> => {
+    if (running.has(key)) return null;
+    running.add(key);
+    show(new Set(running));
+    try {
+      return await work();
+    } finally {
+      running.delete(key);
+      show(new Set(running));
+    }
+  };
+}
+
 /** Every role, then every project, as the card's "Add to" list offers them: by `entryLabels`, which tells twins apart. */
 export function existingChoices(bank: Bank | null): { value: string; label: string }[] {
   if (!bank) return [];
