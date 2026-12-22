@@ -1266,7 +1266,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           (current) => {
             const change = acceptInto(current, entry, acceptance, reserved);
             result = change.result;
-            if (change.result.kind === 'ok') {
+            // An add that gives the same bank comes back as the data it was given. The banks stay unset then: a
+            // repair of the stored briefs is itself a write, and commit would make one for it.
+            if (change.result.kind === 'ok' && change.data !== current) {
               banks.before = current.bank ?? emptyBank();
               banks.after = change.data.bank ?? null;
             }

@@ -8,6 +8,7 @@ import type { WriteUpFile } from '@/core/write-ups';
 import { strings } from './strings';
 import {
   acceptInto,
+  addedLine,
   arrowAfterMove,
   beforeRowChange,
   holdsTyping,
@@ -163,6 +164,57 @@ describe('adding a suggestion to the bank (FR-11.6)', () => {
     const { data, result } = acceptInto(start, tide, { target: { kind: 'existing', id: 'p_gone' }, facts: keepAll(tide.facts.length) });
     expect(result.kind).toBe('invalid');
     expect(data).toBe(start);
+  });
+
+  it('gives the data back as it was when nothing is added to an entry the bank holds', () => {
+    const start: AppData = { ...emptyData(), bank: sampleBank() };
+    const tide = entryFor('tide-chart.md');
+    const dropAll: FactDecision[] = tide.facts.map(() => ({ kind: 'drop' }));
+    for (const id of ['p_tide-chart', 'r_acme']) {
+      const dropped = acceptInto(start, tide, { target: { kind: 'existing', id }, facts: dropAll });
+      expect(dropped.result).toMatchObject({ kind: 'ok', parent: id, factIds: [] });
+      expect(dropped.data).toBe(start);
+      const none = acceptInto(start, { ...tide, facts: [] }, { target: { kind: 'existing', id }, facts: [] });
+      expect(none.result).toMatchObject({ kind: 'ok', factIds: [] });
+      expect(none.data).toBe(start);
+    }
+    // One kept fact is a change.
+    const kept = acceptInto(start, tide, { target: { kind: 'existing', id: 'p_tide-chart' }, facts: [{ kind: 'keep' }, ...dropAll.slice(1)] });
+    expect(kept.data).not.toBe(start);
+    expect(kept.data.bank?.facts).toHaveLength(sampleBank().facts.length + 1);
+  });
+
+  it('still adds a new project with every fact dropped, to a bank and to none', () => {
+    const tide = entryFor('tide-chart.md');
+    const dropAll: FactDecision[] = tide.facts.map(() => ({ kind: 'drop' }));
+    for (const start of [emptyData(), { ...emptyData(), bank: sampleBank() }] as AppData[]) {
+      const { data, result } = acceptInto(start, tide, { target: targetOf(startingTarget(tide)), facts: dropAll });
+      expect(result).toMatchObject({ kind: 'ok', factIds: [] });
+      expect(data.bank?.projects).toHaveLength((start.bank?.projects.length ?? 0) + 1);
+    }
+  });
+
+  it('writes a bank that adding nothing still put right, and says nothing was added', () => {
+    // A bank edited by hand whose retired list names an id it holds: any change takes that hash off the list.
+    const start: AppData = { ...emptyData(), bank: { ...sampleBank(), version: 2, retiredIdHashes: [idHash('r_acme')] } as Bank };
+    const tide = entryFor('tide-chart.md');
+    const { data, result } = acceptInto(start, tide, { target: { kind: 'existing', id: 'r_acme' }, facts: tide.facts.map(() => ({ kind: 'drop' })) });
+    expect(result).toMatchObject({ kind: 'ok', factIds: [] });
+    expect(data).not.toBe(start);
+    expect(data.bank?.retiredIdHashes).toBeUndefined();
+    expect(addedLine('existing', result.kind === 'ok' ? result.factIds.length : -1, 'Acme')).toEqual({ text: 'Nothing was added to Acme.', saved: false });
+  });
+
+  it('says what was added, and is lime only when something was', () => {
+    expect(addedLine('existing', 0, 'Tide')).toEqual({ text: 'Nothing was added to Tide.', saved: false });
+    expect(addedLine('existing', 1, 'Tide')).toEqual({ text: 'Added 1 fact to Tide.', saved: true });
+    expect(addedLine('existing', 2, 'Tide')).toEqual({ text: 'Added 2 facts to Tide.', saved: true });
+    for (const kind of ['project', 'role'] as const) {
+      // A new entry is itself what was added, with facts or without.
+      expect(addedLine(kind, 0, 'Tide')).toEqual({ text: 'Added Tide to your bank, with 0 facts.', saved: true });
+      expect(addedLine(kind, 1, 'Tide')).toEqual({ text: 'Added Tide to your bank, with 1 fact.', saved: true });
+      expect(addedLine(kind, 2, 'Tide')).toEqual({ text: 'Added Tide to your bank, with 2 facts.', saved: true });
+    }
   });
 
   it("builds on another tab's bank, never over it (FRD D24)", async () => {

@@ -2315,6 +2315,9 @@ export const strings = {
       skippedFile: (name: string) => `Skipped ${name}. Nothing from it was saved.`,
       fixFirst: 'Fix the fields marked above first.',
       added: (count: number, name: string) => `Added ${name} to your bank, with ${plural(count, 'fact', 'facts')}.`,
+      // For a role or project the bank already held: it was there, so only its facts were added, or nothing was.
+      addedFacts: (count: number, name: string) => `Added ${plural(count, 'fact', 'facts')} to ${name}.`,
+      nothingAdded: (name: string) => `Nothing was added to ${name}.`,
       couldNotAdd: (problems: string) => `This entry couldn’t be added: ${problems}`,
       leave: 'Leave the import? Your choices on suggestions you haven’t added yet will be lost.',
       conflictsTitle: 'Where your sources disagree',
