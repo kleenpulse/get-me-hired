@@ -9,7 +9,7 @@ import { applyBlockList, readTypedEntry, sameEntry, type BlockEntry } from '@/co
 import { INPUT } from '@/components/fields';
 import { Banner, Button, Card, IconButton } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
-import type { Incoming } from '../backup';
+import type { Incoming, ReadResult } from '../backup';
 import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFolder } from '../folder';
 import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, saveFolderBase, saveFolderHandle } from '../storage';
 import { baseAfterRead } from '../folder-sync';
@@ -201,6 +201,7 @@ function ImportConfirm({
     if (!pending) return;
     const summary = await actions.importBackup(pending, replaceProfile, replaceBank, replaceApplications);
     ref.current?.close();
+    if ('notRead' in summary) return onDone({ tone: 'failure', text: words.notRead });
     if (!summary.saved) return onDone({ tone: 'failure', text: words.notSaved });
     await afterSaved?.(pending).catch(() => {});
     onDone({ tone: checkFirst(summary) ? 'warning' : 'info', text: importMessage(summary, from) });
@@ -312,7 +313,14 @@ function FolderCard() {
   const read = async (handle: LinkedFolder) => {
     setBusy('reading');
     setMessage(null);
-    const result = await readFolder(handle).finally(() => setBusy(null));
+    let result: ReadResult;
+    try {
+      result = await readFolder(handle);
+    } catch {
+      return setMessage({ tone: 'failure', text: f.notRead });
+    } finally {
+      setBusy(null);
+    }
     if (!result.ok) return setMessage({ tone: 'failure', text: f.problems[result.problem] });
     setPending(result.incoming);
     dialog.current?.showModal();
@@ -437,8 +445,15 @@ function BackupCard() {
     setMessage(null);
     if (file.size > MAX_BACKUP_BYTES) return setMessage({ tone: 'failure', text: b.problems['too-big'] });
     setReading(true);
-    const [{ readBackup }, { inflateRaw }] = await Promise.all([import('../backup'), import('../inflate')]);
-    const result = await readBackup(new Uint8Array(await file.arrayBuffer()), inflateRaw).finally(() => setReading(false));
+    let result: ReadResult;
+    try {
+      const [{ readBackup }, { inflateRaw }] = await Promise.all([import('../backup'), import('../inflate')]);
+      result = await readBackup(new Uint8Array(await file.arrayBuffer()), inflateRaw);
+    } catch {
+      return setMessage({ tone: 'failure', text: b.notOpened });
+    } finally {
+      setReading(false);
+    }
     if (!result.ok) return setMessage({ tone: 'failure', text: b.problems[result.problem] });
     setPending(result.incoming);
     dialog.current?.showModal();
@@ -446,9 +461,10 @@ function BackupCard() {
 
   const download = async () => {
     setMessage(null);
-    const { cvsLeftOut } = await actions.exportBackup();
+    const made = await actions.exportBackup();
+    if (made.kind === 'not-made') return setMessage({ tone: 'failure', text: b.notMade });
     // A backup that leaves something out says so (FRD D24).
-    if (cvsLeftOut > 0) setMessage({ tone: 'warning', text: b.cvsNotInBackup(cvsLeftOut) });
+    if (made.cvsLeftOut > 0) setMessage({ tone: 'warning', text: b.cvsNotInBackup(made.cvsLeftOut) });
   };
 
   return (

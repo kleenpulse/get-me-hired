@@ -231,9 +231,9 @@ describe('writing a backup', () => {
 
   it('the download counts them, and state.tsx hands the count to the screen', () => {
     const state = readFileSync(new URL('./state.tsx', import.meta.url), 'utf8');
-    expect(state).toContain('return { cvsLeftOut: cvsNotInBackup(records) };');
+    expect(state).toContain('cvsLeftOut = cvsNotInBackup(records);');
     const screen = readFileSync(new URL('./screens/Data.tsx', import.meta.url), 'utf8');
-    expect(screen).toContain("if (cvsLeftOut > 0) setMessage({ tone: 'warning', text: b.cvsNotInBackup(cvsLeftOut) });");
+    expect(screen).toContain("if (made.cvsLeftOut > 0) setMessage({ tone: 'warning', text: b.cvsNotInBackup(made.cvsLeftOut) });");
   });
 });
 

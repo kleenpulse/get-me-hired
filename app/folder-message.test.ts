@@ -117,6 +117,7 @@ describe('a backup and a folder Read each name their own source', () => {
       'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Open the backup again.',
       'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Read the folder again.',
     ],
+    ['what this browser holds couldn’t be read', (w) => w.notRead, 'Nothing was brought in. Open the backup again.', 'Nothing was brought in. Read the folder again.'],
     ['an application replaced', (w) => w.applicationsDone({ ...none, replaced: 1 }), '1 application was replaced by the backup’s.', '1 application was replaced by the folder’s.'],
     ['applications replaced', (w) => w.applicationsDone({ ...none, replaced: 2 }), '2 applications were replaced by the backup’s.', '2 applications were replaced by the folder’s.'],
     [
@@ -219,6 +220,7 @@ describe('a backup and a folder Read each name their own source', () => {
       replaceApplications: 'Where an application in the backup differs from mine, use the backup’s',
       keepNote: '',
       notSaved: 'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Open the backup again.',
+      notRead: 'Nothing was brought in. Open the backup again.',
     });
     expect(importDialogWords('folder')).toEqual({
       confirmTitle: 'Bring in the files from your folder?',
@@ -227,6 +229,7 @@ describe('a backup and a folder Read each name their own source', () => {
       replaceApplications: 'Where an application in the folder differs from mine, use the folder’s',
       keepNote: 'Where you keep yours, the next Save writes yours into the folder, over the copy there.',
       notSaved: 'Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Read the folder again.',
+      notRead: 'Nothing was brought in. Read the folder again.',
     });
   });
 

@@ -59,6 +59,8 @@ const missingWords = (fields: readonly RequiredField[]) => listWords(fields.map(
  */
 const broughtInFrom = (from: { place: string; its: string; Its: string; again: string; retry: string }) => ({
   notSaved: `Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. ${from.again}`,
+  // Nothing was merged: what this browser holds couldn’t be read, or the code for it didn’t load. No cause is named.
+  notRead: `Nothing was brought in. ${from.again}`,
   applicationsDone: (a: { added: number; same: number; kept: number; replaced: number; orphans: number; refused: number }) =>
     [
       a.added > 0 ? `${plural(a.added, 'application was', 'applications were')} added.` : '',
@@ -1248,6 +1250,8 @@ export const strings = {
       nothingWritten: 'Nothing was written to your folder.',
       cvLeft: (count: number) =>
         `${plural(count, 'CV file or row in your folder was', 'CV files or rows in your folder were')} changed outside this browser, or couldn’t be read, so ${count === 1 ? 'it was' : 'they were'} left as ${count === 1 ? 'it is' : 'they are'}. ${count === 1 ? 'It' : 'They'} may still hold details of a person you deleted here. Read the folder to choose which to keep.`,
+      // Said whether the Save wrote files or had none to write.
+      mergeNotRead: 'The save to your folder finished, but what it held couldn’t be brought into this browser. Read the folder again.',
       mergeNotSaved: 'Your folder was saved, but what it held couldn’t be brought into this browser: another tab saved at the same moment. Read the folder again.',
       // A file of this browser’s that a Save kept out because the post or brief it goes with was left, where the
       // folder holds no file in its place: nothing there was "changed outside", so it is said apart from cvLeft.
@@ -1282,6 +1286,8 @@ export const strings = {
         unsupported: 'A file in this folder couldn’t be read, so the app won’t write over it. Nothing was saved.',
       },
       failed: 'The folder couldn’t be linked. Try again.',
+      // The code that reads it didn’t load. A folder whose files can’t be read has its own words (problems).
+      notRead: 'The folder couldn’t be read. Try again.',
       confirmTitle: 'Bring in the files from your folder?',
       replaceProfile: 'Replace my profile with the one in the folder',
       replaceBank: 'Replace my fact bank with the one in the folder',
@@ -1306,6 +1312,9 @@ export const strings = {
       import: 'Open a backup',
       last: (date: string) => `Last backup: ${date}.`,
       never: 'No backup yet.',
+      // Neither names a cause: this browser’s data or the picked file couldn’t be read, or the code didn’t load.
+      notMade: 'The backup couldn’t be made. Try again.',
+      notOpened: 'The backup couldn’t be opened. Try again.',
       reading: 'Reading the backup…',
       confirmTitle: 'Bring in this backup?',
       contents: (leads: number, reports: number, profile: boolean) =>
@@ -1322,7 +1331,7 @@ export const strings = {
         `${plural(names.length, 'report file was', 'report files were')} left out, because a report with that name was deleted here (${names.join(', ')}). The app matches by file name, so check it isn’t another report. ${names.length === 1 ? 'The file itself is not changed.' : 'The files themselves are not changed.'}`,
       replaceBank: 'Replace my fact bank with the one in the backup',
       replaceApplications: 'Where an application in the backup differs from mine, use the backup’s',
-      // The sentences that name the backup, shared with the linked folder’s Read: notSaved, applicationsDone,
+      // The sentences that name the backup, shared with the linked folder’s Read: notSaved, notRead, applicationsDone,
       // bankDone, cvsReplaced, cvsToCheck, cvsNewer and removedLeftOut (broughtInFrom, above).
       ...fromBackup,
       bankRefused: {
