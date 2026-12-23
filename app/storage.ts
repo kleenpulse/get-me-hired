@@ -573,35 +573,85 @@ export function isFolderBase(value: unknown): value is FolderBase {
     isMap(base.rows) &&
     isMap(base.posts) &&
     (base.briefs === undefined || isMap(base.briefs)) &&
-    (base.cvs === undefined || isMap(base.cvs))
+    (base.cvs === undefined || isMap(base.cvs)) &&
+    // The id of the link they belong to (StoredLink). None on one stored before links had ids.
+    ['undefined', 'string'].includes(typeof (value as { link?: unknown }).link)
   );
 }
 
-/** What this browser last settled with the linked folder (folder-sync.ts). Never in a backup. */
-export async function loadFolderBase(): Promise<FolderBase> {
-  const saved = await transact<unknown>('readonly', (store) => store.get(FOLDER_SYNC_RECORD));
-  return isFolderBase(saved) ? { ...saved, briefs: saved.briefs ?? {}, cvs: saved.cvs ?? {} } : emptyBase();
+/**
+ * The folder linked now: its handle, and what was last settled with it (folder-sync.ts), told apart from any other link
+ * by an id of its own. Another tab can unlink the folder or link another one at any moment, and a handle can't be
+ * compared inside a transaction. The id is stored beside the settled copies, and never in a backup.
+ */
+export interface StoredLink {
+  /** Undefined when no folder is linked. */
+  handle: unknown;
+  /** Null for a link stored before links had ids. */
+  id: string | null;
+  base: FolderBase;
 }
 
-/** Drops what was settled with a folder, for a newly linked one. */
-export async function clearFolderBase(): Promise<void> {
-  await transact('readwrite', (store) => store.delete(FOLDER_SYNC_RECORD));
+const linkId = (saved: unknown): string | null => (isFolderBase(saved) ? ((saved as { link?: string }).link ?? null) : null);
+
+/** The linked folder's handle, its link's id and its settled copies, from one read. */
+export async function loadLink(): Promise<StoredLink> {
+  let handle: IDBRequest<unknown> | undefined;
+  const saved = await transact<unknown>('readonly', (store) => {
+    handle = store.get(FOLDER_RECORD);
+    return store.get(FOLDER_SYNC_RECORD);
+  });
+  const base = isFolderBase(saved) ? { bank: saved.bank, rows: saved.rows, posts: saved.posts, briefs: saved.briefs ?? {}, cvs: saved.cvs ?? {} } : emptyBase();
+  return { handle: handle?.result ?? undefined, id: linkId(saved), base };
 }
 
-export async function saveFolderBase(base: FolderBase): Promise<void> {
-  await transact('readwrite', (store) => store.put(base, FOLDER_SYNC_RECORD));
-}
-
-export async function saveFolderHandle(handle: unknown): Promise<void> {
-  await transact('readwrite', (store) => store.put(handle, FOLDER_RECORD));
-}
-
-/** Unlink: drops the app's handle. The folder and its files are left as they are. */
-export async function clearFolderHandle(): Promise<void> {
-  // The settled copies belong to that folder: they go with its link, in one transaction (folder-sync.ts).
+/** Links a folder: its handle and an empty list of settled copies, in one transaction. Returns the new link's id. */
+export async function saveLink(handle: unknown): Promise<string> {
+  const link = crypto.randomUUID();
   await transact('readwrite', (store) => {
+    // First: a handle that can't be stored throws here, with nothing of the link before it touched.
+    store.put(handle, FOLDER_RECORD);
+    return store.put({ ...emptyBase(), link }, FOLDER_SYNC_RECORD);
+  });
+  return link;
+}
+
+/** Runs `change` only while a folder is linked by the link `id`, checked in the same transaction. False: nothing was written. */
+async function whileLinked(id: string | null, change: (store: IDBObjectStore) => void): Promise<boolean> {
+  const database = await open();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const transaction = database.transaction(STORE, 'readwrite');
+      const store = transaction.objectStore(STORE);
+      let linked = false;
+      const handle = store.get(FOLDER_RECORD);
+      const saved = store.get(FOLDER_SYNC_RECORD);
+      saved.onsuccess = () => {
+        linked = handle.result != null && linkId(saved.result) === id;
+        if (linked) change(store);
+      };
+      transaction.oncomplete = () => resolve(linked);
+      transaction.onerror = () => reject(transaction.error ?? new Error('The save failed'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('The save was stopped'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+/** Stores what was settled with the folder linked by `id`. False when that link is gone: nothing was stored. */
+export async function saveFolderBase(base: FolderBase, id: string | null): Promise<boolean> {
+  return whileLinked(id, (store) => store.put(id === null ? base : { ...base, link: id }, FOLDER_SYNC_RECORD));
+}
+
+/**
+ * Unlink: drops the app's handle, and the settled copies with it. The folder and its files are left as they are. False
+ * when the link `id` is gone, so another tab's link is never dropped.
+ */
+export async function clearLink(id: string | null): Promise<boolean> {
+  return whileLinked(id, (store) => {
     store.delete(FOLDER_SYNC_RECORD);
-    return store.delete(FOLDER_RECORD);
+    store.delete(FOLDER_RECORD);
   });
 }
 

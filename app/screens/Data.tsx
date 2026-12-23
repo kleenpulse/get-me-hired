@@ -3,7 +3,7 @@
 // behind a typed confirmation (FR-9.5).
 
 import { Ban, Check, Download, FileUp, FolderOpen, HardDrive, Save, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { writeBank, type Bank } from '@/core/bank';
 import { readTypedEntry, sameEntry, type BlockEntry } from '@/core/block';
 import { INPUT } from '@/components/fields';
@@ -11,11 +11,11 @@ import { Banner, Button, Card, IconButton } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
 import type { Incoming, ReadResult } from '../backup';
 import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFolder } from '../folder';
-import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, saveFolderBase, saveFolderHandle } from '../storage';
-import { baseAfterRead } from '../folder-sync';
-import { saveToLinkedFolder } from '../folder-save';
+import { clearLink, loadLink, saveLink } from '../storage';
+import { saveToLinkedFolder, settleRead } from '../folder-save';
 import { checkFirst, importDialogWords, importMessage, type Source } from '../folder-message';
 import { focusLost } from '../focus';
+import { linkNow, linksTo } from '../linked-folder';
 import { applyBlocks } from '../found';
 import { isAnswer } from '../question';
 import { browserName, shortDate } from '../format';
@@ -328,78 +328,143 @@ function ImportConfirm({
   );
 }
 
-/** What the folder card showed last: the folder's name and whether the browser lets the app read it. */
-type ShownLink = { name: string; access: FolderAccess | null };
+/** The stored link the folder card shows. */
+type ShownLink = { id: string | null };
 
 /**
  * FR-9.3: link the folder the agent skill writes to, read it in, and save to it.
  * Opening and reading never change the folder; only Save writes, with the
  * guards in folder-write.ts.
  */
-function FolderCard({ last }: { last: RefObject<ShownLink | null> }) {
-  const { data, today, actions } = useApp();
+function FolderCard() {
+  const { data, today, reloads, actions } = useApp();
   const f = t.folder;
   const dialog = useRef<HTMLDialogElement>(null);
   const [folder, setFolder] = useState<LinkedFolder | null>(null);
   const [access, setAccess] = useState<FolderAccess | null>(null);
-  // Until the stored link is read, the card shows what it showed last, or the cards below would jump at every save in
-  // another tab. Only the drawing: `folder` is empty until then, so nothing is read or saved from a name on the screen.
-  const [looking, setLooking] = useState(true);
-  const [before] = useState(() => last.current);
-  const shown = looking ? before : folder && { name: folder.name, access };
-  const [pending, setPending] = useState<Incoming | null>(null);
+  // The link `folder` was drawn from. Null for a folder this browser couldn't store: it is only this tab's, so no other
+  // tab can change it.
+  const linked = useRef<ShownLink | null>(null);
+  const [pending, setPending] = useState<{ incoming: Incoming; link: ShownLink | null } | null>(null);
   // One thing at a time: a Read or a Save goes on in the folder it started in, so the link can't go meanwhile.
   // 'asking' is the browser's own question, for read access.
   const [busy, setBusy] = useState<'reading' | 'saving' | 'asking' | 'unlinking' | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   // Unlink, or the question for access, has ended. Its button was off meanwhile, so the focus was dropped: the effect
   // below gives it back, or to the card's title when Unlink worked and its button is gone. Never to "Link a folder",
-  // which takes its place: Enter held a moment too long would press it and open the folder picker.
-  const [ended, setEnded] = useState<'unlink' | 'ask' | null>(null);
+  // which takes its place: Enter held a moment too long would press it and open the folder picker. 'changed': the
+  // buttons stand for another folder now, or for none, so the title takes it.
+  const [ended, setEnded] = useState<'unlink' | 'ask' | 'changed' | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const buttons = useRef<HTMLDivElement>(null);
+  const said = useRef<HTMLDivElement>(null);
   const reconnectButton = useRef<HTMLButtonElement>(null);
   const unlinkButton = useRef<HTMLButtonElement>(null);
-  // Whether this browser may hold the link: false when it couldn't be saved, so it is only this tab's.
-  const stored = useRef(false);
   const supported = canLinkFolder();
+  // Counts the looks at the stored link and the presses. A look that something newer began after changes nothing.
+  const turn = useRef(0);
+  const looked = useRef(false);
+  // When the card began to show another folder: a press too soon after that was meant for the one before (question.ts).
+  const changedAt = useRef(-Infinity);
 
-  // The linked folder, if any, and whether the browser still lets the app read it.
+  /** Shows the folder that is linked now. */
+  const follow = async () => {
+    const at = (turn.current += 1);
+    const link = await loadLink().catch(() => null);
+    // Not read: the card stays as it is. A press reads the link again, and says so when it can't.
+    if (!link) return;
+    const handle = (link.handle ?? null) as LinkedFolder | null;
+    const same = folder ? await linksTo(link, folder, linked.current?.id ?? null) : !handle;
+    const next = handle && (await handle.queryPermission({ mode: 'read' }).catch(() => 'prompt' as const));
+    if (at !== turn.current) return;
+    const first = !looked.current;
+    looked.current = true;
+    linked.current = handle && { id: link.id };
+    // A button that held the focus can go, or come to stand for another folder.
+    if (buttons.current?.contains(document.activeElement)) setEnded(same ? 'ask' : 'changed');
+    // Together with the folder, or "Reconnect the folder" would stand there for a moment.
+    setAccess(next);
+    if (same) return;
+    if (!first) changedAt.current = Infinity;
+    setFolder(handle);
+    // It was about the folder before.
+    setMessage(null);
+  };
+
+  // Another tab can unlink the folder, or link another one, and that alone moves no data and sends no message: the card
+  // looks when it is drawn, at each read of another tab's save, and when this tab is shown again. Never while something
+  // runs or its question is open, so a result stands under the name of its own folder. The presses don't rely on it.
+  const look = useEffectEvent(() => {
+    if (!supported || busy || pending || (folder && !linked.current)) return;
+    void follow();
+  });
+  useEffect(() => look(), [reloads]);
   useEffect(() => {
-    if (!supported) return;
-    let active = true;
-    void (async () => {
-      const handle = (await loadFolderHandle().catch(() => null)) as LinkedFolder | null | undefined;
-      const next = await handle?.queryPermission({ mode: 'read' }).catch(() => 'prompt' as const);
-      if (!active) return;
-      if (handle) {
-        stored.current = true;
-        setFolder(handle);
-        setAccess(next ?? 'prompt');
-      }
-      setLooking(false);
-    })();
-    return () => {
-      active = false;
+    const onShow = () => {
+      if (document.visibilityState === 'visible') look();
     };
-  }, [supported]);
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, []);
 
   useEffect(() => {
-    if (!looking) last.current = folder && { name: folder.name, access };
-  }, [last, looking, folder, access]);
+    if (changedAt.current === Infinity) changedAt.current = performance.now();
+  }, [folder]);
 
   // No list of deps: with nothing asked it returns at once, and it runs once the buttons work again.
   useEffect(() => {
     if (!ended || busy) return;
     // Used once: a later render never moves the focus.
     setEnded(null);
-    // The focus stays wherever the user put it meanwhile.
-    if (!focusLost(document.activeElement, document.body)) return;
-    (ended === 'ask' ? reconnectButton.current : (unlinkButton.current ?? title.current))?.focus();
+    // The focus stays wherever the user put it meanwhile. A button that now stands for another folder isn't such a place.
+    const active = document.activeElement;
+    if (!focusLost(active, document.body) && !(ended === 'changed' && buttons.current?.contains(active))) return;
+    const button = ended === 'ask' ? reconnectButton.current : ended === 'unlink' ? unlinkButton.current : null;
+    if (button) return button.focus();
+    title.current?.focus();
+    // The browser brings the title on the screen, and on a phone the sentence under the buttons is then below it.
+    if (message) said.current?.scrollIntoView({ block: 'nearest' });
   });
 
-  const read = async (handle: LinkedFolder) => {
-    setBusy('reading');
+  /** Runs what a button is for, unless the card began to show another folder a moment ago. */
+  const press = (event: { timeStamp: number }, act: () => Promise<void>) => {
+    if (isAnswer(changedAt.current, event.timeStamp)) void act();
+  };
+
+  const begin = (what: NonNullable<typeof busy>) => {
+    turn.current += 1;
+    // Emptied first, so the same sentence twice is still read out.
     setMessage(null);
+    setBusy(what);
+  };
+
+  const end = (words: Message, focus?: NonNullable<typeof ended>) => {
+    setBusy(null);
+    setMessage(words);
+    if (focus) setEnded(focus);
+  };
+
+  /** The folder on the card is no longer the linked one: nothing was done, and the card shows what is linked now. */
+  const refuse = async () => {
+    await follow();
+    end({ tone: 'warning', text: f.linkChanged }, 'changed');
+  };
+
+  /**
+   * The link to work under, read at the press and never kept from when the card was drawn: a Save would write into a
+   * folder that was unlinked in another tab. Null when nothing may run, once that is said.
+   */
+  const linkAtPress = async (shown: LinkedFolder, unread: string, focus?: NonNullable<typeof ended>): Promise<{ link: ShownLink | null } | null> => {
+    if (!linked.current) return { link: null };
+    const now = await linkNow(shown, linked.current.id);
+    if (now.is === 'same') return { link: (linked.current = { id: now.id }) };
+    if (now.is === 'changed') await refuse();
+    else end({ tone: 'failure', text: unread }, focus);
+    return null;
+  };
+
+  const read = async (handle: LinkedFolder, link: ShownLink | null) => {
+    setBusy('reading');
     let result: ReadResult;
     try {
       result = await readFolder(handle);
@@ -409,23 +474,22 @@ function FolderCard({ last }: { last: RefObject<ShownLink | null> }) {
       setBusy(null);
     }
     if (!result.ok) return setMessage({ tone: 'failure', text: f.problems[result.problem] });
-    setPending(result.incoming);
+    setPending({ incoming: result.incoming, link });
     dialog.current?.showModal();
   };
 
   const link = async () => {
     try {
       const handle = await pickFolder();
-      // A newly linked folder starts with nothing settled (folder-sync.ts).
-      await clearFolderBase().catch(() => {});
+      begin('reading');
       // Kept so the link survives a reload. If this browser can't save, it still reads now.
-      stored.current = await saveFolderHandle(handle).then(
-        () => true,
-        () => false,
+      linked.current = await saveLink(handle).then(
+        (id) => ({ id }),
+        () => null,
       );
       setFolder(handle);
       setAccess('granted');
-      await read(handle);
+      await read(handle, linked.current);
     } catch (error) {
       // Closing the picker is not a problem.
       if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -433,22 +497,35 @@ function FolderCard({ last }: { last: RefObject<ShownLink | null> }) {
     }
   };
 
+  const readAgain = async () => {
+    if (!folder) return;
+    begin('reading');
+    const now = await linkAtPress(folder, f.notRead);
+    if (now) await read(folder, now.link);
+  };
+
   const reconnect = async () => {
     if (!folder) return;
-    setBusy('asking');
+    begin('asking');
+    if (!(await linkAtPress(folder, f.notRead, 'ask'))) return;
     const next = await folder.requestPermission({ mode: 'read' }).catch(() => 'denied' as const);
-    setBusy(null);
+    // The question can stay open for as long as the user likes, so the link is read again before the folder is.
+    const now = await linkAtPress(folder, f.notRead, 'ask');
+    if (!now) return;
     setAccess(next);
-    if (next === 'granted') await read(folder);
-    else setEnded('ask');
+    if (next === 'granted') return read(folder, now.link);
+    setBusy(null);
+    setEnded('ask');
   };
 
   const save = async () => {
     if (!folder) return;
-    setMessage(null);
-    setBusy('saving');
+    begin('saving');
+    const now = await linkAtPress(folder, f.notStarted);
+    if (!now) return;
     try {
-      const outcome = await saveToLinkedFolder(folder, actions, today);
+      const outcome = await saveToLinkedFolder(folder, actions, today, now.link);
+      if (!outcome.ok && outcome.changed) return await refuse();
       setMessage(outcome.ok ? { tone: outcome.tone, text: outcome.text } : { tone: 'failure', text: outcome.text });
     } finally {
       setBusy(null);
@@ -457,22 +534,20 @@ function FolderCard({ last }: { last: RefObject<ShownLink | null> }) {
 
   const unlink = async () => {
     if (!folder) return;
-    // Emptied first, so the same sentence twice is still read out.
-    setMessage(null);
-    setBusy('unlinking');
-    // Only the app's link goes. The folder and its files are left as they are.
-    const gone = await clearFolderHandle().then(
-      () => true,
-      () => false,
-    );
-    setBusy(null);
-    setEnded('unlink');
-    // Still held by the browser, so it would be linked again after a reload. A link that was never stored just goes.
-    if (!gone && stored.current) return setMessage({ tone: 'failure', text: f.notUnlinked });
-    stored.current = false;
+    begin('unlinking');
+    const now = await linkAtPress(folder, f.notUnlinked, 'unlink');
+    if (!now) return;
+    // Only the app's link goes. The folder and its files are left as they are. One that was never stored just goes.
+    if (now.link) {
+      const gone = await clearLink(now.link.id).catch(() => null);
+      // Still held by the browser, so it would be linked again after a reload.
+      if (gone === null) return end({ tone: 'failure', text: f.notUnlinked }, 'unlink');
+      if (!gone) return refuse();
+    }
+    linked.current = null;
     setFolder(null);
     setAccess(null);
-    setMessage({ tone: 'info', text: f.unlinked });
+    end({ tone: 'info', text: f.unlinked }, 'unlink');
   };
 
   return (
@@ -484,39 +559,40 @@ function FolderCard({ last }: { last: RefObject<ShownLink | null> }) {
         <p className="max-w-[68ch] type-body">{f.unsupported}</p>
       ) : (
         <>
-          <p className="max-w-[68ch] type-body">{shown ? f.linked(shown.name) : f.body}</p>
+          <p className="max-w-[68ch] type-body">{folder ? f.linked(folder.name) : f.body}</p>
           <p className="max-w-[68ch] text-ink-2 type-small">{f.note}</p>
           <p className="max-w-[68ch] text-ink-2 type-small">{f.personCopies}</p>
-          <div className="flex flex-wrap gap-2">
-            {!shown && (
-              <Button icon={FolderOpen} onClick={() => void link()}>
+          <div ref={buttons} className="flex flex-wrap gap-2">
+            {!folder && (
+              <Button icon={FolderOpen} onClick={(event) => press(event, link)}>
                 {f.link}
               </Button>
             )}
-            {shown?.access === 'granted' && (
+            {folder && access === 'granted' && (
               <>
-                <Button icon={FolderOpen} disabled={busy !== null} onClick={() => void (folder && read(folder))}>
+                <Button icon={FolderOpen} disabled={busy !== null} onClick={(event) => press(event, readAgain)}>
                   {busy === 'reading' ? f.reading : f.read}
                 </Button>
-                <Button icon={Save} disabled={busy !== null} onClick={() => void save()}>
+                <Button icon={Save} disabled={busy !== null} onClick={(event) => press(event, save)}>
                   {busy === 'saving' ? f.saving : f.save}
                 </Button>
               </>
             )}
-            {shown && shown.access !== 'granted' && (
-              <Button ref={reconnectButton} icon={FolderOpen} disabled={busy !== null} onClick={() => void reconnect()}>
+            {folder && access !== 'granted' && (
+              <Button ref={reconnectButton} icon={FolderOpen} disabled={busy !== null} onClick={(event) => press(event, reconnect)}>
                 {f.reconnect}
               </Button>
             )}
-            {shown && (
-              <Button ref={unlinkButton} variant="quiet" disabled={busy !== null} onClick={() => void unlink()}>
+            {folder && (
+              <Button ref={unlinkButton} variant="quiet" disabled={busy !== null} onClick={(event) => press(event, unlink)}>
                 {f.unlink}
               </Button>
             )}
           </div>
         </>
       )}
-      <div role="status">
+      {/* The margin keeps it clear of the bottom bar when it is brought on the screen. */}
+      <div ref={said} role="status" className="scroll-mb-20 lg:scroll-mb-2">
         {message && (
           <Banner tone={message.tone} icon={message.tone === 'info' ? Check : TriangleAlert}>
             {message.text}
@@ -525,12 +601,11 @@ function FolderCard({ last }: { last: RefObject<ShownLink | null> }) {
       </div>
       <ImportConfirm
         ref={dialog}
-        pending={pending}
+        pending={pending?.incoming ?? null}
         from="folder"
         onClose={() => setPending(null)}
         onDone={setMessage}
-        // What the user just settled from the folder is what the next Save may write over (FRD D24).
-        afterSaved={async (incoming) => saveFolderBase(await baseAfterRead(incoming, await loadFolderBase()))}
+        afterSaved={(incoming) => settleRead(incoming, pending?.link ?? null)}
       />
     </Card>
   );
@@ -675,9 +750,8 @@ function DeleteEverything() {
 }
 
 export function Data() {
-  const { data, persistence, savingOff, reloads, actions } = useApp();
+  const { data, persistence, savingOff, actions } = useApp();
   const browser = browserName(navigator.userAgent);
-  const lastLink = useRef<ShownLink | null>(null);
 
   return (
     <div className="flex flex-col gap-gutter">
@@ -705,9 +779,7 @@ export function Data() {
         </Card>
 
         <div className="flex flex-col gap-gutter">
-          {/* It reads the stored link once, as it is drawn. Another tab can unlink the folder, or link another one, so it
-              starts over at each read: Read and Save must work on the folder that is linked now. */}
-          <FolderCard key={reloads} last={lastLink} />
+          <FolderCard />
           <BackupCard />
           <BlockCard />
           <Card className="flex flex-col gap-3">

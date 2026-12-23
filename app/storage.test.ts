@@ -10,7 +10,7 @@ import { applyInMemory, editInMemory } from './memory-records';
 import { TabSync } from './tab-sync';
 import { emptyData, FORMAT_VERSION, type AppData } from './data';
 import { newPassphrase, sealKeys } from '@/core/key-crypto';
-import { clearFolderHandle, loadApplicationRecord, loadApplicationRecords, loadData, loadSavedState, saveRecordEdits, StaleRecordError, loadKeyRecord, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
+import { clearLink, emptyBase, loadApplicationRecord, loadApplicationRecords, loadData, loadLink, loadSavedState, saveFolderBase, saveLink, saveRecordEdits, StaleRecordError, loadKeyRecord, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
 
 /** A stand-in for `indexedDB.open` that fails the way a blocking browser does. */
 function failingOpen(error: DOMException): Pick<IDBFactory, 'open'> {
@@ -394,18 +394,93 @@ describe('a backup replace built on a record that has moved since (FIX 2)', () =
   });
 });
 
-describe('unlinking the folder', () => {
-  const held = () => fakeIndexedDb({ data: emptyData(), folder: { name: 'jobs' }, 'folder-sync': { rows: {}, posts: {} } });
-
-  it('forgets the handle and what was settled with that folder together, and nothing else', async () => {
-    const idb = held();
+describe('the folder link', () => {
+  const SETTLED = { ...emptyBase(), bank: 'hash-of-the-bank' };
+  const held = (sync: unknown = { ...SETTLED, link: 'one' }) => {
+    const idb = fakeIndexedDb({ data: emptyData(), folder: { name: 'jobs' }, 'folder-sync': sync });
     vi.stubGlobal('indexedDB', idb.factory);
-    await clearFolderHandle();
+    return idb;
+  };
+  const link = (idb: ReturnType<typeof held>) => ({ folder: idb.records.get('folder'), sync: idb.records.get('folder-sync') });
+
+  it('is stored with nothing settled and an id of its own, in one write, and read back in one', async () => {
+    const idb = held();
+    const id = await saveLink({ name: 'other' });
+    expect(idb.transactions()).toBe(1);
+    expect(link(idb)).toEqual({ folder: { name: 'other' }, sync: { ...emptyBase(), link: id } });
+    expect(await loadLink()).toEqual({ handle: { name: 'other' }, id, base: emptyBase() });
+    expect(idb.transactions()).toBe(2);
+    expect(await saveLink({ name: 'other' })).not.toBe(id);
+  });
+
+  it('is none where nothing is stored, and has no id where it was stored before links had them', async () => {
+    vi.stubGlobal('indexedDB', fakeIndexedDb({}).factory);
+    expect(await loadLink()).toEqual({ handle: undefined, id: null, base: emptyBase() });
+    for (const sync of [null, SETTLED, { bank: 1 }]) {
+      held(sync);
+      expect(await loadLink()).toEqual({ handle: { name: 'jobs' }, id: null, base: sync === SETTLED ? SETTLED : emptyBase() });
+    }
+  });
+
+  it('keeps its id through every Save, which gives a list of settled copies with none in it', async () => {
+    const idb = held();
+    const id = await saveLink({ name: 'jobs' });
+    for (const bank of ['first', 'second']) {
+      const { base } = await loadLink();
+      expect(base).not.toHaveProperty('link');
+      expect(await saveFolderBase({ ...base, bank }, id)).toBe(true);
+      expect(link(idb).sync).toEqual({ ...emptyBase(), bank, link: id });
+    }
+  });
+
+  it('settles copies only for the link they were settled with, and for none once no folder is linked', async () => {
+    for (const [sync, id] of [[{ ...SETTLED, link: 'one' }, 'two'], [{ ...SETTLED, link: 'one' }, null], [SETTLED, 'one']] as const) {
+      const idb = held(sync);
+      expect(await saveFolderBase(emptyBase(), id)).toBe(false);
+      expect(link(idb).sync).toEqual(sync);
+    }
+    // One stored before links had ids is its own link still.
+    const older = held(SETTLED);
+    expect(await saveFolderBase(emptyBase(), null)).toBe(true);
+    expect(link(older).sync).toEqual(emptyBase());
+    // Nothing linked: no id there equals none here.
+    const none = fakeIndexedDb({ data: emptyData() });
+    vi.stubGlobal('indexedDB', none.factory);
+    expect(await saveFolderBase(SETTLED, null)).toBe(false);
+    expect([...none.records.keys()]).toEqual(['data']);
+  });
+
+  it('goes with what was settled with that folder, together, and nothing else', async () => {
+    const idb = held();
+    expect(await clearLink('one')).toBe(true);
     expect([...idb.records.keys()]).toEqual(['data']);
   });
 
-  it('fails when the browser refuses to forget the handle, with what was settled still there too', async () => {
+  it('another tab’s link is never dropped by the id of the one before it', async () => {
+    for (const id of ['two', null]) {
+      const idb = held();
+      expect(await clearLink(id)).toBe(false);
+      expect(link(idb)).toEqual({ folder: { name: 'jobs' }, sync: { ...SETTLED, link: 'one' } });
+    }
+  });
+
+  it('a new link that can’t be stored whole leaves the one before it whole', async () => {
     const idb = held();
+    refusing(idb, 'put', 'folder-sync');
+    await expect(saveLink({ name: 'other' })).rejects.toThrow('The save was stopped');
+    expect(link(idb)).toEqual({ folder: { name: 'jobs' }, sync: { ...SETTLED, link: 'one' } });
+  });
+
+  it('an unlink fails when the browser refuses to forget the handle, with what was settled still there too', async () => {
+    const idb = held();
+    // Only the handle's delete is refused: the other one alone would go through.
+    refusing(idb, 'delete', 'folder');
+    await expect(clearLink('one')).rejects.toThrow('The save was stopped');
+    expect([...idb.records.keys()].sort()).toEqual(['data', 'folder', 'folder-sync']);
+  });
+
+  /** A browser that stops the transaction at one change to one record. */
+  function refusing(idb: ReturnType<typeof held>, change: 'put' | 'delete', record: string) {
     const open = () => {
       const request = idb.factory.open();
       const { transaction } = request.result;
@@ -415,22 +490,19 @@ describe('unlinking the folder', () => {
           transaction: () => {
             const made = transaction();
             const store = made.objectStore();
-            // Only the handle's delete is refused: the other one alone would go through.
-            const refusing = {
+            const stops = {
               ...store,
-              delete: (key: string) => {
-                const asked = store.delete(key);
-                if (key === 'folder') made.abort();
+              [change]: (...args: [never, never]) => {
+                const asked = (store[change] as (...all: unknown[]) => unknown)(...args);
+                if ((change === 'put' ? args[1] : args[0]) === record) made.abort();
                 return asked;
               },
             };
-            return Object.assign(made, { objectStore: () => refusing });
+            return Object.assign(made, { objectStore: () => stops });
           },
         },
       });
     };
     vi.stubGlobal('indexedDB', { open });
-    await expect(clearFolderHandle()).rejects.toThrow('The save was stopped');
-    expect([...idb.records.keys()].sort()).toEqual(['data', 'folder', 'folder-sync']);
-  });
+  }
 });

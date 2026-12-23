@@ -12,7 +12,7 @@ const part = (from: string, to: string) => {
 };
 const block = part('function BlockCard() {', '/** Two banks are the same');
 const importing = part('function useTick(', 'function FolderCard(');
-const folder = part('function FolderCard(', 'export function Data() {');
+const folder = part('function FolderCard(', 'function BackupCard() {');
 
 describe('the block question, while another tab saves', () => {
   it('its number is counted on the data as it is now, by the count the change itself uses', () => {
@@ -60,18 +60,61 @@ describe('the import question, while another tab saves', () => {
   });
 });
 
-describe('the folder card, drawn again at each read', () => {
-  it('shows what it showed last until it has read the link itself, so the cards below never jump', () => {
-    expect(folder).toContain('const [looking, setLooking] = useState(true);');
-    expect(folder).toContain('const [before] = useState(() => last.current);');
-    expect(folder).toContain('const shown = looking ? before : folder && { name: folder.name, access };');
-    expect(folder).toContain('if (!looking) last.current = folder && { name: folder.name, access };');
-    // The link and what the browser allows are shown together, or "Reconnect the folder" would stand there for a moment.
-    expect(folder).toMatch(/if \(!active\) return;\s+if \(handle\) \{\s+stored\.current = true;\s+setFolder\(handle\);\s+setAccess\(next \?\? 'prompt'\);\s+\}\s+setLooking\(false\);/);
+/** One of the card's functions, whole. */
+const act = (name: string) => {
+  const start = folder.indexOf(`  const ${name} = async (`);
+  if (start < 0) throw new Error(`Not found: ${name}`);
+  return folder.slice(start, folder.indexOf('\n  };\n', start));
+};
+/** Where each of these stands in a text, in this order and once each. */
+const inOrder = (text: string, marks: string[]) => {
+  const places = marks.map((mark) => text.indexOf(mark));
+  for (const [at, mark] of marks.entries()) expect(text.split(mark), mark).toHaveLength(2 + marks.slice(0, at).filter((other) => other.includes(mark)).length);
+  expect(places).toEqual([...places].sort((a, b) => a - b));
+};
+
+describe('the folder card, while another tab unlinks the folder or links another one', () => {
+  it('every press turns the buttons off first, then reads the link, then acts', () => {
+    inOrder(act('readAgain'), ["begin('reading');", 'const now = await linkAtPress(folder, f.notRead);', 'if (now) await read(folder, now.link);']);
+    inOrder(act('save'), ["begin('saving');", 'const now = await linkAtPress(folder, f.notStarted);', 'if (!now) return;', 'await saveToLinkedFolder(folder, actions, today, now.link);', 'if (!outcome.ok && outcome.changed) return await refuse();']);
+    inOrder(act('unlink'), ["begin('unlinking');", "const now = await linkAtPress(folder, f.notUnlinked, 'unlink');", 'if (!now) return;', 'await clearLink(now.link.id)', "if (gone === null) return end({ tone: 'failure', text: f.notUnlinked }, 'unlink');", 'if (!gone) return refuse();', 'setFolder(null);']);
+    // The browser's own question can stay open for long: the link is read again after it, before the folder is.
+    inOrder(act('reconnect'), ["begin('asking');", "if (!(await linkAtPress(folder, f.notRead, 'ask'))) return;", "folder.requestPermission({ mode: 'read' })", "const now = await linkAtPress(folder, f.notRead, 'ask');", 'if (!now) return;', 'setAccess(next);', 'read(folder, now.link)']);
+    expect(folder.match(/readFolder\(|saveToLinkedFolder\(|clearLink\(/g)).toHaveLength(3);
   });
 
-  it('nothing runs on what is only drawn', () => {
-    expect(folder).toContain('onClick={() => void (folder && read(folder))}');
-    for (const act of ['reconnect', 'save', 'unlink']) expect(folder).toContain(`const ${act} = async () => {\n    if (!folder) return;`);
+  it('every button goes through the one check of when it was pressed', () => {
+    for (const name of ['link', 'readAgain', 'save', 'reconnect', 'unlink']) expect(folder).toContain(`onClick={(event) => press(event, ${name})}`);
+    expect(folder.match(/onClick=/g)).toHaveLength(5);
+    expect(folder).toContain('if (isAnswer(changedAt.current, event.timeStamp)) void act();');
+    // From before it is drawn until it has been: the time counts from the drawing.
+    expect(act('follow')).toContain('if (!first) changedAt.current = Infinity;');
+    expect(folder).toMatch(/if \(changedAt\.current === Infinity\) changedAt\.current = performance\.now\(\);\s+\}, \[folder\]\);/);
+  });
+
+  it('looks when it is drawn, at each read and when the tab is shown, never over something running or asked', () => {
+    expect(folder).toContain('if (!supported || busy || pending || (folder && !linked.current)) return;\n    void follow();');
+    expect(folder).toContain('useEffect(() => look(), [reloads]);');
+    expect(folder).toContain("if (document.visibilityState === 'visible') look();");
+  });
+
+  it('a look that a press or a newer look overtook changes nothing, and one that finds the same folder touches no message', () => {
+    const follow = act('follow');
+    inOrder(follow, ['const at = (turn.current += 1);', 'if (!link) return;', "queryPermission({ mode: 'read' })", 'if (at !== turn.current) return;', 'setAccess(next);', 'if (same) return;', 'setFolder(handle);', 'setMessage(null);']);
+    expect(follow.slice(0, follow.indexOf('if (at !== turn.current) return;'))).not.toMatch(/\bset[A-Z]|linked\.current =|looked\.current =/);
+    expect(folder).toMatch(/const begin = [^\n]+\n    turn\.current \+= 1;/);
+  });
+
+  it('a refused press says so as something to look at, and gives the focus to the card’s title', () => {
+    expect(act('refuse')).toContain("await follow();\n    end({ tone: 'warning', text: f.linkChanged }, 'changed');");
+    // On a phone the sentence is a screen away from the title: it is brought on the screen after the focus, or the
+    // focus would scroll it off again.
+    inOrder(folder, ["const button = ended === 'ask' ? reconnectButton.current : ended === 'unlink' ? unlinkButton.current : null;", 'if (button) return button.focus();', 'title.current?.focus();', "if (message) said.current?.scrollIntoView({ block: 'nearest' });"]);
+    expect(folder).toContain('<div ref={said} role="status" className="scroll-mb-20 lg:scroll-mb-2">');
+  });
+
+  it('what a Read settles goes to the link it was read under', () => {
+    expect(act('read')).toContain('setPending({ incoming: result.incoming, link });');
+    expect(folder).toContain('afterSaved={(incoming) => settleRead(incoming, pending?.link ?? null)}');
   });
 });
