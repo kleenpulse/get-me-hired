@@ -935,7 +935,7 @@ function NotesCard({ application, open }: { application: AppApplication; open: b
   const box = useNotes(
     held,
     (notes, from) => actions.setApplicationNotes(folder, notes, from),
-    (notes, from) => actions.saveApplicationNotesNow(folder, notes, from),
+    (notes, from) => actions.leaveApplicationNotes(folder, notes, from),
   );
 
   return (

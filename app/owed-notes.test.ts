@@ -583,9 +583,10 @@ describe('the wiring (it needs a browser: these hold only where each step stands
     expect(state).toContain('flushSync(() => setData(typedNotes.current.again(next)));');
   });
 
-  it('every write that lands ends the debt, and Delete everything clears it', () => {
+  it('every write that lands ends the debt, and so do Delete everything and another tab that took the words in', () => {
     expect(state.match(/typedNotes\.current\.stored\(next\)/g)).toHaveLength(2);
-    expect(state.match(/typedNotes\.current\.clear\(\)/g)).toHaveLength(1);
+    // The second: a page back from the browser's cache, whose words were taken in meanwhile (left-notes.ts).
+    expect(state.match(/typedNotes\.current\.clear\(\)/g)).toHaveLength(2);
   });
 
   it('a copy a commit writes with records, or whose caller answers for it, is never taken for notes alone', () => {

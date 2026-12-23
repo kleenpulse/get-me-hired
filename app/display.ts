@@ -1,8 +1,8 @@
 // Theme and text size (FR-10.5). The saved settings in IndexedDB are the source
-// of truth, but they load after the first paint. So a copy of these two values,
-// and nothing else, is also kept in localStorage, read before the app draws,
-// to avoid a flash of the wrong theme or size. Never put anything else here,
-// least of all a key.
+// of truth, but they load after the first paint. So a copy of these two values
+// is also kept in localStorage, read before the app draws, to avoid a flash of
+// the wrong theme or size. The one other thing there is what a closing page
+// leaves behind (left-notes.ts). Never put anything else there, least of all a key.
 
 export const THEMES = ['system', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];

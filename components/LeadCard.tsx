@@ -392,7 +392,7 @@ function NotesBlock({ lead }: { lead: Lead }) {
   const box = useNotes(
     lead.notes,
     (notes, from) => actions.setNotes(key, notes, from),
-    (notes, from) => actions.saveNotesNow(key, notes, from),
+    (notes, from) => actions.leaveNotes(key, notes, from),
   );
 
   return (

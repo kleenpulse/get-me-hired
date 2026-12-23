@@ -95,19 +95,47 @@ function notesAt(data: AppData, home: NoteHome): string | null {
 
 const homeId = (home: NoteHome) => (home.kind === 'lead' ? `lead ${home.key}` : `application ${home.folder}`);
 
-interface Owed {
+/** Words typed over a note. */
+export interface LeftNote {
   home: NoteHome;
   /** What the note held before the first edit still owed: what a read gives back when nobody else changed it. */
   from: string;
   typed: string;
+}
+
+interface Owed extends LeftNote {
   /** The edit's number. A copy made at or after it carries this number for the note, or a later one. */
   edit: number;
 }
 
+const withNote = (data: AppData, home: NoteHome, notes: string) =>
+  home.kind === 'lead' ? withNotes(data, home.key, notes) : withApplicationNotes(data, home.folder, notes);
+
 /** A note put on a copy, with its edit's number (AppData.tabNotes): every copy built on this one carries it on. */
 function put(data: AppData, { home, typed, edit }: Owed): AppData {
-  const next = home.kind === 'lead' ? withNotes(data, home.key, typed) : withApplicationNotes(data, home.folder, typed);
-  return { ...next, tabNotes: { ...data.tabNotes, [homeId(home)]: edit } };
+  return { ...withNote(data, home, typed), tabNotes: { ...data.tabNotes, [homeId(home)]: edit } };
+}
+
+/** What a note becomes when words left for it meet what it holds. Without a home there, the words can't be kept. */
+const meetHeld = (held: string | null, from: string, typed: string): Met => (held === null ? { notes: '', news: 'theirs' } : meetNotes(held, from, typed));
+
+/** Of two pieces of news, the one to say: that words were lost, before that a note now holds both. */
+const worse = (one: NoteNews, two: NoteNews): NoteNews => (one === 'theirs' ? one : (two ?? one));
+
+/**
+ * The saved data with the words that pages left behind put on it (left-notes.ts), one after another: two pages may have
+ * left words for one note. The same data when it holds them already.
+ */
+export function putLeft(saved: AppData, notes: readonly LeftNote[]): { data: AppData; news: NoteNews } {
+  let data = saved;
+  let news: NoteNews = null;
+  for (const { home, from, typed } of notes) {
+    const held = notesAt(data, home);
+    const met = meetHeld(held, cleanNotes(from), cleanNotes(typed));
+    news = worse(news, met.news);
+    if (held !== null && met.notes !== held) data = withNote(data, home, met.notes);
+  }
+  return { data, news };
 }
 
 export interface OwedNotes {
@@ -120,6 +148,8 @@ export interface OwedNotes {
   stored(copy: AppData): void;
   /** Another tab's data, with the notes still owed put on it. The same object when none is. */
   onto(read: AppData): { data: AppData; news: NoteNews };
+  /** Every edit still owed, to be left behind when the page goes. */
+  all(): LeftNote[];
   /** This tab's own earlier copy, shown again (a change taken back): the notes typed since are put back as they are. */
   again(own: AppData): AppData;
   /** Everything was deleted. */
@@ -153,8 +183,8 @@ export function owedNotes(): OwedNotes {
       let news: NoteNews = null;
       for (const [id, edit] of owed) {
         const held = notesAt(read, edit.home);
-        const met: Met = held === null ? { notes: '', news: 'theirs' } : meetNotes(held, edit.from, edit.typed);
-        if (news !== 'theirs') news = met.news ?? news;
+        const met = meetHeld(held, edit.from, edit.typed);
+        news = worse(news, met.news);
         // Gone, or stored as it should be: nothing is left to save.
         if (held === null || met.notes === held) {
           owed.delete(id);
@@ -166,6 +196,8 @@ export function owedNotes(): OwedNotes {
       }
       return { data, news };
     },
+
+    all: () => [...owed.values()].map(({ home, from, typed }) => ({ home, from, typed })),
 
     again(own) {
       let data = own;

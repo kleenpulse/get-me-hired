@@ -20,8 +20,11 @@ export interface NotesBox {
   saved: boolean;
 }
 
-/** `held` is the note as saved. `save` and `saveNow` are read once, so the caller gives the component one key per note. */
-export function useNotes(held: string, save: SaveNotes, saveNow: SaveNotes): NotesBox {
+/**
+ * `held` is the note as saved. `leave` is `save` for a page that is going away (left-notes.ts). Both are read once, so
+ * the caller gives the component one key per note.
+ */
+export function useNotes(held: string, save: SaveNotes, leave: SaveNotes): NotesBox {
   const [text, setText] = useState(held);
   const [saved, setSaved] = useState(false);
   // What this box last saved, so a change made elsewhere (an import, another tab) shows here, and its own
@@ -44,8 +47,7 @@ export function useNotes(held: string, save: SaveNotes, saveNow: SaveNotes): Not
       through(save),
       held,
       { set: (run, ms) => window.setTimeout(run, ms), clear: (timer) => window.clearTimeout(timer) },
-      // The page is going away: write at once, there may be no render left to save in.
-      through(saveNow),
+      through(leave),
     );
   }
 
@@ -61,11 +63,17 @@ export function useNotes(held: string, save: SaveNotes, saveNow: SaveNotes): Not
 
   useEffect(() => {
     mounted.current = true;
-    const onHide = () => saver.current?.flushNow();
+    const onHide = () => saver.current?.leave();
+    // Another tab or app is in front now. A phone may end the page there with no word, and this save still has time.
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') saver.current?.flush();
+    };
     window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onHidden);
     return () => {
       mounted.current = false;
       window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onHidden);
       saver.current?.dispose();
     };
   }, []);

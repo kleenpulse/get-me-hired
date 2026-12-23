@@ -58,7 +58,7 @@ describe('saving notes as you type (FR-6.7)', () => {
     saver.change('new');
     saver.flush();
     saver.change('newer');
-    saver.flushNow();
+    saver.leave();
     saver.saved('from another tab');
     saver.change('newest');
     saver.dispose();
@@ -81,15 +81,28 @@ describe('saving notes as you type (FR-6.7)', () => {
 });
 
 describe('saving when the page is hidden or closed', () => {
-  it('uses the write-at-once callback only from flushNow, and only for a real change', () => {
+  it('uses the write-at-once callback only from leave, and only for a real change', () => {
     const later: string[] = [];
     const now: string[] = [];
     const saver = createNotesSaver((notes) => later.push(notes), 'kept', timers, (notes) => now.push(notes));
-    expect(saver.flushNow()).toBe(false);
+    expect(saver.leave()).toBe(false);
     saver.change('typed just before closing');
-    expect(saver.flushNow()).toBe(true);
+    expect(saver.leave()).toBe(true);
     vi.advanceTimersByTime(NOTES_SAVE_DELAY_MS * 2);
     expect(now).toEqual(['typed just before closing']);
+    expect(later).toEqual([]);
+  });
+
+  it('starts no save once the page goes: the browser says hidden and blur after pagehide, and closing may unmount the card', () => {
+    const later: string[] = [];
+    const left: string[] = [];
+    const saver = createNotesSaver((notes) => later.push(notes), 'kept', timers, (notes) => left.push(notes));
+    saver.change('typed just before closing');
+    saver.leave();
+    expect(saver.flush()).toBe(false);
+    saver.dispose();
+    vi.advanceTimersByTime(NOTES_SAVE_DELAY_MS * 2);
+    expect(left).toEqual(['typed just before closing']);
     expect(later).toEqual([]);
   });
 
