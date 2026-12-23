@@ -26,7 +26,7 @@ describe('a profile that wasn’t saved is never called saved, and its form is n
   });
 
   it('the form counts as unsaved until the write has landed, so another tab’s data can’t start it over', () => {
-    expect(screen).toContain('const dirty = saving || !same(draft, saved);');
+    expect(screen).toContain('const dirty = saving || !sameProfile(draft, saved);');
     inOrder(save, 'if (saving) return;', 'setSaving(true);', 'await actions.saveProfile(clean)', 'setSaving(false);');
   });
 
@@ -36,7 +36,7 @@ describe('a profile that wasn’t saved is never called saved, and its form is n
     expect(refused).toContain('return');
     expect(refused).not.toContain('setDraft');
     // Saving over a profile another tab just saved is the user's to decide, so the line says that Save replaces it.
-    expect(refused).toContain('const theirs = !same(stored.current, saved);');
+    expect(refused).toContain('const theirs = !sameProfile(stored.current, saved);');
   });
 
   it('typed on while it ran: the newer words stay, still to be saved', () => {

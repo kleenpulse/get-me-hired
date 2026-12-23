@@ -1,14 +1,13 @@
 import { RefreshCw, TriangleAlert, WifiOff } from 'lucide-react';
 import { LazyMotion, MotionConfig } from 'motion/react';
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { ConfirmHost } from '@/components/ConfirmDialog';
 import { ScreenBoundary } from '@/components/ScreenBoundary';
 import { Shell } from '@/components/Shell';
 import { Banner, Button, Card, IconTile } from '@/components/ui';
-import { unsavedScreen, useRoute, type Route } from './router';
+import { useRoute, type Route } from './router';
 import { Today } from './screens/Today';
 import { Welcome } from './screens/Welcome';
-import { screenKey } from './screen-key';
 import { useOnline } from './online';
 import { applyUpdate, useUpdateReady } from './pwa';
 import { useApp } from './state';
@@ -77,13 +76,10 @@ function LoadFailed({ reason }: { reason: 'broken' | 'newer' | 'blocked' }) {
 }
 
 export function App() {
-  const { ready, data, saveFailed, loadFailed, savingOff, changedElsewhere, reloads, actions } = useApp();
+  const { ready, data, saveFailed, loadFailed, savingOff, changedElsewhere, reloads, starts, actions } = useApp();
   const route = useRoute();
   const online = useOnline();
   const updateReady = useUpdateReady();
-  // Profile keeps its draft while it has unsaved changes: it moves to the new key only once it has none.
-  const profileKey = useRef(reloads);
-  profileKey.current = screenKey(unsavedScreen() === 'profile', reloads, profileKey.current);
   const welcomed = data.settings.welcomeDone;
 
   useEffect(() => {
@@ -150,7 +146,7 @@ export function App() {
               </Banner>
             </div>
           )}
-          {/* A screen starts over when another tab's data is read in, so no form keeps an old value. */}
+          {/* A screen keyed by reloads starts over when another tab's data is read in, so no form keeps an old value. */}
           {route === 'today' && <Today key={reloads} />}
           <ScreenBoundary resetKey={route}>
             <Suspense
@@ -167,7 +163,9 @@ export function App() {
               {route === 'bank' && <Bank />}
               {/* Not re-keyed either: a half-typed new application must survive another tab's save. */}
               {route === 'applications' && <Applications />}
-              {route === 'profile' && <Profile key={profileKey.current} />}
+              {/* Starts over only when the tab does. Its form takes a profile saved in another tab by itself (profile-follow.ts),
+                  so a CV on its way to the AI, the question before it and a typed address stay. */}
+              {route === 'profile' && <Profile key={starts} />}
               {route === 'data' && <Data key={reloads} />}
               {route === 'settings' && <Settings key={reloads} />}
             </Suspense>

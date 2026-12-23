@@ -318,7 +318,7 @@ describe('Delete everything (FR-9.5)', () => {
     });
 
     it('a drafted profile’s cost is not saved on what the tab starts over from', () => {
-      expect(part('draftProfile: async (document, signal) => {', 'readPortfolio:')).toContain('void keeps(stands)((current) => addExtraSpend(current, record));');
+      expect(part('draftProfile: async (document, signal, provider) => {', 'readPortfolio:')).toContain('void keeps(stands)((current) => addExtraSpend(current, record));');
     });
 
     it('both ways to learn of it start over by the same function, which stops the hunt', () => {
