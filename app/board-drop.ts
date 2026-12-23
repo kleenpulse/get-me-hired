@@ -4,6 +4,20 @@
 
 import type { Lead, LeadStatus } from '@/core/lead';
 
+/** A lead a gesture or a question began on, and where it stood then. */
+export interface LeadAt {
+  key: string;
+  status: LeadStatus;
+}
+
+/**
+ * The lead as it is now, or `null` when it is gone or stands elsewhere: moved, blocked or taken out in another tab, so
+ * a drag or a question that began on it means nothing any more.
+ */
+export function leadStillAt(leads: readonly Lead[], at: LeadAt | null): Lead | null {
+  return (at && leads.find((lead) => lead.key === at.key && lead.status === at.status)) ?? null;
+}
+
 /** The drag data type of a Board tile. Anything dragged without it is ignored. */
 export const DRAG_TYPE = 'application/x-get-me-hired-lead';
 

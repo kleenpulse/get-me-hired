@@ -79,7 +79,7 @@ function stable(value: unknown): string {
  * True when data read in from another tab differs from this tab's copy in
  * anything a screen shows. A hunt in another tab saves its progress about once
  * a second (FR-4.15): those saves change only `huntInProgress`, and must not
- * make every screen here start over, closing dialogs and clearing typed values.
+ * make the screens keyed by reads (App.tsx) start over, clearing typed values.
  * Nor must storage's own list of the records that hold a CV version, which no
  * screen reads and which this tab's copy lacks after its own save.
  */

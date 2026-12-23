@@ -5,27 +5,38 @@ import { focusAfterLeave, outcomeForToday } from './card-leave';
 
 describe('where focus goes when a card leaves Today (focusAfterLeave)', () => {
   it('goes to the card now in its place', () => {
-    expect(focusAfterLeave({ key: 'b', index: 1 }, ['a', 'c', 'd'], true)).toBe(1);
+    expect(focusAfterLeave('b', ['a', 'b', 'c', 'd'], ['a', 'c', 'd'], true)).toBe(1);
+    expect(focusAfterLeave('a', ['a', 'b', 'c'], ['b', 'c'], true)).toBe(0);
+  });
+
+  it('goes to the next card still there when one save took out others above and below it too', () => {
+    expect(focusAfterLeave('c', ['a', 'b', 'c', 'd', 'e'], ['b', 'd', 'e'], true)).toBe(1);
+    expect(focusAfterLeave('c', ['a', 'b', 'c', 'd', 'e'], ['a', 'b', 'e'], true)).toBe(2);
+    expect(focusAfterLeave('c', ['a', 'b', 'c', 'd', 'e'], ['d', 'e'], true)).toBe(0);
+  });
+
+  it('goes to a new card that took the place of the last one', () => {
+    expect(focusAfterLeave('c', ['a', 'b', 'c'], ['a', 'b', 'new'], true)).toBe(2);
   });
 
   it('goes to the card before it when it was the last', () => {
-    expect(focusAfterLeave({ key: 'd', index: 3 }, ['a', 'b', 'c'], true)).toBe(2);
+    expect(focusAfterLeave('d', ['a', 'b', 'c', 'd'], ['a', 'b', 'c'], true)).toBe(2);
   });
 
   it('goes to the main content when no card is left', () => {
-    expect(focusAfterLeave({ key: 'a', index: 0 }, [], true)).toBe('main');
+    expect(focusAfterLeave('a', ['a'], [], true)).toBe('main');
   });
 
   it('moves nothing while the focused card is still shown', () => {
-    expect(focusAfterLeave({ key: 'b', index: 1 }, ['a', 'b'], true)).toBeNull();
+    expect(focusAfterLeave('b', ['a', 'b', 'c'], ['a', 'b'], true)).toBeNull();
   });
 
   it('moves nothing when focus is somewhere else on the page', () => {
-    expect(focusAfterLeave({ key: 'b', index: 1 }, ['a'], false)).toBeNull();
+    expect(focusAfterLeave('b', ['a', 'b'], ['a'], false)).toBeNull();
   });
 
   it('moves nothing when no card held focus', () => {
-    expect(focusAfterLeave(null, ['a'], true)).toBeNull();
+    expect(focusAfterLeave(null, ['a', 'b'], ['a'], true)).toBeNull();
   });
 });
 
@@ -69,7 +80,7 @@ describe('who shows a card’s outcome when it arrives (outcomeForToday)', () =>
     // The card later leaves (marked emailed): no outcome arrives, so there is nothing to show; the decision
     // needs an outcome passed in, and Today holds none.
     shown.delete('t');
-    expect(focusAfterLeave({ key: 't', index: 0 }, [...shown], true)).toBe(0);
+    expect(focusAfterLeave('t', ['t', 'n'], [...shown], true)).toBe(0);
   });
 
   it('hands over nothing for an empty sentence', () => {

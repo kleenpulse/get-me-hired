@@ -3,8 +3,8 @@
 // says so. It is never left blank.
 
 import { Banknote, Briefcase, Check, Clock, Copy, Info, Mail, MapPin, ThumbsUp } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { personEntry } from '@/core/block';
 import { emailedCount, NOTES_MAX, type Contact, type Lead, type Person, type Signal } from '@/core/lead';
 import { nextStepFor } from '@/core/lifecycle';
@@ -12,6 +12,7 @@ import { PROVIDERS } from '@/core/providers';
 import { newGroupOf, type TodayReason } from '@/core/ranking';
 import { ageText, freshness, roleText, roundAgeText, shortDate, whyLine } from '@/app/format';
 import { nameIsCompany, reportsStillNaming, type ShownReport } from '@/app/erase';
+import { focusFell, focusLeft } from '@/app/focus';
 import type { LinkedFolder } from '@/app/folder';
 import { linkedFolder } from '@/app/linked-folder';
 import { isAnswer } from '@/app/question';
@@ -25,9 +26,10 @@ import { useNotes } from '@/app/use-notes';
 import { ContactLabelPill, LeadTile, TierChip } from './lead-parts';
 import { Banner, Button, Card, cx, IconButton, Reason, StatPill, Tag, UnverifiedTag } from './ui';
 import { Checkbox } from './Checkbox';
-import { ClearOfferDialog, type ClearOffer } from './ClearOffer';
+import type { ClearOffer } from './ClearOffer';
 
 const t = strings.lead;
+const NO_REPORTS: ShownReport[] = [];
 
 /** Signals that mean "we could not confirm this", shown with the hollow circle and no tint. */
 const UNVERIFIED: readonly Signal[] = ['pay-unknown', 'visa-unknown', 'guess-only'];
@@ -137,11 +139,14 @@ function PersonBlock({
   lead,
   person,
   index,
+  onHold,
   onDeleted,
 }: {
   lead: Lead;
   person: Person;
   index: number;
+  /** The focus came to the block or to its delete question, or left them. */
+  onHold: (held: boolean) => void;
   /**
    * Called after a delete or a "Don't contact", with what to tell screen readers.
    * `failed`: nothing was deleted, and the message says why. `offer`: a folder is linked, so its copies can be
@@ -181,9 +186,18 @@ function PersonBlock({
   const [folder, setFolder] = useState<LinkedFolder | null>(null);
   // The same lookup, for `remove`: Delete can be pressed before it answers.
   const lookup = useRef<Promise<LinkedFolder | null> | null>(null);
-  // The saved reports the delete would leave still mentioning them (FRD D24), read when the dialog opens.
-  const [naming, setNaming] = useState<ShownReport[]>([]);
+  const [asking, setAsking] = useState(false);
+  // The saved reports the delete would leave still mentioning them (FRD D24), from the data as it is now: another tab can
+  // add or delete one while the question is open. A delete is sent the list as last drawn, never one the user didn't see.
+  const naming = useMemo(() => (asking ? reportsStillNaming(data, lead.key, index, person.name) : NO_REPORTS), [asking, data, lead.key, index, person.name]);
   const [dropNaming, setDropNaming] = useState(false);
+  // Each opening starts its own time, and so does each list: with another one it is another question, so its tick comes
+  // off and a press made for the list before answers nothing.
+  const listed = naming.map((report) => `${report.at}|${report.reportName}|${report.text}`).join('\n');
+  useLayoutEffect(() => {
+    openedAt.current = asking ? performance.now() : Infinity;
+    setDropNaming(false);
+  }, [asking, listed]);
   const remove = async (block: boolean) => {
     // This opening's own lookup: the dialog can be opened again while the delete runs.
     const looking = lookup.current;
@@ -211,7 +225,11 @@ function PersonBlock({
 
   return (
     // A block that holds its own controls takes the ground colour, so the buttons in it can still be seen.
-    <li className="flex flex-col gap-2.5 rounded-tile bg-background p-3.5">
+    <li
+      onFocus={() => onHold(true)}
+      onBlur={(event) => focusLeft(event.target, document.activeElement) && onHold(false)}
+      className="flex flex-col gap-2.5 rounded-tile bg-background p-3.5"
+    >
       <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="type-body-strong">{person.name}</span>
         <span className="text-ink-2 type-small">{person.role}</span>
@@ -286,10 +304,8 @@ function PersonBlock({
           variant="quiet"
           aria-label={t.deletePersonFor(person.name)}
           onClick={() => {
-            setNaming(reportsStillNaming(data, lead.key, index, person.name));
-            setDropNaming(false);
+            setAsking(true);
             dialog.current?.showModal();
-            openedAt.current = performance.now();
             // The safe choice gets focus, not the first button (Delete).
             cancel.current?.focus();
             const looking = linkedFolder();
@@ -309,63 +325,69 @@ function PersonBlock({
         </Button>
       </div>
 
-      <dialog
-        ref={dialog}
-        aria-labelledby={titleId}
-        onClose={() => {
-          openedAt.current = Infinity;
-        }}
-        className="on-float m-auto w-[min(480px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
-      >
-        <div className="flex flex-col gap-4">
-          <h2 id={titleId} className="type-card-title">
-            {d.title(person.name)}
-          </h2>
-          <p className="max-w-[68ch] type-body">{d.body(lead.company)}</p>
-          <ul className="flex list-disc flex-col gap-1.5 pl-5">
-            {deleteStays(data, Boolean(folder), lead).map((line) => (
-              <li key={line} className="max-w-[68ch] text-ink-2 type-body">
-                {line}
-              </li>
-            ))}
-          </ul>
-          {naming.length > 0 && (
-            // A block that holds its own control takes the ground colour. Unticked unless the user ticks it.
-            <div className="flex flex-col gap-2 rounded-tile bg-background p-3.5">
-              <p className="max-w-[68ch] type-body">{d.reportsIntro(person.name)}</p>
-              <ul className="flex flex-col gap-1">
-                {naming.map((report) => (
-                  <li key={`${report.at}|${report.reportName}`} className="type-data">
-                    {shortDate(report.date)} · {report.reportName}
-                  </li>
-                ))}
-              </ul>
-              <label className="flex min-h-11 cursor-pointer items-start gap-3 type-body-strong">
-                <Checkbox
-                  checked={dropNaming}
-                  onChange={(event) => setDropNaming(event.target.checked)}
-                  top
-                />
-                {d.reportsDelete}
-              </label>
+      {/* In the page's body, not in the card: Today can give the card another place in its list, and a browser no longer
+          shows a dialog as modal once its element was moved. */}
+      {createPortal(
+        <dialog
+          ref={dialog}
+          aria-labelledby={titleId}
+          onClose={() => setAsking(false)}
+          className="on-float m-auto w-[min(480px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
+        >
+          <div className="flex flex-col gap-4">
+            <h2 id={titleId} className="type-card-title">
+              {d.title(person.name)}
+            </h2>
+            <p className="max-w-[68ch] type-body">{d.body(lead.company)}</p>
+            <ul className="flex list-disc flex-col gap-1.5 pl-5">
+              {deleteStays(data, Boolean(folder), lead).map((line) => (
+                <li key={line} className="max-w-[68ch] text-ink-2 type-body">
+                  {line}
+                </li>
+              ))}
+            </ul>
+            {/* Always present, so a list that changes while the question is open is read out. */}
+            <div aria-live="polite" className="empty:hidden">
+              {naming.length > 0 && (
+                // A block that holds its own control takes the ground colour. Unticked unless the user ticks it.
+                <div className="flex flex-col gap-2 rounded-tile bg-background p-3.5">
+                  <p className="max-w-[68ch] type-body">{d.reportsIntro(person.name)}</p>
+                  <ul className="flex flex-col gap-1">
+                    {naming.map((report) => (
+                      <li key={`${report.at}|${report.reportName}`} className="type-data">
+                        {shortDate(report.date)} · {report.reportName}
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="flex min-h-11 cursor-pointer items-start gap-3 type-body-strong">
+                    <Checkbox
+                      checked={dropNaming}
+                      onChange={(event) => setDropNaming(event.target.checked)}
+                      top
+                    />
+                    {d.reportsDelete}
+                  </label>
+                </div>
+              )}
             </div>
-          )}
-          {/* Three choices don't fit on one line, so they stack. Focus starts on Cancel. */}
-          <div className="flex flex-col gap-2">
-            <Button variant="destructive" onClick={(event) => answer(event, () => void remove(false))} className="w-full justify-center">
-              {d.deleteOnly}
-            </Button>
-            {blockThem && (
-              <Button onClick={(event) => answer(event, () => void remove(true))} className="w-full justify-center">
-                {d.deleteAndBlock}
+            {/* Three choices don't fit on one line, so they stack. Focus starts on Cancel. */}
+            <div className="flex flex-col gap-2">
+              <Button variant="destructive" onClick={(event) => answer(event, () => void remove(false))} className="w-full justify-center">
+                {d.deleteOnly}
               </Button>
-            )}
-            <Button ref={cancel} onClick={() => dialog.current?.close()} className="w-full justify-center">
-              {d.cancel}
-            </Button>
+              {blockThem && (
+                <Button onClick={(event) => answer(event, () => void remove(true))} className="w-full justify-center">
+                  {d.deleteAndBlock}
+                </Button>
+              )}
+              <Button ref={cancel} onClick={() => dialog.current?.close()} className="w-full justify-center">
+                {d.cancel}
+              </Button>
+            </div>
           </div>
-        </div>
-      </dialog>
+        </dialog>,
+        document.body,
+      )}
     </li>
   );
 }
@@ -433,10 +455,12 @@ interface LeadCardProps {
   as?: 'article' | 'div';
   className?: string;
   /**
-   * Told what the card shows after a delete or a block, once the change is committed: its sentence, its notes and the
-   * folder offer. A screen whose list the card has left shows them instead (app/card-leave.ts).
+   * Told what the card shows after a delete or a block, once the change is committed: its sentence and its notes. A
+   * screen whose list the card has left shows them instead (app/card-leave.ts).
    */
   onOutcome?: (outcome: CardOutcome) => void;
+  /** A delete with a folder linked: the screen holds the offer to clear its copies (useClearOffer). */
+  onOffer: (offer: ClearOffer) => void;
 }
 
 /** What a card shows after a delete or a block. Never sent for a failed delete, which leaves the card where it was. */
@@ -447,11 +471,9 @@ export interface CardOutcome {
   left?: string;
   /** Saved reports deleted too, when the user ticked that. */
   done?: string;
-  /** A folder is linked: the offer to clear its copies. */
-  offer?: ClearOffer;
 }
 
-export function LeadCard({ lead, reason, as = 'article', className, onOutcome }: LeadCardProps) {
+export function LeadCard({ lead, reason, as = 'article', className, onOutcome, onOffer }: LeadCardProps) {
   const { now, today } = useApp();
   const nowMs = now.getTime();
   const group = newGroupOf(lead);
@@ -468,9 +490,20 @@ export function LeadCard({ lead, reason, as = 'article', className, onOutcome }:
   const [leftNote, setLeftNote] = useState('');
   // Shown after a delete that also deleted saved reports: the user ticked it, so it is said where it can be seen.
   const [doneNote, setDoneNote] = useState('');
-  // After a delete with a folder linked: the offer to clear the folder's copies that still hold the person.
-  const [clearOffer, setClearOffer] = useState<ClearOffer | null>(null);
   const people = useRef<HTMLDivElement>(null);
+  const notes = useRef<HTMLDivElement>(null);
+  // A person's block can go while it holds the focus, its delete question included: deleted or blocked here, or in
+  // another tab. The focus then goes to the section the block was in, never to the page. A block the focus had left
+  // before moves nothing: the user may have scrolled on.
+  const focusedPerson = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (focusedPerson.current === null) return;
+    const fell = focusFell(document.activeElement, document.body);
+    const gone = !lead.people.some((person) => person.name === focusedPerson.current);
+    // It can fall with the block still there: a change made elsewhere replaced the button that held it, with no blur.
+    if (fell || gone) focusedPerson.current = null;
+    if (fell && gone) people.current?.focus();
+  }, [lead.people]);
   const readBy = lead.sources.find((source) => source.readBy)?.readBy;
   const previewRead = lead.sources.some((source) => source.readFrom === 'search-preview');
 
@@ -540,17 +573,19 @@ export function LeadCard({ lead, reason, as = 'article', className, onOutcome }:
         <p role="status" className="sr-only">
           {deleted}
         </p>
-        {notDeleted && <Reason alert>{notDeleted}</Reason>}
-        {doneNote && (
-          <Banner icon={Check}>
-            {doneNote}
-          </Banner>
-        )}
-        {leftNote && (
-          <Banner tone="warning" icon={Info}>
-            {leftNote}
-          </Banner>
-        )}
+        <div ref={notes} className="flex scroll-m-gutter flex-col gap-2 empty:hidden">
+          {notDeleted && <Reason alert>{notDeleted}</Reason>}
+          {doneNote && (
+            <Banner icon={Check}>
+              {doneNote}
+            </Banner>
+          )}
+          {leftNote && (
+            <Banner tone="warning" icon={Info}>
+              {leftNote}
+            </Banner>
+          )}
+        </div>
         <SectionLabel aside={total > 0 ? t.peopleProgress(emailedCount(lead), total) : undefined}>
           {t.peopleLabel}
         </SectionLabel>
@@ -566,34 +601,31 @@ export function LeadCard({ lead, reason, as = 'article', className, onOutcome }:
                 lead={lead}
                 person={person}
                 index={index}
+                onHold={(held) => (focusedPerson.current = held ? person.name : null)}
                 onDeleted={(message, failed, offer, left, done) => {
                   // Emptied first, so the same sentence twice is still read out.
                   setDeleted('');
                   const said = failed ? '' : [message, done, left].filter(Boolean).join(' ');
                   requestAnimationFrame(() => setDeleted(said));
-                  if (!failed) onOutcome?.({ said: message, left, done, offer });
-                  setNotDeleted(failed ? message : '');
-                  setLeftNote(failed ? '' : (left ?? ''));
-                  setDoneNote(failed ? '' : (done ?? ''));
-                  setClearOffer(offer ?? null);
-                  // The person's block is gone, so focus moves to the section it was in.
-                  if (!offer) people.current?.focus();
+                  if (!failed) onOutcome?.({ said: message, left, done });
+                  // Drawn at once, so it can be brought on the screen below.
+                  flushSync(() => {
+                    setNotDeleted(failed ? message : '');
+                    setLeftNote(failed ? '' : (left ?? ''));
+                    setDoneNote(failed ? '' : (done ?? ''));
+                  });
+                  // The person's block is gone, so focus moves to the section it was in. The offer gives it back there.
+                  people.current?.focus();
+                  // On a phone the section is taller than the screen and the focus shows its middle, so what was said at its
+                  // top would be read out and never seen.
+                  if (failed || left || done) notes.current?.scrollIntoView({ block: 'nearest' });
+                  if (offer) onOffer(offer);
                 }}
               />
             ))}
           </ul>
         )}
       </div>
-      {clearOffer && (
-        <ClearOfferDialog
-          offer={clearOffer}
-          onClose={() => {
-            setClearOffer(null);
-            // A frame later: Escape closes it from its cancel event, while the dialog is still open and the page is inert.
-            requestAnimationFrame(() => people.current?.focus());
-          }}
-        />
-      )}
 
       {lead.hooks.length > 0 && (
         <div className="flex flex-col gap-2">

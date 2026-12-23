@@ -14,3 +14,11 @@ export function focusFell(active: Element | null, body: Element | null): boolean
 export function focusLost(active: Element | null, body: Element | null): boolean {
   return focusFell(active, body) || (active as { disabled?: unknown }).disabled === true;
 }
+
+/**
+ * True when a blur means the focus left `target` for another place on the page, or for none. False when the window was
+ * left: the page keeps its place then, and has it again on the way back.
+ */
+export function focusLeft(target: EventTarget, active: Element | null): boolean {
+  return active !== target;
+}

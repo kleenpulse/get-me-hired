@@ -146,8 +146,10 @@ export function App() {
               </Banner>
             </div>
           )}
-          {/* A screen keyed by reloads starts over when another tab's data is read in, so no form keeps an old value. */}
-          {route === 'today' && <Today key={reloads} />}
+          {/* A screen stays when another tab's data is read in, and shows what is saved now: what the user has in hand (an
+              open question or panel, a filter, the focus) isn't lost to a note saved next door. It starts over only when the
+              tab does. Data and Settings still start over at each read, since their fields keep a copy of what they show. */}
+          {route === 'today' && <Today key={starts} />}
           <ScreenBoundary resetKey={route}>
             <Suspense
               fallback={
@@ -156,15 +158,15 @@ export function App() {
                 </p>
               }
             >
-              {route === 'board' && <Board key={reloads} />}
+              {route === 'board' && <Board key={starts} />}
               {route === 'drafts' && <Drafts />}
-              {route === 'history' && <History key={reloads} />}
-              {/* Not re-keyed when another tab saves: the import's choices stay, and the bank shown is always the newest. */}
+              {route === 'history' && <History key={starts} />}
+              {/* No key: the import's choices stay, and the bank shown is always the newest. */}
               {route === 'bank' && <Bank />}
-              {/* Not re-keyed either: a half-typed new application must survive another tab's save. */}
+              {/* No key either: a half-typed new application must survive another tab's save. */}
               {route === 'applications' && <Applications />}
-              {/* Starts over only when the tab does. Its form takes a profile saved in another tab by itself (profile-follow.ts),
-                  so a CV on its way to the AI, the question before it and a typed address stay. */}
+              {/* Its form takes a profile saved in another tab by itself (profile-follow.ts), so a CV on its way to the AI, the
+                  question before it and a typed address stay. */}
               {route === 'profile' && <Profile key={starts} />}
               {route === 'data' && <Data key={reloads} />}
               {route === 'settings' && <Settings key={reloads} />}

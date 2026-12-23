@@ -6,17 +6,19 @@
 // a return date (FR-6.12), and every move can be undone for 10 seconds (FR-6.13).
 
 import { Check } from 'lucide-react';
-import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { addDays } from '@/core/dates';
 import { emailedCount, type Lead, type LeadStatus } from '@/core/lead';
+import { useClearOffer } from '@/components/ClearOffer';
 import { LeadPanel } from '@/components/LeadPanel';
 import { TierChip } from '@/components/lead-parts';
 import { Button, Card, cx, EmptyState, Tag } from '@/components/ui';
 import { INPUT } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { UndoToast } from '@/components/UndoToast';
-import { droppedLead, DRAG_TYPE } from '../board-drop';
+import { droppedLead, DRAG_TYPE, leadStillAt, type LeadAt } from '../board-drop';
 import { filterLeads, isFiltering, NO_FILTER, type BoardFilter } from '../board-filter';
+import { focusFell } from '../focus';
 import { roleText } from '../format';
 import { isScrubbed } from '../retention';
 import { Link } from '../router';
@@ -59,7 +61,7 @@ function Tile({
   dragging: boolean;
   /** False under 768px, where the Board is a list and the menu is the way to move. */
   canDrag: boolean;
-  onDragChange: (key: string | null) => void;
+  onDragChange: (on: boolean) => void;
 }) {
   const total = isScrubbed(lead) ? 0 : lead.people.length;
   return (
@@ -70,9 +72,9 @@ function Tile({
       onDragStart={(event) => {
         event.dataTransfer.setData(DRAG_TYPE, lead.key);
         event.dataTransfer.effectAllowed = 'move';
-        onDragChange(lead.key);
+        onDragChange(true);
       }}
-      onDragEnd={() => onDragChange(null)}
+      onDragEnd={() => onDragChange(false)}
       className={cx(
         // A tile holds its own menu, so it takes the ground colour inside the column's card.
         'flex flex-col gap-2.5 rounded-tile bg-background p-3.5',
@@ -84,6 +86,7 @@ function Tile({
         <div className="flex min-w-0 flex-col">
           <button
             type="button"
+            data-open-lead={lead.key}
             onClick={onOpen}
             className="cursor-pointer text-left underline-offset-4 type-body-strong hover:underline"
           >
@@ -261,6 +264,14 @@ export function Board() {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const open = data.leads.find((lead) => lead.key === openKey) ?? null;
+  // The open lead went: blocked here or in another tab. Its panel goes with it, and so does the key, or the panel would
+  // open by itself when the lead is brought back.
+  useLayoutEffect(() => {
+    if (openKey === null || open) return;
+    setOpenKey(null);
+    if (focusFell(document.activeElement, document.body)) document.getElementById('main')?.focus();
+  }, [openKey, open]);
+  const clearing = useClearOffer();
 
   // The filter (FR-6.6) picks the leads, and which status columns show.
   const shownLeads = filterLeads(data.leads, boardFilter, today);
@@ -275,12 +286,31 @@ export function Board() {
   );
 
   const [lastMove, setLastMove] = useState<{ record: MoveRecord; company: string; status: LeadStatus } | null>(null);
-  const [notNowFor, setNotNowFor] = useState<Lead | null>(null);
-  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [notNowAt, setNotNowAt] = useState<LeadAt | null>(null);
+  const notNowFor = leadStillAt(data.leads, notNowAt);
+  const [dragAt, setDragAt] = useState<LeadAt | null>(null);
+  const dragged = leadStillAt(data.leads, dragAt);
   const wide = useWide();
   const [dropOn, setDropOn] = useState<LeadStatus | null>(null);
   const [returnOn, setReturnOn] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
+  const columnsBox = useRef<HTMLDivElement>(null);
+  // Another tab moved the lead being dragged, or took it out. Its tile is another one now, which never hears that the
+  // drag ended, so the drag is over here.
+  useEffect(() => {
+    if (!dragAt || dragged) return;
+    setDragAt(null);
+    setDropOn(null);
+  }, [dragAt, dragged]);
+  // The same for the lead the Not now question is about: a yes would move it from where it no longer stands. The focus
+  // goes to its tile, where that is now.
+  useLayoutEffect(() => {
+    if (!notNowAt || notNowFor) return;
+    setNotNowAt(null);
+    dialog.current?.close();
+    const tiles = [...(columnsBox.current?.querySelectorAll<HTMLElement>('[data-open-lead]') ?? [])];
+    (tiles.find((tile) => tile.dataset.openLead === notNowAt.key) ?? document.getElementById('main'))?.focus();
+  }, [notNowAt, notNowFor]);
   const dateId = useId();
   const tomorrow = addDays(today, 1);
 
@@ -297,7 +327,7 @@ export function Board() {
     if (status === lead.status) return;
     // Not now asks for a return date first. Cancelling changes nothing (FR-6.12).
     if (status === 'not-now') {
-      setNotNowFor(lead);
+      setNotNowAt({ key: lead.key, status: lead.status });
       setReturnOn(addDays(today, 30));
       dialog.current?.showModal();
       return;
@@ -342,7 +372,7 @@ export function Board() {
       ) : (
         <>
         <FilterBar shown={shownLeads.length} total={data.leads.length} />
-        <div className="flex flex-col gap-gutter md:flex-row md:items-start md:overflow-x-auto md:pb-2">
+        <div ref={columnsBox} className="flex flex-col gap-gutter md:flex-row md:items-start md:overflow-x-auto md:pb-2">
           {columns.map(({ status, leads }) => (
             <Card
               key={status}
@@ -350,7 +380,7 @@ export function Board() {
               tone={dropOn === status ? 'lilac' : 'plain'}
               aria-labelledby={`column-${status}`}
               onDragOver={(event) => {
-                if (!wide || !dragKey || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
+                if (!wide || !dragged || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
                 if (dropOn !== status) setDropOn(status);
@@ -361,7 +391,7 @@ export function Board() {
               onDrop={(event) => {
                 event.preventDefault();
                 setDropOn(null);
-                setDragKey(null);
+                setDragAt(null);
                 const types = [...event.dataTransfer.types];
                 const lead = droppedLead(types, types.includes(DRAG_TYPE) ? event.dataTransfer.getData(DRAG_TYPE) : '', data.leads, status);
                 // The same move as the menu, so Not now asks for a date and Undo works.
@@ -385,9 +415,9 @@ export function Board() {
                       lead={lead}
                       onOpen={() => setOpenKey(lead.key)}
                       onMove={(status) => move(lead, status)}
-                      dragging={dragKey === lead.key}
+                      dragging={dragged?.key === lead.key}
                       canDrag={wide}
-                      onDragChange={setDragKey}
+                      onDragChange={(on) => setDragAt(on ? { key: lead.key, status: lead.status } : null)}
                     />
                   ))}
                 </ul>
@@ -398,7 +428,8 @@ export function Board() {
         </>
       )}
 
-      {open && <LeadPanel key={open.key} lead={open} onClose={() => setOpenKey(null)} />}
+      {open && <LeadPanel key={open.key} lead={open} onClose={() => setOpenKey(null)} onOffer={clearing.offer} />}
+      {clearing.dialog}
 
       {lastMove && (
         <UndoToast
@@ -415,7 +446,7 @@ export function Board() {
       <dialog
         ref={dialog}
         aria-labelledby="not-now-title"
-        onClose={() => setNotNowFor(null)}
+        onClose={() => setNotNowAt(null)}
         className="on-float m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
       >
         {notNowFor && (
@@ -424,6 +455,8 @@ export function Board() {
             onSubmit={(event) => {
               event.preventDefault();
               if (!dateOk) return;
+              // Answered: the move below is no change made elsewhere, which would close the question by itself.
+              setNotNowAt(null);
               moved(notNowFor, 'not-now', returnOn);
               dialog.current?.close();
             }}
