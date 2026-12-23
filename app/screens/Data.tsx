@@ -20,7 +20,7 @@ import { applyBlocks } from '../found';
 import { isAnswer } from '../question';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
-import { stable } from '../tab-sync';
+import { stable } from '../stable';
 import { strings } from '../strings';
 
 const t = strings.data;

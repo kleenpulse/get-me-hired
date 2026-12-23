@@ -24,7 +24,7 @@ import type { DocumentText } from '@/core/docx';
 import type { DraftResult } from '@/core/profile-draft';
 import type { PageDocument } from '@/core/page-text';
 import type { PortfolioRead } from './portfolio';
-import { classifyProviderError, isProviderId, loadModel, loadSdk, PROVIDER_IDS, PROVIDERS, type KeyId, type ProviderId } from '@/core/providers';
+import { classifyProviderError, isProviderId, loadModel, loadSdk, PROVIDERS, type KeyId, type ProviderId } from '@/core/providers';
 import {
   markEmailed,
   markFollowupSent,
@@ -45,15 +45,13 @@ import {
   readPersistence,
   requestPersistence,
   saveData,
-  saveSealedKeys,
   loadKeyRecord,
-  type KeyRecord,
-  saveKeys,
+  writeKeyRecord,
   type Persistence,
-  type StoredKeys,
 } from './storage';
 import type { ImportOutcome, Incoming } from './backup';
 import { downloadBlob } from './download';
+import { keyIdsWith, KeyRing, providersWithKeys, type KeyLock } from './key-ring';
 import { addressesAt, deletePerson, deleteShownReports, longerLeft, personToFind, reportsNaming, type ShownReport } from './erase';
 import { capAllowsStart, capState, spendRecords, type CapState } from './cap';
 import { addFoundOnce, applyBlocks } from './found';
@@ -99,7 +97,6 @@ import type { SettleResult } from './bank-screen';
 import type { ClaimValue, Conflict } from '@/core/bank-conflicts';
 import type { Acceptance, AcceptResult } from '@/core/bank-import';
 import type { SuggestedEntry } from '@/core/write-ups';
-import { newPassphrase, openKeys, sealedKeyIds, sealKeys, unlock, WrongPassphraseError, type Unlocked } from '@/core/key-crypto';
 import { usd } from './format';
 import { strings } from './strings';
 
@@ -410,18 +407,6 @@ export interface AppState {
   actions: Actions;
 }
 
-/** `damaged`: the stored keys are encrypted but can't be read. They can only be removed. */
-export type KeyLock = 'none' | 'locked' | 'unlocked' | 'damaged';
-
-function providersWithKeys(keys: StoredKeys): ProviderId[] {
-  return PROVIDER_IDS.filter((id) => Boolean(keys[id]));
-}
-
-/** Everything that has a key: the providers, then Firecrawl. */
-function keyIdsWith(keys: StoredKeys): KeyId[] {
-  return [...providersWithKeys(keys), ...(keys.firecrawl ? (['firecrawl'] as const) : [])];
-}
-
 const AppContext = createContext<AppState | null>(null);
 
 export function useApp(): AppState {
@@ -501,14 +486,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [savedKeys, setSavedKeys] = useState<KeyId[]>([]);
   const keyProviders = useMemo(() => savedKeys.filter(isProviderId), [savedKeys]);
   const readerKey = savedKeys.includes('firecrawl');
-  // The keys themselves. Never put in React state or context (see AppState.keyProviders).
-  const keys = useRef<StoredKeys>({});
-  // The AES key derived from the passphrase, while this tab is unlocked. Memory only, never
-  // stored or sent to other tabs, so each tab asks once and a reload asks again (FR-10.4).
-  const unlocked = useRef<Unlocked | null>(null);
+  // The keys themselves, and the lock (key-ring.ts). Never put in React state or context (see AppState.keyProviders).
+  const keyRingRef = useRef<KeyRing | null>(null);
   const [keyLock, setKeyLock] = useState<KeyLock>('none');
-  const keyLockRef = useRef<KeyLock>('none');
-  keyLockRef.current = keyLock;
   const [hunt, setHunt] = useState<HuntState>(IDLE_HUNT);
 
   const today = localDate(now);
@@ -555,10 +535,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const startOver = useCallback((fresh: AppData) => {
     huntControl.current?.abort();
     typedNotes.current.clear();
-    keys.current = {};
-    unlocked.current = null;
-    setKeyLock('none');
-    setSavedKeys([]);
+    keyRingRef.current?.clear();
     // No word about a save from before: what it held was deleted.
     lastWriteFailed.current = false;
     setSaveFailed(false);
@@ -618,50 +595,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }
   const tabSync = sync.current;
-
-  /**
-   * Takes in the keys record as stored. Sealed keys open only with the key this tab already
-   * holds for that same record. When another tab set, changed or removed the passphrase,
-   * that key no longer fits, so the keys here lock, and the app says so.
-   */
-  const takeKeys = useCallback(async (record: KeyRecord) => {
-    if (record.kind === 'damaged') {
-      unlocked.current = null;
-      keys.current = {};
-      setSavedKeys([]);
-      setKeyLock('damaged');
-      return;
-    }
-    if (record.kind === 'plain') {
-      unlocked.current = null;
-      keys.current = record.keys;
-      setSavedKeys(keyIdsWith(record.keys));
-      setKeyLock('none');
-      return;
-    }
-    setSavedKeys(sealedKeyIds(record.sealed));
-    const held = unlocked.current;
-    if (held) {
-      try {
-        keys.current = await openKeys(record.sealed, held);
-        setKeyLock('unlocked');
-        return;
-      } catch (error) {
-        // The held key fits the record but an entry won't open: damaged, not changed elsewhere.
-        if (!(error instanceof WrongPassphraseError)) return takeKeys({ kind: 'damaged' });
-        setChangedElsewhere((current) => current || 'keys-locked');
-      }
-    }
-    unlocked.current = null;
-    keys.current = {};
-    setKeyLock('locked');
-  }, []);
+  if (!keyRingRef.current) {
+    keyRingRef.current = new KeyRing({
+      load: loadKeyRecord,
+      // With saving off nothing is stored, so the keys stay in this tab's memory.
+      write: async (next, over) => {
+        if (savingOffRef.current) return;
+        await writeKeyRecord(next, over);
+        channel.current?.postMessage('saved');
+      },
+      queue: (work) => tabSync.run(work),
+      hold: () => tabSync.hold(),
+      shown: (lock, ids) => {
+        setKeyLock(lock);
+        setSavedKeys(ids);
+      },
+      relocked: () => setChangedElsewhere((current) => current || 'keys-locked'),
+    });
+  }
+  const keyRing = keyRingRef.current;
 
   /** Reads the saved data and keys again, after another tab changed them. */
   const readAgain = useCallback(async () => {
     await tabSync.reload();
-    await takeKeys(await loadKeyRecord());
-  }, [tabSync, takeKeys]);
+    await keyRing.refresh();
+  }, [tabSync, keyRing]);
 
   /** What a write's outcome means here: the banner, and the other tabs told of a save. */
   const wrote = useCallback((outcome: WriteOutcome) => {
@@ -759,7 +717,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           tellNotes(news);
         }
         // Keys are read only once the data opened, so a broken store shows one error, not two.
-        return loadKeyRecord().then((record) => (active ? takeKeys(record) : undefined));
+        return keyRing.refresh();
       })
       .catch(
         (error: unknown) =>
@@ -1102,8 +1060,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const { settings, profile, leads } = latest.current;
     const sample = settings.sampleMode;
     const provider = settings.provider;
-    const key = provider ? keys.current[provider] : undefined;
-    const readerKeyValue = keys.current.firecrawl;
+    const key = provider ? keyRing.keys[provider] : undefined;
+    const readerKeyValue = keyRing.keys.firecrawl;
     // A real hunt needs a provider with a saved key and a complete profile (FR-3.6).
     if (!sample && (!provider || !key || !profile || missingFields(profile).length > 0)) return;
     // Every source off: a real hunt would search nothing, so it doesn't start. Today says why.
@@ -1139,7 +1097,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (auto) {
         // Another tab may have hunted since this one loaded: ask the saved data, not this tab's copy.
         const fresh = await loadData().catch(() => null);
-        if (!fresh || !shouldRunOnOpen(fresh, keyIdsWith(keys.current), localDate(new Date()))) return giveUp(null);
+        if (!fresh || !shouldRunOnOpen(fresh, keyIdsWith(keyRing.keys), localDate(new Date()))) return giveUp(null);
       }
       // Stopped, or everything deleted, while the lock or the read was waited for.
       if (control.signal.aborted) return giveUp(null);
@@ -1161,7 +1119,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (loadFailed || savingOff) return;
     const go = () => {
       // Only keys this tab can use count: none while locked.
-      if (shouldRunOnOpen(latest.current, keyIdsWith(keys.current), localDate(new Date()))) startHunt(true);
+      if (shouldRunOnOpen(latest.current, keyIdsWith(keyRing.keys), localDate(new Date()))) startHunt(true);
     };
     // A page the browser loads ahead of a visit (prerendering) waits until it's really opened.
     const page = document as Document & { prerendering?: boolean };
@@ -1216,16 +1174,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       apply(typed.change);
       tellNotes(typed.news);
       return typed.notes;
-    };
-
-    /** Stores the keys: sealed with the passphrase when one is set, else plain. Never while locked. */
-    const storeKeys = async (next: StoredKeys) => {
-      if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') throw new Error('Unlock the keys first');
-      if (savingOffRef.current) return;
-      const held = unlocked.current;
-      const record = held ? await sealKeys(next, held) : null;
-      await tabSync.run(() => (record ? saveSealedKeys(record) : saveKeys(next)));
-      channel.current?.postMessage('saved');
     };
 
     return {
@@ -1299,8 +1247,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       draftProfile: async (document, signal, provider) => {
-        if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') return { kind: 'locked' };
-        const key = provider ? keys.current[provider] : undefined;
+        if (keyRing.lock === 'locked' || keyRing.lock === 'damaged') return { kind: 'locked' };
+        const key = provider ? keyRing.keys[provider] : undefined;
         if (!provider || !key) return { kind: 'no-key' };
         const today = localDate(new Date());
         const model = PROVIDERS[provider].model;
@@ -1327,9 +1275,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       readPortfolio: async (url, signal, provider) => {
-        if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') return { kind: 'locked' };
-        if (!provider || !keys.current[provider]) return { kind: 'no-key' };
-        const key = keys.current.firecrawl;
+        if (keyRing.lock === 'locked' || keyRing.lock === 'damaged') return { kind: 'locked' };
+        if (!provider || !keyRing.keys[provider]) return { kind: 'no-key' };
+        const key = keyRing.keys.firecrawl;
         if (!key) return { kind: 'no-reader' };
         const today = localDate(new Date());
         const budget = new Budget(PROVIDERS[provider].model, latest.current.settings.monthlyCap, spentThisMonth(spendRecords(latest.current), today).usd);
@@ -1744,21 +1692,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       saveKey: async (id, key) => {
-        const next = { ...keys.current, [id]: key.trim() };
-        await storeKeys(next);
-        keys.current = next;
-        setSavedKeys(keyIdsWith(next));
+        await keyRing.save(id, key.trim());
         // Firecrawl reads pages for the hunt, but the hunt still runs on the AI provider.
         if (isProviderId(id)) setData((current) => ({ ...current, settings: { ...current.settings, provider: id } }));
       },
 
       removeKey: async (id) => {
-        const next = { ...keys.current };
-        delete next[id];
-        await storeKeys(next);
-        keys.current = next;
-        setSavedKeys(keyIdsWith(next));
-        const left = providersWithKeys(next);
+        const left = providersWithKeys(await keyRing.remove(id));
         // Hunts move to another provider that still has a key, if there is one.
         setData((current) =>
           current.settings.provider === id
@@ -1777,72 +1717,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
       },
 
-      unlockKeys: async (passphrase) => {
-        const record = await loadKeyRecord();
-        if (record.kind !== 'sealed') {
-          await takeKeys(record);
-          return record.kind === 'damaged' ? 'damaged' : 'unlocked';
-        }
-        let held: Unlocked;
-        try {
-          held = await unlock(record.sealed, passphrase);
-        } catch (error) {
-          if (error instanceof WrongPassphraseError) return 'wrong';
-          await takeKeys({ kind: 'damaged' });
-          return 'damaged';
-        }
-        // The check entry proved the passphrase right, so any failure from here is damage.
-        try {
-          keys.current = await openKeys(record.sealed, held);
-          unlocked.current = held;
-        } catch {
-          await takeKeys({ kind: 'damaged' });
-          return 'damaged';
-        }
-        setSavedKeys(sealedKeyIds(record.sealed));
-        setKeyLock('unlocked');
-        return 'unlocked';
-      },
+      unlockKeys: (passphrase) => keyRing.unlock(passphrase),
 
-      setPassphrase: async (passphrase) => {
-        if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') throw new Error('Unlock the keys first');
-        const held = await newPassphrase(passphrase);
-        const sealed = await sealKeys(keys.current, held);
-        if (!savingOffRef.current) {
-          await tabSync.run(() => saveSealedKeys(sealed));
-          channel.current?.postMessage('saved');
-        }
-        unlocked.current = held;
-        setKeyLock('unlocked');
-      },
+      setPassphrase: (passphrase) => keyRing.setPassphrase(passphrase),
 
-      removePassphrase: async () => {
-        if (keyLockRef.current !== 'unlocked') throw new Error('Unlock the keys first');
-        const plain = keys.current;
-        if (!savingOffRef.current) {
-          await tabSync.run(() => saveKeys(plain));
-          channel.current?.postMessage('saved');
-        }
-        unlocked.current = null;
-        setKeyLock('none');
-      },
+      removePassphrase: () => keyRing.removePassphrase(),
 
-      lockKeys: () => {
-        if (keyLockRef.current !== 'unlocked') return;
-        unlocked.current = null;
-        keys.current = {};
-        setKeyLock('locked');
-      },
+      lockKeys: () => keyRing.lockNow(),
 
       forgetKeys: async () => {
-        if (!savingOffRef.current) {
-          await tabSync.run(() => saveKeys({}));
-          channel.current?.postMessage('saved');
-        }
-        unlocked.current = null;
-        keys.current = {};
-        setSavedKeys([]);
-        setKeyLock('none');
+        await keyRing.forget();
         setData((current) => ({ ...current, settings: { ...current.settings, provider: null } }));
       },
 
@@ -1863,7 +1747,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         startOver(fresh);
       },
     };
-  }, [startHunt, tabSync, takeKeys, commit, answeredFor, keeps, leaveOwed]);
+  }, [startHunt, tabSync, keyRing, commit, answeredFor, keeps, leaveOwed]);
 
   const state = useMemo<AppState>(
     () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, starts, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions }),
