@@ -52,6 +52,10 @@ function sharedStorage(initial: AppData | null) {
       record = { ...(record ?? emptyData()), formatVersion: 99, revision: revisionOf(record) + 1 };
       newer = true;
     },
+    /** Everything is deleted, here (as the work of `clear`) or in another tab. */
+    empty: async () => {
+      record = null;
+    },
     /** Another tab saves. */
     otherTabSaves: (change: Partial<AppData>) => {
       record = { ...(record ?? emptyData()), ...change, revision: revisionOf(record) + 1 };
@@ -69,16 +73,20 @@ function sharedStorage(initial: AppData | null) {
 
 function tab(storage: SyncStorage) {
   const shown: AppData[] = [];
+  const deleted: boolean[] = [];
   const restored: AppData[] = [];
   let dropped = 0;
   let newer = 0;
   const sync = new TabSync(storage, {
-    replace: (data) => shown.push(data),
+    replace: (data, gone) => {
+      shown.push(data);
+      deleted.push(gone);
+    },
     dropped: () => (dropped += 1),
     newer: () => (newer += 1),
     restore: (data) => restored.push(data),
   });
-  return { sync, shown, restored, dropped: () => dropped, newer: () => newer };
+  return { sync, shown, deleted, restored, dropped: () => dropped, newer: () => newer };
 }
 
 const at = (revision: number, dailyTarget = 20): AppData => ({
@@ -158,6 +166,169 @@ describe('one tab in step with the others (NFR-7)', () => {
     expect(one.shown.at(-1)?.settings.dailyTarget).toBe(emptyData().settings.dailyTarget);
     expect(await sync.write(mine)).toBe('dropped');
     expect(cleared.record()).toBeNull();
+  });
+});
+
+describe('Delete everything (FR-9.5)', () => {
+  const mark = (data: AppData, dailyTarget: number): AppData => ({ ...data, settings: { ...data.settings, dailyTarget } });
+
+  it('never writes a copy built before it, whatever made the copy, and says nothing of it', async () => {
+    const shared = sharedStorage(at(4));
+    const one = tab(shared.storage);
+    const old = one.sync.start(at(4))!;
+    // A hunt's cancelled run, made on the old copy while the delete is still running: its write waits behind it.
+    const clearing = one.sync.clear(shared.empty);
+    const late = one.sync.write(mark(old, 31));
+    await clearing;
+    expect(await late).toBe('dropped');
+    // A change with a take-back, and one that sets a CV version, are no different.
+    expect(await one.sync.write(mark(old, 32), undefined, { to: old, unstored: false })).toBe('dropped');
+    expect(await one.sync.write(mark(old, 33), { versions: [{ folder: 'a', readAt: 1, cv: null }] })).toBe('dropped');
+    expect(await one.sync.settle(old)).toEqual({ outcome: 'dropped', wrote: false });
+    expect(shared.record()).toBeNull();
+    expect(shared.saves()).toBe(0);
+    expect([one.dropped(), one.restored, one.shown]).toEqual([0, [], []]);
+    // The copy the tab starts over from is an ordinary one, and the first one stored.
+    expect(await one.sync.write(mark(one.sync.stamp(emptyData()), 34))).toBe('saved');
+    expect(shared.record()).toMatchObject({ revision: 1, settings: { dailyTarget: 34 } });
+  });
+
+  it('covers a copy older than the last read too', async () => {
+    const shared = sharedStorage(at(1));
+    const one = tab(shared.storage);
+    const oldest = one.sync.start(at(1))!;
+    shared.otherTabSaves({});
+    await one.sync.reload();
+    await one.sync.clear(shared.empty);
+    expect(await one.sync.write(mark(oldest, 31))).toBe('dropped');
+    expect([shared.record(), one.dropped()]).toEqual([null, 0]);
+  });
+
+  it('writes what was queued before it, then deletes that as well', async () => {
+    const shared = sharedStorage(at(1));
+    const one = tab(shared.storage);
+    const mine = one.sync.start(at(1))!;
+    const before = one.sync.write(mark(mine, 31));
+    await one.sync.clear(shared.empty);
+    expect(await before).toBe('saved');
+    expect(shared.record()).toBeNull();
+  });
+
+  it('changes nothing when it fails: the data stays, and is still saved', async () => {
+    const shared = sharedStorage(at(4));
+    const one = tab(shared.storage);
+    const mine = one.sync.start(at(4))!;
+    const stands = one.sync.hold();
+    const clearing = one.sync.clear(() => Promise.reject(new Error('The browser refused')));
+    const late = one.sync.write(mark(mine, 31));
+    await expect(clearing).rejects.toThrow('The browser refused');
+    expect(await late).toBe('saved');
+    expect(stands()).toBe(true);
+    expect(shared.record()).toMatchObject({ revision: 5, settings: { dailyTarget: 31 } });
+  });
+
+  it('is told to work that ends later, here and in another tab, and to nothing started since', async () => {
+    const shared = sharedStorage(at(4));
+    const here = tab(shared.storage);
+    const there = tab(shared.storage);
+    here.sync.start(at(4));
+    there.sync.start(at(4));
+    const [huntHere, huntThere] = [here.sync.hold(), there.sync.hold()];
+    await here.sync.clear(shared.empty);
+    expect([huntHere(), huntThere()]).toEqual([false, true]);
+    await there.sync.reload();
+    expect(huntThere()).toBe(false);
+    expect([here.sync.hold()(), there.sync.hold()()]).toEqual([true, true]);
+    expect(there.deleted).toEqual([true]);
+  });
+
+  it('is not said for another tab’s save, a refused one or a change taken back', async () => {
+    const shared = sharedStorage(at(4));
+    const one = tab(shared.storage);
+    const mine = one.sync.start(at(4))!;
+    const stands = one.sync.hold();
+    shared.otherTabSaves({});
+    expect(await one.sync.write(mark(mine, 31))).toBe('dropped');
+    shared.failSaves(1);
+    const held = one.shown.at(-1)!;
+    expect(await one.sync.write(mark(held, 32), undefined, { to: held, unstored: false })).toBe('failed');
+    shared.otherTabSaves({});
+    await one.sync.reload();
+    expect(stands()).toBe(true);
+    expect(one.deleted).toEqual([false, false]);
+    expect(one.dropped()).toBe(1);
+  });
+
+  it('found by a refused save, when no message came: the change goes with the rest, and nothing is said', async () => {
+    const shared = sharedStorage(at(4));
+    const one = tab(shared.storage);
+    const mine = one.sync.start(at(4))!;
+    const stands = one.sync.hold();
+    await shared.empty();
+    expect(await one.sync.write(mark(mine, 31), undefined, { to: mine, unstored: false })).toBe('dropped');
+    expect([stands(), one.deleted, one.dropped(), one.restored]).toEqual([false, [true], 0, []]);
+    expect(shared.record()).toBeNull();
+    expect(one.shown.at(-1)).toMatchObject({ leads: [], settings: { dailyTarget: emptyData().settings.dailyTarget } });
+  });
+
+  it('is seen when the other tab saved again since, by the lower count of saves', async () => {
+    const shared = sharedStorage(at(4));
+    const one = tab(shared.storage);
+    const mine = one.sync.start(at(4))!;
+    await shared.empty();
+    shared.otherTabSaves({ settings: { ...emptyData().settings, dailyTarget: 11 } });
+    expect(await one.sync.write(mark(mine, 31))).toBe('dropped');
+    expect([one.deleted, one.dropped()]).toEqual([[true], 0]);
+    expect(one.shown.at(-1)).toMatchObject({ revision: 1, settings: { dailyTarget: 11 } });
+    expect(shared.record()).toMatchObject({ revision: 1, settings: { dailyTarget: 11 } });
+  });
+
+  it('can’t be told from another tab’s saves once there are more of them than before the delete (a stated limit)', async () => {
+    const shared = sharedStorage(at(1));
+    const one = tab(shared.storage);
+    one.sync.start(at(1));
+    await shared.empty();
+    shared.otherTabSaves({});
+    shared.otherTabSaves({});
+    await one.sync.reload();
+    expect(one.deleted).toEqual([false]);
+  });
+
+  describe('in the app (state.tsx)', () => {
+    const code = readFileSync(new URL('./state.tsx', import.meta.url), 'utf8');
+    const part = (from: string, to: string) => {
+      const start = code.indexOf(from);
+      expect(start, from).toBeGreaterThan(-1);
+      return code.slice(start, code.indexOf(to, start));
+    };
+
+    it('a hunt asks before each thing it shows or saves after its first', () => {
+      const hunt = part('const huntWith = useCallback(', '\n    [],\n');
+      const held = hunt.indexOf('const stands = tabSync.hold();');
+      expect(held).toBeGreaterThan(-1);
+      expect(held).toBeLessThan(hunt.indexOf('setData('));
+      for (const step of ['onProgress: (progress) => {', '.then((result) => {', '.catch((error: unknown) => {']) {
+        expect(hunt.slice(hunt.indexOf(step) + step.length).trimStart().startsWith('if (!stands()) return;'), step).toBe(true);
+      }
+    });
+
+    it('a hunt stopped while it waited for the lock, or for the read of run on open, never starts', () => {
+      const start = part('withHuntLock(locks, async () => {', '}).then(');
+      expect(start.trimEnd().endsWith('if (control.signal.aborted) return giveUp(null);\n      await hunt();')).toBe(true);
+    });
+
+    it('a drafted profile’s cost is not saved on what the tab starts over from', () => {
+      expect(part('draftProfile: async (document, signal) => {', 'readPortfolio:')).toContain('if (stands()) void commit((current) => addExtraSpend(current, record));');
+    });
+
+    it('both ways to learn of it start over by the same function, which stops the hunt', () => {
+      expect(part('const startOver = useCallback(', '}, []);')).toContain('huntControl.current?.abort();');
+      expect(part('if (deleted) {', 'return;')).toContain('startOver(read);');
+      const body = part('deleteEverything: async () => {', '\n      },');
+      expect(body.indexOf('await tabSync.clear(')).toBeLessThan(body.indexOf('startOver(fresh);'));
+      // Nothing of the tab's changes before the delete is done: one that fails leaves everything as it was.
+      expect(body.slice(0, body.indexOf('await tabSync.clear('))).not.toMatch(/abort|setData|clear\(\)/);
+    });
   });
 });
 

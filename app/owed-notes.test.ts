@@ -576,7 +576,8 @@ describe('the wiring (it needs a browser: these hold only where each step stands
   const state = source('./state.tsx');
 
   it('a read gets the notes owed before it is shown, and the copy read is what a save is compared with', () => {
-    expect(state).toMatch(/replace: \(read\) => \{\n[^\n]*\n\s+const \{ data: next, news \} = typedNotes\.current\.onto\(read\);/);
+    // The one way out before it: everything was deleted in the other tab, so nothing is owed.
+    expect(state).toMatch(/replace: \(read, deleted\) => \{\n\s+if \(deleted\) \{[^}]*\}\);\n\s+return;\n\s+\}\n[^\n]*\n\s+const \{ data: next, news \} = typedNotes\.current\.onto\(read\);/);
     expect(state).toContain('loaded.current = read;');
     expect(state).toMatch(/setData\(next\);\n\s+tellNotes\(news\);/);
     expect(state).toContain('flushSync(() => setData(typedNotes.current.again(next)));');
