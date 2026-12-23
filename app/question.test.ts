@@ -44,3 +44,10 @@ describe('the questions that use it (they need a browser: these hold only where 
     expect(source('./screens/Data.tsx').match(/!isAnswer\(openedAt\.current, event\.timeStamp\) && event\.preventDefault\(\)/g)).toHaveLength(2);
   });
 });
+
+describe('a dialog that holds another', () => {
+  it('closes only for its own close: the lead panel holds the card’s delete question', () => {
+    const panel = readFileSync(new URL('../components/LeadPanel.tsx', import.meta.url), 'utf8');
+    expect(panel).toContain('onClose={(event) => event.target === event.currentTarget && onClose()}');
+  });
+});
