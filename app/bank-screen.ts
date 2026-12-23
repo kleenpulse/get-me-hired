@@ -968,7 +968,7 @@ export function pruneHeld<T>(map: ReadonlyMap<string, T>, names: Iterable<string
 }
 
 /**
- * The arrow a fact keeps the focus on after a move, for the row it now stands on: the one that was pressed while
+ * The arrow a fact or a headline keeps the focus on after a move, for the row it now stands on: the one that was pressed while
  * it can be pressed again, else the other one (at an edge the pressed arrow is disabled). None with one row, or a
  * place outside the list.
  */

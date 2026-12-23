@@ -42,8 +42,9 @@ import {
   type EditResult,
   type EducationInput,
 } from '@/core/bank-edit';
-import { beforeRowChange, linkableFacts, readLimitField, startingLinks, summaryMarks } from '../bank-screen';
+import { arrowAfterMove, beforeRowChange, linkableFacts, readLimitField, startingLinks, summaryMarks } from '../bank-screen';
 import { askConfirm, askLeave } from '../confirm';
+import { focusLost } from '../focus';
 import { strings } from '../strings';
 import { useEdit, useLeaveGuard } from './BankEdit';
 
@@ -441,15 +442,30 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     setNotice(p.removed[section]);
     requestAnimationFrame(() => document.getElementById(statusId)?.focus());
   };
+  // A moved headline keeps the focus on the arrow that was pressed, as a moved fact does (EditableEntries): the move
+  // disables the arrows while it is saved, so it only asks here, and the effect gives the focus once they work again.
+  const arrowId = (index: number, way: 'up' | 'down') => `${base}-headline-${index}-${way}`;
+  const [moved, setMoved] = useState<{ index: number; text: string; way: 'up' | 'down' } | null>(null);
   const move = async (index: number, text: string, way: 'up' | 'down') => {
     if (!(await clearPlaces('headlines'))) return;
     const result = await run((current) => moveHeadline(current, index, text, way));
     if (result?.kind !== 'ok') return;
     setNotice(null);
-    // The row is drawn again in its new place: the focus follows it.
-    const to = way === 'up' ? index - 1 : index + 1;
-    requestAnimationFrame(() => document.getElementById(`${base}-headline-${to}`)?.focus());
+    setMoved({ index: way === 'up' ? index - 1 : index + 1, text, way });
   };
+  // No list of deps, as for the facts: with nothing asked it returns at once.
+  useEffect(() => {
+    if (!moved || busy) return;
+    // Used once: a later render never moves the focus.
+    setMoved(null);
+    // The focus stays wherever the user put it while the move was saved.
+    if (!focusLost(document.activeElement, document.body)) return;
+    // A headline has no id, so its words are checked at its new place: another tab's change may have been read in since,
+    // and an arrow there would move a different headline. The section's heading takes the focus then.
+    const arrow = bank.headlines[moved.index] === moved.text ? arrowAfterMove(moved.index, bank.headlines.length, moved.way) : null;
+    const target = (arrow ? document.getElementById(arrowId(moved.index, arrow)) : null) ?? document.getElementById(heading('headlines'));
+    target?.focus();
+  });
   const editing = (section: Section, index: number) => open?.section === section && open.kind === 'edit' && 'index' in open && open.index === index;
 
   const sectionHead = (section: Section | 'voice', title: string, help?: string) => (
@@ -499,9 +515,9 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
                 <Card as="article" className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 break-words type-body-strong">{text}</span>
                   <div className="flex flex-wrap gap-1">
-                    <IconButton id={`${base}-headline-${index}`} icon={Pencil} label={p.editLabel(text)} onClick={() => switchTo({ section: 'headlines', kind: 'edit', index, expected: text })} />
-                    <IconButton icon={ArrowUp} label={p.moveUp(text)} disabled={busy || index === 0} onClick={() => void move(index, text, 'up')} />
-                    <IconButton icon={ArrowDown} label={p.moveDown(text)} disabled={busy || index === bank.headlines.length - 1} onClick={() => void move(index, text, 'down')} />
+                    <IconButton icon={Pencil} label={p.editLabel(text)} onClick={() => switchTo({ section: 'headlines', kind: 'edit', index, expected: text })} />
+                    <IconButton id={arrowId(index, 'up')} icon={ArrowUp} label={p.moveUp(text)} disabled={busy || index === 0} onClick={() => void move(index, text, 'up')} />
+                    <IconButton id={arrowId(index, 'down')} icon={ArrowDown} label={p.moveDown(text)} disabled={busy || index === bank.headlines.length - 1} onClick={() => void move(index, text, 'down')} />
                     <IconButton icon={X} label={p.removeLabel(text)} disabled={busy} onClick={(event) => void remove(text, 'headlines', (current) => removeHeadline(current, index, text), event.currentTarget)} />
                   </div>
                 </Card>
