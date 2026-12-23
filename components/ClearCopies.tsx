@@ -8,8 +8,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { PersonToFind } from '@/core/person-in-files';
 import type { ClearResult, PersonScan } from '@/app/folder-clear';
-import { loadFolderHandle } from '@/app/storage';
-import { canLinkFolder, type LinkedFolder } from '@/app/folder';
+import type { LinkedFolder } from '@/app/folder';
 import type { WritableFolder } from '@/app/folder-write';
 import { saveToLinkedFolder } from '@/app/folder-save';
 import { useApp } from '@/app/state';
@@ -17,13 +16,6 @@ import { strings } from '@/app/strings';
 import { Button } from './ui';
 
 const c = strings.lead.clearCopies;
-
-/** The linked folder, read only when asked for: a Board of cards doesn't each open storage. */
-export async function linkedFolder(): Promise<LinkedFolder | null> {
-  if (!canLinkFolder()) return null;
-  const saved = await loadFolderHandle().catch(() => null);
-  return (saved as LinkedFolder | null) ?? null;
-}
 
 type Stage =
   | { kind: 'offer' }

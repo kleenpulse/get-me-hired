@@ -13,6 +13,7 @@ import { newGroupOf, type TodayReason } from '@/core/ranking';
 import { ageText, freshness, roleText, roundAgeText, shortDate, whyLine } from '@/app/format';
 import { nameIsCompany, reportsStillNaming, type ShownReport } from '@/app/erase';
 import type { LinkedFolder } from '@/app/folder';
+import { linkedFolder } from '@/app/linked-folder';
 import { isScrubbed } from '@/app/retention';
 import type { PersonToFind } from '@/core/person-in-files';
 import { createNotesSaver, type NotesSaver } from '@/app/notes-saver';
@@ -172,10 +173,14 @@ function PersonBlock({
   };
   // The linked folder, looked up when the dialog opens: its daily copies still hold the person (FRD D24).
   const [folder, setFolder] = useState<LinkedFolder | null>(null);
+  // The same lookup, for `remove`: Delete can be pressed before it answers.
+  const lookup = useRef<Promise<LinkedFolder | null> | null>(null);
   // The saved reports the delete would leave still mentioning them (FRD D24), read when the dialog opens.
   const [naming, setNaming] = useState<ShownReport[]>([]);
   const [dropNaming, setDropNaming] = useState(false);
   const remove = async (block: boolean) => {
+    // This opening's own lookup: the dialog can be opened again while the delete runs.
+    const looking = lookup.current;
     dialog.current?.close();
     // Taken before the delete: once it is done, nothing in the app holds the name or the addresses.
     const find: PersonToFind = {
@@ -190,7 +195,10 @@ function PersonBlock({
     const still = ticked && reportsStill.length > 0 ? t.reportsStill(reportsStill.length, reportsStill.map((report) => `${shortDate(report.date)} (${report.reportName})`).join(', ')) : '';
     const left = [still, longerLeft > 0 ? t.longerLeft(longerLeft) : ''].filter(Boolean).join(' ') || undefined;
     const done = reportsDeleted > 0 ? t.reportsDeleted(reportsDeleted) : undefined;
-    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name), false, folder ? { person: find, folder } : undefined, left, done);
+    // Waited for after the delete, so a slow lookup never holds the delete back. A failed one is tried once more: this
+    // offer is the only one the user gets.
+    const linked = outcome === 'deleted' ? await (looking ?? linkedFolder()).catch(() => linkedFolder()).catch(() => null) : null;
+    if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name), false, linked ? { person: find, folder: linked } : undefined, left, done);
     // Another tab saved first, or storage failed: nothing was deleted, and the user is told so in those words.
     else if (outcome === 'not-saved') onDeleted(t.notDeleted(person.name), true);
   };
@@ -277,7 +285,16 @@ function PersonBlock({
             dialog.current?.showModal();
             // The safe choice gets focus, not the first button (Delete).
             cancel.current?.focus();
-            void import('./ClearCopies').then((module) => module.linkedFolder()).then(setFolder, () => setFolder(null));
+            const looking = linkedFolder();
+            lookup.current = looking;
+            looking.then(
+              (found) => {
+                setFolder(found);
+                // The offer's code, fetched early: it is wanted right after the delete. A failure here is met there.
+                if (found) import('./ClearCopies').catch(() => {});
+              },
+              () => setFolder(null),
+            );
           }}
           className={cx('text-ink-2', !blockThem && 'ml-auto')}
         >
