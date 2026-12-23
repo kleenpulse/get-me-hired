@@ -261,8 +261,11 @@ interface Actions {
   allowApplicationAgain: (folder: string) => Promise<boolean>;
   /** Whether a folder is linked now, by the same read the removal's confirm uses, so the words beside it agree with it. */
   folderLinked: () => Promise<boolean>;
-  /** What is saved, rows and posts from one read, for a save to the linked folder (FRD D24). With saving off, what is in memory. */
-  savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[] }>;
+  /**
+   * What is saved, rows and posts from one read, for a save to the linked folder (FRD D24). With saving off, what is
+   * in memory. `stands` is false once everything was deleted since: then the save must bring nothing in here.
+   */
+  savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[]; stands: () => boolean }>;
   /**
    * Saves an application's brief on its own (FR-12.5), over the copy read (`readAt`, its writtenAt then).
    * `stale` when the record changed or went since; `newer` when the data is in a newer format. Nothing is
@@ -533,11 +536,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Keeps this tab in step with the others: ordered writes over the right revision, and
   // never a copy built before another tab's data was read in (tab-sync.ts).
   const sync = useRef<TabSync | null>(null);
+  /**
+   * Everything was deleted, here or in another tab: this tab starts over from `fresh`, and keeps nothing it held. A
+   * hunt running here stops, and nothing of it is saved (huntWith asks TabSync.hold).
+   */
+  const startOver = useCallback((fresh: AppData) => {
+    huntControl.current?.abort();
+    typedNotes.current.clear();
+    keys.current = {};
+    unlocked.current = null;
+    setKeyLock('none');
+    setSavedKeys([]);
+    // No word about a save from before: what it held was deleted.
+    lastWriteFailed.current = false;
+    setSaveFailed(false);
+    setChangedElsewhere(false);
+    loaded.current = fresh;
+    setHunt(IDLE_HUNT);
+    setData(fresh);
+  }, []);
   if (!sync.current) {
     sync.current = new TabSync(
       { load: loadData, save: saveData, saveRecords: saveRecordEdits },
       {
-        replace: (read) => {
+        replace: (read, deleted) => {
+          if (deleted) {
+            flushSync(() => {
+              startOver(read);
+              setReloads((count) => count + 1);
+            });
+            return;
+          }
           // Notes typed here and not stored yet go on the copy read. It then differs from `loaded`, so it is saved.
           const { data: next, news } = typedNotes.current.onto(read);
           // Only another tab's hunt progress changed: take it in, but don't make the screens start over.
@@ -867,6 +896,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       readerKeyValue: string | undefined,
     ): Promise<void> => {
       const real = !sample && Boolean(provider && key && profile);
+      // False once everything was deleted: from then on nothing of this hunt is shown or saved.
+      const stands = tabSync.hold();
       if (real && provider) {
         // Saved before any call, so a tab that closes mid-hunt is found on the next open (FR-4.15).
         // A hunt that stopped partway earlier is recorded first, so its cost and leads aren't lost.
@@ -941,12 +972,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
             now: new Date(),
             signal: control.signal,
             onProgress: (progress) => {
+              if (!stands()) return;
               setHunt((current) => ({ ...current, progress }));
               checkpoint(progress);
             },
           }),
         )
         .then((result) => {
+          if (!stands()) return;
           const finishedAt = new Date();
           const known = new Set(latest.current.leads.map((lead) => lead.key));
           const added = result.leads.filter((lead) => !known.has(lead.key)).length;
@@ -961,6 +994,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           return saved;
         })
         .catch((error: unknown) => {
+          if (!stands()) return;
           // The hunt couldn't even load (offline, say). It still gets a run and a report (AC-8.1).
           const problem = classifyProviderError(error);
           // The same rule as real-hunt.ts (stepsWhenLoadFailed).
@@ -1029,12 +1063,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     withHuntLock(locks, async () => {
-      if (control.signal.aborted) return giveUp(null);
       if (auto) {
         // Another tab may have hunted since this one loaded: ask the saved data, not this tab's copy.
         const fresh = await loadData().catch(() => null);
         if (!fresh || !shouldRunOnOpen(fresh, keyIdsWith(keys.current), localDate(new Date()))) return giveUp(null);
       }
+      // Stopped, or everything deleted, while the lock or the read was waited for.
+      if (control.signal.aborted) return giveUp(null);
       await hunt();
     }).then(
       (outcome) => outcome === 'busy' && giveUp(strings.hunt.otherTab),
@@ -1204,6 +1239,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!provider || !key) return { kind: 'no-key' };
         const today = localDate(new Date());
         const model = PROVIDERS[provider].model;
+        const stands = tabSync.hold();
         // The same check as a hunt's: this month's spending, then the call's bound against the cap.
         const budget = new Budget(model, latest.current.settings.monthlyCap, spentThisMonth(spendRecords(latest.current), today).usd);
         let result: DraftResult;
@@ -1220,7 +1256,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // A call that didn't say what it used is charged at its bound, never at $0.
           if (result.usage.unreported > 0) budget.chargeUnreported(result.bound);
           const record = { date: today, sample: false, listCost: budget.runCost(result.usage), unreported: result.usage.unreported };
-          void commit((current) => addExtraSpend(current, record));
+          if (stands()) void commit((current) => addExtraSpend(current, record));
         }
         return result;
       },
@@ -1591,9 +1627,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       folderLinked,
 
       savedSnapshot: async () => {
-        if (savingOffRef.current) return { data: latest.current, records: [...memoryRecords.current.values()] };
+        const stands = tabSync.hold();
+        if (savingOffRef.current) return { data: latest.current, records: [...memoryRecords.current.values()], stands };
         const saved = await tabSync.reading(loadSavedState);
-        return { data: saved.data ?? latest.current, records: saved.records };
+        return { data: saved.data ?? latest.current, records: saved.records, stands };
       },
 
       saveBrief: async (folder, readAt, brief) => {
@@ -1737,28 +1774,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       deleteEverything: async () => {
-        huntControl.current?.abort();
         // With saving off there is nothing stored, and storage would refuse the request anyway.
-        if (!savingOffRef.current) {
-          await tabSync.clear(clearData);
-          // The other tabs read again, find nothing, and start over too.
-          channel.current?.postMessage('saved');
-        }
+        await tabSync.clear(savingOffRef.current ? async () => {} : clearData);
+        // The other tabs read again, find nothing, and start over too.
+        if (!savingOffRef.current) channel.current?.postMessage('saved');
         const fresh = tabSync.stamp(emptyData());
-        typedNotes.current.clear();
         // With saving off, the posts, briefs and CV versions held in memory go too.
         memoryRecords.current.clear();
         // The theme and text size copy goes too: Delete everything wipes all app data (FR-9.5).
         clearDisplayCopy();
         // With saving off, the welcome screens stay skipped: their last step says data is saved.
         if (savingOffRef.current) fresh.settings.welcomeDone = true;
-        keys.current = {};
-        unlocked.current = null;
-        setKeyLock('none');
-        setSavedKeys([]);
-        loaded.current = fresh;
-        setHunt(IDLE_HUNT);
-        setData(fresh);
+        startOver(fresh);
       },
     };
   }, [startHunt, tabSync, takeKeys, commit]);

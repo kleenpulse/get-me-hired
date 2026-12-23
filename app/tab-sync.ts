@@ -11,6 +11,8 @@
 //   after that is built on the new data, so it carries the new generation. A
 //   write still carrying an older one was built before the read, from data that
 //   is gone: it is dropped, even though the revision would let it through.
+// - Delete everything, here or in another tab, starts a new generation too, and nothing is said about the copies
+//   built before it: they were deleted. Work that ends later asks `hold` first.
 // - When another tab saved data in a newer format (FRD §11.4), this tab can't
 //   read it, so it must never write over it: it says so once, keeps what it
 //   shows, and from then on writes nothing.
@@ -30,8 +32,11 @@ export interface SyncStorage {
 export type RecordOutcome = 'saved' | 'stale' | 'newer' | 'failed';
 
 export interface SyncEvents {
-  /** Another tab's data was read in: show it. */
-  replace: (data: AppData) => void;
+  /**
+   * Another tab's data was read in: show it. `deleted`: that tab deleted everything first, so nothing of what this tab
+   * held may stay, or be saved again.
+   */
+  replace: (data: AppData, deleted: boolean) => void;
   /** A copy made here wasn't saved, because another tab saved first. */
   dropped: (copy: AppData) => void;
   /** Another tab saved data in a newer format: this tab must be reloaded. Fired once. */
@@ -96,6 +101,8 @@ export class TabSync {
   private queue: Promise<unknown> = Promise.resolve();
   /** Generations a take-back left: a copy built in one is never written, and says nothing (the caller said it). */
   private readonly takenBack = new Set<number>();
+  /** The last generation before everything was deleted. A copy built in it, or earlier, is never written, silently. */
+  private deletedThrough = -1;
   /** The copy this tab last gave the screen from here (start, replace, restore). */
   private lastShown: AppData | null = null;
 
@@ -112,6 +119,15 @@ export class TabSync {
   /** Marks data as built in this tab's current generation. */
   stamp(data: AppData): AppData {
     return { ...data, tabGeneration: this.generation };
+  }
+
+  /**
+   * For work that ends later than it starts (a hunt, a folder save): the answer says whether what it ends with may
+   * still be shown and saved. False for good once everything was deleted, here or in another tab.
+   */
+  hold(): () => boolean {
+    const at = this.deletedThrough;
+    return () => this.deletedThrough === at;
   }
 
   /** The first read, when the app opens. */
@@ -183,8 +199,8 @@ export class TabSync {
     }
     const generation = data.tabGeneration ?? 0;
     if (generation !== this.generation) {
-      // A take-back already took this copy's change off the screen, and its caller said so.
-      if (this.takenBack.has(generation)) return 'dropped';
+      // A take-back already took this copy's change off the screen, and its caller said so. Or everything was deleted.
+      if (this.takenBack.has(generation) || generation <= this.deletedThrough) return 'dropped';
       this.events.dropped(data);
       // Built before a read the screen may not show yet: what was rendered since was built on this change too (React
       // runs it again on the newer data), so it goes, and the screen shows the copy last read. That copy is what
@@ -221,6 +237,8 @@ export class TabSync {
         back();
         return 'newer';
       }
+      // The other tab deleted everything, this change with it: there is nothing to say.
+      if (generation <= this.deletedThrough) return 'dropped';
       // A read that replaced nothing: storage is at this tab's revision, but refused the records (a record moved).
       if (this.generation === before) back();
       this.events.dropped(data);
@@ -266,7 +284,10 @@ export class TabSync {
     });
   }
 
-  /** Clears the stored data (Delete everything): the next write starts again from revision 0. */
+  /**
+   * Clears the stored data (Delete everything): the next write starts again from revision 0, and no copy built before
+   * is ever written, one already waiting in the queue included. When the work fails, nothing changes.
+   */
   clear(work: () => Promise<void>): Promise<void> {
     return this.run(async () => {
       await work();
@@ -274,7 +295,13 @@ export class TabSync {
       this.failed = false;
       // The screen starts over empty (state.tsx), so a take-back from before the clear brings nothing back.
       this.lastShown = null;
+      this.deleted();
     });
+  }
+
+  private deleted(): void {
+    this.deletedThrough = this.generation;
+    this.generation += 1;
   }
 
   private async readNow(): Promise<void> {
@@ -291,12 +318,14 @@ export class TabSync {
     }
     // Same revision: nothing changed, including nothing stored yet on a first visit.
     if (revisionOf(saved) === this.revision) return;
+    // Every save counts up, so no record, or a lower count, means another tab chose Delete everything.
+    const deleted = revisionOf(saved) < this.revision;
     this.revision = revisionOf(saved);
-    this.generation += 1;
+    if (deleted) this.deleted();
+    else this.generation += 1;
     // This tab's copy is replaced by what is stored, so nothing of it is left unwritten.
     this.failed = false;
-    // No record any more: another tab chose Delete everything.
     this.lastShown = this.stamp(saved ?? emptyData());
-    this.events.replace(this.lastShown);
+    this.events.replace(this.lastShown, deleted);
   }
 }

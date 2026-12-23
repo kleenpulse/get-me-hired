@@ -844,7 +844,7 @@ describe('the banner of a Save whose kept rows may hold a deleted person', () =>
     const allowed = async () => 'granted' as const;
     const linked = { ...folder, queryPermission: allowed, requestPermission: allowed } as unknown as LinkedFolder;
     const actions = {
-      savedSnapshot: async () => ({ data, records: [] }),
+      savedSnapshot: async () => ({ data, records: [], stands: () => true }),
       // What the folder held is not brought in here: this test is about what the Save itself says.
       importBackup: async (incoming: Parameters<typeof mergeBackup>[1]) => ({ ...mergeBackup(data, incoming, false).summary, saved: true }),
     };

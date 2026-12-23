@@ -16,7 +16,7 @@ import { strings } from './strings';
 const f = strings.data.folder;
 
 export interface FolderSaveActions {
-  savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[] }>;
+  savedSnapshot: () => Promise<{ data: AppData; records: ApplicationRecord[]; stands: () => boolean }>;
   importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean) => Promise<ImportOutcome>;
 }
 
@@ -44,6 +44,8 @@ export async function saveToLinkedFolder(folder: LinkedFolder, actions: FolderSa
     // The first write was refused (a folder moved or deleted since, a full disk): none of the user's files changed.
     if (!result.ok && result.problem === 'write-failed' && result.wrote === 0) return { ok: false, text: f.notStarted };
     if (!result.ok) return { ok: false, text: f.writeProblems[result.problem] };
+    // Everything was deleted in this browser meanwhile: what the folder holds must not come back into it on its own.
+    if (!snapshot.stands()) return { ok: false, text: f.mergeNotRead };
     // Stored only now: the whole save is done.
     await saveFolderBase(result.nextBase).catch(() => {});
     // What the folder held comes into this browser too, by the same merge as Read.

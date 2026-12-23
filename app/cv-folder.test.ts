@@ -17,7 +17,7 @@ import { folderSaveMessage, folderSaveWithMerge, importDialogWords, importMessag
 import { saveToLinkedFolder } from './folder-save';
 import { baseAfterRead, emptyBase, sha256, type FolderBase } from './folder-sync';
 import { planFolderWrite, writeFolder, type WritableFolder } from './folder-write';
-import { isFolderBase, loadApplicationRecords, loadData, loadFolderBase, loadSavedState, recordKey, saveData, saveFolderBase, saveRecordEdits, type ApplicationRecord } from './storage';
+import { clearData, isFolderBase, loadApplicationRecords, loadData, loadFolderBase, loadSavedState, recordKey, saveData, saveFolderBase, saveRecordEdits, type ApplicationRecord } from './storage';
 import { strings } from './strings';
 import { TabSync } from './tab-sync';
 
@@ -568,7 +568,7 @@ describe('counting a kept-out file apart moves no decision', () => {
       savedSnapshot: async () => {
         const saved = await loadSavedState();
         if (!saved.data) throw new Error('nothing saved');
-        return { data: saved.data, records: saved.records };
+        return { data: saved.data, records: saved.records, stands: () => true };
       },
       // What the folder held is not brought in here: this test is about what the Save itself says.
       importBackup: async (incoming: Incoming) => ({ ...mergeBackup(stored(), incoming, false).summary, saved: true }),
@@ -733,9 +733,10 @@ describe('a Save and a Read through the tab’s queue', () => {
     const held = { current: first, between: async () => {} };
     const actions = {
       savedSnapshot: async () => {
+        const stands = sync.hold();
         const saved = await loadSavedState();
         if (!saved.data) throw new Error('nothing saved');
-        return { data: saved.data, records: saved.records };
+        return { data: saved.data, records: saved.records, stands };
       },
       importBackup: async (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean) => {
         const records = await loadApplicationRecords();
@@ -763,6 +764,25 @@ describe('a Save and a Read through the tab’s queue', () => {
     const second = await saveToLinkedFolder(folder, actions, DAY);
     expect(second).toMatchObject({ ok: true, tone: 'info' });
     expect((await loadFolderBase()).cvs).toEqual({ [ACME]: await sha256(writeCv(version())) });
+  });
+
+  it('everything deleted here while the Save runs: nothing of the folder comes back, and nothing is settled', async () => {
+    const idb = holding();
+    const files = folderWithCv(writeCv(version()));
+    const { folder } = linked(files);
+    const { sync, actions } = await tab();
+    const during: typeof actions = {
+      ...actions,
+      savedSnapshot: async () => {
+        const snapshot = await actions.savedSnapshot();
+        await sync.clear(clearData);
+        return snapshot;
+      },
+    };
+    expect(await saveToLinkedFolder(folder, during, DAY)).toEqual({ ok: false, text: f.mergeNotRead });
+    expect(idb.records.size).toBe(0);
+    // The folder is the user's: the Save they started is whole there.
+    expect(files.has('get-me-hired.json')).toBe(true);
   });
 
   it('a record that moved before the merge landed: the Save says so, nothing is settled for its cv.json, and a later Save leaves that file', async () => {
