@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { emptyData, type AppData } from './data';
 import { NewerDataError, revisionOf, StaleDataError, StaleRecordError } from './storage';
@@ -599,5 +600,16 @@ describe('a change that says it was not saved takes itself back', () => {
     // A change made on what the screen shows now saves.
     expect(await mine.sync.write(target(shown, 35))).toBe('saved');
     expect(shared.record()).toMatchObject({ settings: { dailyTarget: 35, monthlyCap: 9 } });
+  });
+});
+
+describe('telling the other tabs of records written with the data (state.tsx)', () => {
+  const code = readFileSync(new URL('./state.tsx', import.meta.url), 'utf8');
+
+  it('says it once, in the one place that writes the data: after "saved", and only for a save that landed with records', () => {
+    expect(code).toMatch(/await tabSync\.write\(next, records, takeBack\);\s+wrote\(outcome\);\s+if \(outcome === 'saved' && records\) channel\.current\?\.postMessage\('records'\);/);
+    expect(code.match(/tabSync\.write\(/g)).toHaveLength(1);
+    // The other one is a brief saved on its own (saveBrief), which writes no data.
+    expect(code.match(/postMessage\('records'\)/g)).toHaveLength(2);
   });
 });

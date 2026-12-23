@@ -589,7 +589,7 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
     const sync = new TabSync({ load: loadData, save: saveData, saveRecords: saveRecordEdits }, { replace: () => {}, dropped: () => {}, newer: () => {} });
     const first = sync.start(await loadData());
     if (!first) throw new Error('no data');
-    const seen = { data: first, commits: 0, told: 0 };
+    const seen = { data: first, commits: 0 };
     const deps: CvSaveDeps = {
       bank,
       commit: (change, records) => {
@@ -597,34 +597,32 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
         seen.data = change(seen.data);
         return sync.write(seen.data, records());
       },
-      tell: () => (seen.told += 1),
     };
     return { deps, seen };
   };
 
-  it('saves a version through the tab’s queue into the record, stamps the data, and tells the other tabs once', async () => {
+  it('saves a version through the tab’s queue into the record, and stamps the data', async () => {
     const idb = fresh();
     const { deps, seen } = await tab();
     expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version(), 'button')).toEqual({ outcome: 'saved', writtenAt: 2 });
     expect(recordIn(idb, ACME)).toEqual({ ...record(ACME), cv: version(), writtenAt: 2 });
     expect(dataIn(idb)).toMatchObject({ formatVersion: 7, revision: 2, cvFolders: [ACME] });
-    expect(seen).toMatchObject({ commits: 1, told: 1 });
+    expect(seen).toMatchObject({ commits: 1 });
     // The data the tab holds was not changed by the save: the list is storage's.
     expect(Object.hasOwn(seen.data, 'cvFolders')).toBe(false);
     // Cleared again, with the count the save gave.
     expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: null }, null, 'button')).toEqual({ outcome: 'saved', writtenAt: 3 });
     expect(Object.hasOwn(recordIn(idb, ACME), 'cv')).toBe(false);
     expect(dataIn(idb)).toMatchObject({ formatVersion: 2, revision: 3 });
-    expect(seen.told).toBe(2);
   });
 
-  it('refuses a version that fails a check before anything is saved: no save is started, and no tab is told', async () => {
+  it('refuses a version that fails a check before anything is saved: no save is started', async () => {
     const idb = fresh();
     const { deps, seen } = await tab();
     const wrong = version({ headline: 'Rocket scientist' });
     expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, wrong, 'button')).toEqual({ outcome: 'refused', why: 'bank', problems: cvProblems(wrong, sampleBank()) });
     expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version({ revision: 0 }), 'button')).toMatchObject({ outcome: 'refused', why: 'format' });
-    expect(seen).toMatchObject({ commits: 0, told: 0 });
+    expect(seen).toMatchObject({ commits: 0 });
     expect(recordIn(idb, ACME)).toEqual(record(ACME));
     expect(dataIn(idb).revision).toBe(1);
   });
@@ -635,7 +633,7 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
     idb.records.set('data', { ...stored(), bank: null, formatVersion: 2, revision: 1 });
     const { deps, seen } = await tab(() => sampleBank());
     expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version(), 'button')).toEqual({ outcome: 'refused', why: 'bank', problems: cvProblems(version(), emptyBank()) });
-    expect(seen).toMatchObject({ commits: 1, told: 0 });
+    expect(seen).toMatchObject({ commits: 1 });
     expect(recordIn(idb, ACME)).toEqual(record(ACME));
     expect(Object.hasOwn(dataIn(idb), 'cvFolders')).toBe(false);
   });
@@ -650,12 +648,10 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
     await saveData({ ...stored(), leads: [] }, 1);
     expect(await saveCvThrough(deps, ACME, { writtenAt: 2, cv: null }, version(), 'button')).toEqual({ outcome: 'stale' });
     expect(Object.hasOwn(recordIn(idb, ACME), 'cv')).toBe(false);
-    expect(seen.told).toBe(0);
   });
 
-  it('with saving off, saves into the record held in memory and tells no tab; a copy that moved is stale', async () => {
+  it('with saving off, saves into the record held in memory; a copy that moved is stale', async () => {
     const records = new Map<string, ApplicationRecord>([[ACME, record(ACME)]]);
-    let told = 0;
     const deps: CvSaveDeps = {
       bank: () => sampleBank(),
       commit: (change, change2) => {
@@ -663,13 +659,11 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
         const made = change2();
         return Promise.resolve(made && applyInMemory(records, made) ? 'memory' : 'dropped');
       },
-      tell: () => (told += 1),
     };
     expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version(), 'button')).toEqual({ outcome: 'saved', writtenAt: 2 });
     expect(records.get(ACME)).toMatchObject({ cv: version(), writtenAt: 2 });
     expect(await saveCvThrough(deps, ACME, { writtenAt: 1, cv: null }, version({ revision: 2 }), 'button')).toEqual({ outcome: 'stale' });
     expect(records.get(ACME)).toMatchObject({ cv: { revision: 1 }, writtenAt: 2 });
-    expect(told).toBe(0);
   });
 
   it('checks each kind of save as its rule says (E2b1)', () => {
@@ -731,13 +725,13 @@ describe('the whole save, as state.tsx runs it (saveCvThrough)', () => {
     const { deps, seen } = await tab(() => sampleBank());
     const result = await saveCvThrough(deps, ACME, { writtenAt: 1, cv: version({ headline: '' }) }, version(), 'edit');
     expect(result).toMatchObject({ outcome: 'refused', why: 'bank' });
-    expect(seen).toMatchObject({ commits: 1, told: 0 });
+    expect(seen).toMatchObject({ commits: 1 });
     expect(recordIn(idb, ACME)).toEqual(record(ACME));
   });
 
   it('state.tsx saves a version this way and no other', () => {
     const code = readFileSync(new URL('./state.tsx', import.meta.url), 'utf8');
-    expect(code).toContain("saveCvThrough({ bank: () => latest.current.bank, commit, tell: () => channel.current?.postMessage('records') }, folder, read, cv, kind)");
+    expect(code).toContain("saveCvThrough({ bank: () => latest.current.bank, commit }, folder, read, cv, kind)");
     expect(code).not.toMatch(/versions:|cvChange|cvFolders/);
   });
 });

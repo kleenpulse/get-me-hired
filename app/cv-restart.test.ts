@@ -301,7 +301,6 @@ describe('Back to the master CV and its Undo, through storage', () => {
         seen.data = change(seen.data);
         return sync.write(seen.data, records());
       },
-      tell: () => {},
     };
     return { deps, seen };
   };
