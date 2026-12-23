@@ -20,11 +20,10 @@ const part = (code: string, from: string, to: string) => {
 };
 
 describe('a screen is drawn from nothing only when the tab starts over', () => {
-  it('Today, Board and History are keyed by it, and only Data and Settings by each read', () => {
-    for (const name of ['Today', 'Board', 'History']) expect(app).toContain(`<${name} key={starts} />`);
-    expect(app.match(/key=\{reloads\}/g)).toHaveLength(2);
+  it('Today, Board, History and Settings are keyed by it, and only Data by each read', () => {
+    for (const name of ['Today', 'Board', 'History', 'Settings']) expect(app).toContain(`<${name} key={starts} />`);
+    expect(app.match(/key=\{reloads\}/g)).toHaveLength(1);
     expect(app).toContain('<Data key={reloads} />');
-    expect(app).toContain('<Settings key={reloads} />');
   });
 });
 
