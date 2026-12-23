@@ -731,7 +731,7 @@ export const strings = {
       `${plural(count, 'longer address', 'longer addresses')} that ${count === 1 ? 'contains theirs was left as it is' : 'contain theirs were left as they are'}. It may be someone else’s address, or theirs run into a word. Check this lead, your reports and your applications.`,
     deletedAndBlocked: (name: string) => `${name} was deleted and added to your do-not-contact list.`,
     blockedPerson: (name: string) => `${name} is on your do-not-contact list. You can unblock them under Data.`,
-    notDeleted: (name: string) => `${name} was not deleted: another tab saved changes at the same moment. Try again.`,
+    notDeleted: (name: string) => `${name} was not deleted: another tab saved changes at the same moment, or this browser couldn’t save. Try again.`,
     markFollowup: (number: number) => `Mark follow-up ${number} as sent`,
     emailedOn: (date: string) => `Emailed ${date}`,
     followupSentOn: (number: number, date: string) => `Follow-up ${number} sent ${date}`,
@@ -1860,7 +1860,7 @@ export const strings = {
       },
     },
     gone: 'This application is no longer here.',
-    notSaved: 'Nothing was saved: another tab saved changes at the same moment. Try again.',
+    notSaved: 'Nothing was saved: another tab saved changes at the same moment, or this browser couldn’t save. Try again.',
     // Removing an application (FR-19.8). The confirm's sentences say what goes, what stays, and whether a file can bring it back.
     remove: {
       title: 'Remove this application',
@@ -2120,7 +2120,7 @@ export const strings = {
       cancel: 'Cancel',
       leave: 'Leave without saving? What you typed here will be lost.',
       entryGone: 'The role or project this form was opened on is no longer in your bank: another tab changed it. Saving won’t change anything else.',
-      notSaved: 'Nothing was saved: another tab saved changes at the same moment. Try again.',
+      notSaved: 'Nothing was saved: another tab saved changes at the same moment, or this browser couldn’t save. Try again.',
       roleTwice: 'Your bank already has a role with this employer and title. That is fine for two stints, but check it isn’t the same one.',
       factText: 'The fact',
       factHelp: 'One true thing, in one sentence. Numbers are read from your words.',

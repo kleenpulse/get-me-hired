@@ -191,7 +191,7 @@ function PersonBlock({
     const left = [still, longerLeft > 0 ? t.longerLeft(longerLeft) : ''].filter(Boolean).join(' ') || undefined;
     const done = reportsDeleted > 0 ? t.reportsDeleted(reportsDeleted) : undefined;
     if (outcome === 'deleted') onDeleted(block ? t.deletedAndBlocked(person.name) : t.deleted(person.name), false, folder ? { person: find, folder } : undefined, left, done);
-    // Another tab saved first: nothing was deleted, and the user is told so in those words.
+    // Another tab saved first, or storage failed: nothing was deleted, and the user is told so in those words.
     else if (outcome === 'not-saved') onDeleted(t.notDeleted(person.name), true);
   };
 

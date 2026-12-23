@@ -106,7 +106,7 @@ export function useEdit(held?: ProblemStore) {
         store.refuse(w.notSaved);
         return null;
       }
-      // The stored applications couldn't be read, so nothing was tried. Never notSaved: that names another tab.
+      // The stored applications couldn't be read, so nothing was tried. Never notSaved: that is about a save.
       if (result.kind === 'not-read') {
         store.refuse(t.import.notApplied);
         return null;
