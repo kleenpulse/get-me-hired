@@ -5,12 +5,13 @@
 // still there. The name and addresses live only in this dialog: when it closes,
 // nothing can find the copies again.
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import type { PersonToFind } from '@/core/person-in-files';
 import type { ClearResult, PersonScan } from '@/app/folder-clear';
 import type { LinkedFolder } from '@/app/folder';
 import type { WritableFolder } from '@/app/folder-write';
 import { saveToLinkedFolder } from '@/app/folder-save';
+import { isAnswer } from '@/app/question';
 import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
 import { Button } from './ui';
@@ -54,14 +55,25 @@ export function ClearCopiesDialog({ person, folder, onClose }: { person: PersonT
   const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const [stage, setStage] = useState<Stage>({ kind: 'offer' });
+  // When the stage's buttons came up: Infinity while there is none to press.
+  const shownAt = useRef(Infinity);
 
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
   // Each new stage takes the focus at its heading, so a screen reader hears it and the keyboard isn't lost.
   useEffect(() => {
+    shownAt.current = stage.kind === 'working' ? Infinity : performance.now();
     if (stage.kind !== 'working') heading.current?.focus();
   }, [stage.kind]);
+
+  /**
+   * A press that saves or deletes counts only once its stage could be seen (question.ts): each stage's button takes the
+   * place of the one before it, so a double tap on the offer reached "Delete N files" before the list was read.
+   */
+  const answer = (event: MouseEvent, act: () => Promise<void>) => {
+    if (isAnswer(shownAt.current, event.timeStamp)) void act();
+  };
 
   const close = () => {
     dialog.current?.close();
@@ -137,7 +149,7 @@ export function ClearCopiesDialog({ person, folder, onClose }: { person: PersonT
             <p className="max-w-[68ch] type-body">{c.body}</p>
             <p className="max-w-[68ch] text-ink-2 type-small">{c.notNowNote}</p>
             <div className="flex flex-col gap-2">
-              <Button variant="primary" onClick={() => void start()} className="w-full justify-center">
+              <Button variant="primary" onClick={(event) => answer(event, start)} className="w-full justify-center">
                 {c.clear}
               </Button>
               <Button onClick={close} className="w-full justify-center">
@@ -160,7 +172,7 @@ export function ClearCopiesDialog({ person, folder, onClose }: { person: PersonT
             </p>
             <p className="max-w-[68ch] text-ink-2 type-small">{c.notNowNote}</p>
             <div className="flex flex-col gap-2">
-              <Button variant="primary" onClick={() => void start()} className="w-full justify-center">
+              <Button variant="primary" onClick={(event) => answer(event, start)} className="w-full justify-center">
                 {c.tryAgain}
               </Button>
               <Button onClick={close} className="w-full justify-center">
@@ -198,7 +210,7 @@ export function ClearCopiesDialog({ person, folder, onClose }: { person: PersonT
               {c.notDeleted}
             </p>
             <div className="flex flex-col gap-2">
-              <Button variant="destructive" onClick={() => void remove(stage.scan)} className="w-full justify-center">
+              <Button variant="destructive" onClick={(event) => answer(event, () => remove(stage.scan))} className="w-full justify-center">
                 {c.tryAgain}
               </Button>
               <Button onClick={close} className="w-full justify-center">
@@ -213,7 +225,7 @@ export function ClearCopiesDialog({ person, folder, onClose }: { person: PersonT
             <p className="max-w-[68ch] type-body">{c.confirmBody}</p>
             <PathList label={c.listLabel} paths={stage.scan.copies.map((copy) => `${copy.day}/${copy.path}`)} />
             <div className="flex flex-col gap-2">
-              <Button variant="destructive" onClick={() => void remove(stage.scan)} className="w-full justify-center">
+              <Button variant="destructive" onClick={(event) => answer(event, () => remove(stage.scan))} className="w-full justify-center">
                 {c.deleteFiles(stage.scan.copies.length)}
               </Button>
               <Button onClick={close} className="w-full justify-center">

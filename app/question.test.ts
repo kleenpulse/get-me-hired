@@ -43,6 +43,18 @@ describe('the questions that use it (they need a browser: these hold only where 
     // Block and remove, and Bring it in: checked at the click, since a submit has a later time of its own.
     expect(source('./screens/Data.tsx').match(/!isAnswer\(openedAt\.current, event\.timeStamp\) && event\.preventDefault\(\)/g)).toHaveLength(2);
   });
+
+  it('nothing in the offer to clear copies saves or deletes past it, and no press counts while a stage works', () => {
+    const code = source('../components/ClearCopies.tsx');
+    expect(code).toContain('const shownAt = useRef(Infinity);');
+    expect(code).toContain("shownAt.current = stage.kind === 'working' ? Infinity : performance.now();");
+    expect(code).toContain('if (isAnswer(shownAt.current, event.timeStamp)) void act();');
+    expect(code.match(/onClick=\{\(event\) => answer\(event, start\)\}/g)).toHaveLength(2);
+    expect(code.match(/onClick=\{\(event\) => answer\(event, \(\) => remove\(stage\.scan\)\)\}/g)).toHaveLength(2);
+    // Each is called nowhere else.
+    expect(code.match(/\bstart\b(?=\)|\()/g)).toHaveLength(2);
+    expect(code.match(/\bremove\(/g)).toHaveLength(2);
+  });
 });
 
 describe('a dialog that holds another', () => {
