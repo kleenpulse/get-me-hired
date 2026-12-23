@@ -589,7 +589,7 @@ describe('the wiring (it needs a browser: these hold only where each step stands
 
   it('a copy a commit writes with records, or whose caller answers for it, is never taken for notes alone', () => {
     expect(state).toContain('handOver(made, Boolean(recordChange) || takingBack);');
-    expect(state).toContain('if (!noteCopies.current.has(copy) || lastWriteFailed.current) setChangedElsewhere(\'dropped\');');
+    expect(state).toContain('if (!spokenFor.current.has(copy) || lastWriteFailed.current) setChangedElsewhere(\'dropped\');');
   });
 
   it('both boxes use the one hook, and nothing else saves notes', () => {

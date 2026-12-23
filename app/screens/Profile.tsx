@@ -530,8 +530,13 @@ export function Profile() {
   const current = useRef(draft);
   current.current = draft;
   const basics = useRef<HTMLDivElement>(null);
+  // The profile as saved now, for a save that ends after an await.
+  const stored = useRef(saved);
+  stored.current = saved;
 
-  const dirty = !same(draft, saved);
+  // Until a save has landed, the form still holds unsaved changes: another tab's data must not start it over.
+  const [saving, setSaving] = useState(false);
+  const dirty = saving || !same(draft, saved);
   const missing = missingFields(cleanProfile(draft));
   const set = <K extends keyof ProfileData>(key: K) => (value: ProfileData[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -550,16 +555,27 @@ export function Profile() {
     };
   }, [dirty]);
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return;
     if (badProofLinks(draft).length > 0) {
       setShowErrors(true);
       setMessage({ text: t.fixFirst, tone: 'failure' });
       return;
     }
     const clean = cleanProfile(draft);
-    actions.saveProfile(clean);
-    setDraft(clean);
+    setSaving(true);
+    setMessage(null);
+    const kept = await actions.saveProfile(clean);
+    setSaving(false);
+    if (!kept) {
+      // Another tab saved another profile: Save again would replace it, so the user is told that, not just to try again.
+      const theirs = !same(stored.current, saved);
+      return setMessage({ text: theirs ? strings.errors.draftKept : t.notSaved, tone: 'failure' });
+    }
     setShowErrors(false);
+    // What was typed while the save ran is newer than what it saved, and still to be saved.
+    if (current.current !== draft) return;
+    setDraft(clean);
     setMessage({ text: savingOff ? t.savedForNow : t.saved, tone: 'info' });
   };
 
@@ -741,7 +757,7 @@ export function Profile() {
             {message?.tone === 'failure' && <X size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />}
             {message?.text ?? (dirty ? t.unsaved : savingOff ? t.allSavedForNow : t.allSaved)}
           </p>
-          <Button variant="primary" onClick={save} disabled={!dirty && data.profile !== null} className="shrink-0">
+          <Button variant="primary" onClick={() => void save()} disabled={!dirty && data.profile !== null} className="shrink-0">
             {t.save}
           </Button>
         </div>

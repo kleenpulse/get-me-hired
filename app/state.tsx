@@ -146,8 +146,11 @@ interface Actions {
   saveApplicationNotesNow: (folder: string, notes: string, from: string) => string;
   /** Undoes a move within its 10 seconds (FR-6.13). False when the lead changed since, so it can't. */
   undoStatus: (move: MoveRecord) => boolean;
-  /** Saves the profile, cleaned first, so what is saved is what `profile.md` can carry. */
-  saveProfile: (profile: Profile) => void;
+  /**
+   * Saves the profile, cleaned first, so what is saved is what `profile.md` can carry. False when it wasn't saved: the
+   * change is then taken back, and the form keeps what was typed and says so.
+   */
+  saveProfile: (profile: Profile) => Promise<boolean>;
   /**
    * Drafts the profile's facts from a document's text with the hunt's provider
    * (FR-3.1). The screen asks the user before calling it (FR-3.7). Only the call's
@@ -504,8 +507,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const committed = useRef(commitLedger<AppData>());
   // Notes typed here that no write has stored yet, put back when a refused save shows another copy (owed-notes.ts).
   const typedNotes = useRef(owedNotes());
-  // The copies that differ by notes alone from the one handed to a write before them.
-  const noteCopies = useRef(new WeakSet<AppData>());
+  // Copies nobody need hear about when they are dropped: they differ from the one handed to a write before them by notes
+  // alone, or by a saved profile alone.
+  const spokenFor = useRef(new WeakSet<AppData>());
   // True while this tab's last write failed, for the `dropped` event: TabSync has reset its own by then.
   const lastWriteFailed = useRef(false);
   // The newest data, for code that runs outside a render (a hunt finishing).
@@ -552,8 +556,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           });
         },
         // A copy that only held notes lost nothing: they were put back. After a failed write it may have held more.
+        // One that only held a saved profile is answered for by the form: it keeps what was typed, and says so.
         dropped: (copy) => {
-          if (!noteCopies.current.has(copy) || lastWriteFailed.current) setChangedElsewhere('dropped');
+          if (!spokenFor.current.has(copy) || lastWriteFailed.current) setChangedElsewhere('dropped');
         },
         // Another tab saved data in a newer format (FRD D24). This tab can't save any more, so a hunt
         // running here stops before it spends more than it could record, and the app asks for a reload.
@@ -663,7 +668,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
    * caller says itself when it wasn't saved, so it is never taken for typed notes alone.
    */
   const handOver = useCallback((next: AppData, carriesMore: boolean) => {
-    if (!carriesMore && onlyNotesChanged(loaded.current, next)) noteCopies.current.add(next);
+    if (!carriesMore && onlyNotesChanged(loaded.current, next)) spokenFor.current.add(next);
     loaded.current = next;
   }, []);
 
@@ -1180,7 +1185,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return applied;
       },
 
-      saveProfile: (profile) => setData((current) => ({ ...current, profile: cleanProfile(profile) })),
+      saveProfile: async (profile) => {
+        const clean = cleanProfile(profile);
+        const change = (current: AppData) => {
+          const next = { ...current, profile: clean };
+          // Made on a copy already handed to a write, so the profile is all it holds that could be lost.
+          if (loaded.current === current) spokenFor.current.add(next);
+          return next;
+        };
+        const outcome = await commit(change, undefined, 'take-back');
+        return outcome === 'saved' || outcome === 'memory';
+      },
 
       draftProfile: async (document, signal) => {
         if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') return { kind: 'locked' };

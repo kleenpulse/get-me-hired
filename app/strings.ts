@@ -907,6 +907,7 @@ export const strings = {
     },
     save: 'Save profile',
     saved: 'Profile saved.',
+    notSaved: 'Nothing was saved: another tab saved changes at the same moment, or this browser couldn’t save. Try again.',
     unsaved: 'You have changes that are not saved yet.',
     allSaved: 'All changes are saved.',
     /** With saving off, the profile lives only until the tab closes. */
