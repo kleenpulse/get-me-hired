@@ -1,7 +1,8 @@
 // Saves a lead's notes (FR-6.7), or an application's (FR-19.7), as they're typed, so at most a moment of typing
 // is ever at risk: after a short pause, when the box loses focus, when the page
-// is hidden or closed, and when the card goes away (another tab's data read in,
-// or a move to another screen). It saves only a real change, so mounting the
+// is hidden, and when the card goes away (another tab's data read in, or a move
+// to another screen). A page that goes has no time to save: it leaves the words
+// behind (left-notes.ts). It saves only a real change, so mounting the
 // card twice in a row (React's dev check) saves nothing.
 
 import { notesFolders } from '@/core/applications';
@@ -16,12 +17,8 @@ export interface NotesSaver {
   change: (text: string) => void;
   /** Saves now if the text differs from what is saved. True when it saved. */
   flush: () => boolean;
-  /**
-   * Like flush, but through `saveNow`, which writes to storage at once: for the page
-   * being hidden or closed, when there may be no render to save in. Only from a DOM
-   * event, never from inside React's render or an effect cleanup.
-   */
-  flushNow: () => boolean;
+  /** Like flush, but through `leave`: the page is going away. */
+  leave: () => boolean;
   /** The notes saved on the lead changed (an import, another tab): what "unchanged" means now. */
   saved: (notes: string) => void;
   /** Saves now if needed, and stops the timer. The card is going away. */
@@ -38,7 +35,7 @@ export function createNotesSaver(
   save: (notes: string, from: string) => void,
   initial: string,
   timers: Timers,
-  saveNow: (notes: string, from: string) => void = save,
+  leave: (notes: string, from: string) => void = save,
 ): NotesSaver {
   let text = initial;
   let stored = cleanNotes(initial);
@@ -67,7 +64,7 @@ export function createNotesSaver(
       timer = timers.set(flush, NOTES_SAVE_DELAY_MS);
     },
     flush,
-    flushNow: () => flushWith(saveNow),
+    leave: () => flushWith(leave),
     saved: (notes) => {
       stored = notes;
       text = notes;

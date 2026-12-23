@@ -61,6 +61,7 @@ import { readerProblemLines } from './run-report';
 import { browserLocks, HUNT_LOCK, withHuntLock } from './hunt-lock';
 import { markHunt, markProgress, settleInterrupted } from './interrupted';
 import { keeper, type Change, type CommitOutcome } from './keep';
+import { clearLeftNotes, leftNotes, takeLeftNotes } from './left-notes';
 import { unsavedScreen } from './router';
 import { onlyNotesChanged, owedNotes, type NoteHome, type NoteNews } from './owed-notes';
 import { useOnline } from './online';
@@ -131,18 +132,15 @@ interface Actions {
    * Gives what the note now holds: both texts, when another tab changed it meanwhile (owed-notes.ts).
    */
   setNotes: (key: string, notes: string, from: string) => string;
-  /**
-   * The same, written to storage at once (flushSync, then the write), for a page being
-   * hidden or closed. Only from a DOM event, never from React's render or a cleanup.
-   */
-  saveNotesNow: (key: string, notes: string, from: string) => string;
+  /** The same for a page that is going away: the words are left behind for the next open (left-notes.ts). */
+  leaveNotes: (key: string, notes: string, from: string) => string;
   /**
    * Saves the user's notes on an application (FR-19.7), found by folder, cleaned and capped. Nothing is saved
    * for a folder that can't hold notes (notesFolders). They never go to a model.
    */
   setApplicationNotes: (folder: string, notes: string, from: string) => string;
-  /** The same, written to storage at once, for a page being hidden or closed. Only from a DOM event. */
-  saveApplicationNotesNow: (folder: string, notes: string, from: string) => string;
+  /** The same for a page that is going away, as leaveNotes is. */
+  leaveApplicationNotes: (folder: string, notes: string, from: string) => string;
   /** Undoes a move within its 10 seconds (FR-6.13). False when the lead changed since, so it can't. */
   undoStatus: (move: MoveRecord) => boolean;
   /**
@@ -423,6 +421,8 @@ export function useApp(): AppState {
 }
 
 const CLOCK_MS = 30_000;
+/** Where the tabs of this app tell each other that something was saved. */
+const CHANNEL = 'get-me-hired';
 const IDLE_HUNT: HuntState = { running: false, sample: false, progress: null, message: null };
 
 /** Waits `ms`, and ends early with `false` when the hunt is cancelled. */
@@ -509,6 +509,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const committed = useRef(commitLedger<AppData>());
   // Notes typed here that no write has stored yet, put back when a refused save shows another copy (owed-notes.ts).
   const typedNotes = useRef(owedNotes());
+  // Leaves them behind when the page goes before they are stored (left-notes.ts).
+  const [left] = useState(() => leftNotes());
   // Copies nobody need hear about when they are dropped: they differ from the one handed to a write before them by notes
   // alone, or by a change that is answered for elsewhere (answeredFor).
   const spokenFor = useRef(new WeakSet<AppData>());
@@ -710,16 +712,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Application records for a session that can't store anything (memory-records.ts).
   const memoryRecords = useRef(new Map<string, ApplicationRecord>());
 
+  // What pages left behind as they went is taken in before the first read, once per page load: the effect below runs
+  // twice in development, and its second run must hear what came of the first's. When it fails, the records stay for
+  // the next open, and the app opens as it would without them.
+  const takenIn = useRef<Promise<NoteNews> | null>(null);
+
   // Read the saved data once.
   useEffect(() => {
     let active = true;
-    loadData()
+    let news: NoteNews = null;
+    takenIn.current ??= takeLeftNotes().then(
+      (taken) => {
+        if (taken.wrote && typeof BroadcastChannel !== 'undefined') {
+          // This tab's own channel opens only once the data is read.
+          const tabs = new BroadcastChannel(CHANNEL);
+          tabs.postMessage('saved');
+          tabs.close();
+        }
+        return taken.news;
+      },
+      () => null,
+    );
+    takenIn.current
+      .then((cameOfIt) => {
+        news = cameOfIt;
+        return loadData();
+      })
       .then((saved) => {
         if (!active) return;
         const first = tabSync.start(saved);
         if (first) {
           loaded.current = first;
           setData(first);
+          tellNotes(news);
         }
         // Keys are read only once the data opened, so a broken store shows one error, not two.
         return loadKeyRecord().then((record) => (active ? takeKeys(record) : undefined));
@@ -762,7 +787,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setRecordsTick((tick) => tick + 1);
     };
     document.addEventListener('visibilitychange', onShow);
-    const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('get-me-hired');
+    const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL);
     // 'records': application records were written, with the data or on their own (a brief, which moves no data
     // revision). An open application reads its record again. A save of the data says so in its own message.
     if (tabs) tabs.onmessage = (event: MessageEvent) => (event.data === 'records' ? setRecordsTick((tick) => tick + 1) : again());
@@ -773,6 +798,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
       channel.current = null;
     };
   }, [ready, loadFailed, savingOff, readAgain]);
+
+  /** The page is going: leaves every typed note that no write has stored yet. Called again, it leaves them all again. */
+  const leaveOwed = useCallback(() => {
+    if (canSave.current) left.leave(typedNotes.current.all(), tabSync.currentRevision());
+  }, [left, tabSync]);
+
+  // No save is started as the page goes. It could not land, and while another tab is saving, the wait for the store
+  // makes the browser end the page before its words are left. A box leaves its own last words (leaveNotes). This is for
+  // words a box has handed over already whose save hasn't landed.
+  useEffect(() => {
+    const onBack = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      if (left.back() === 'mine') {
+        // Nothing was saved as it went, so the words go on the data now, and are saved with it.
+        setData((current) => typedNotes.current.again(current));
+        return;
+      }
+      typedNotes.current.clear();
+      void readAgain().catch(() => {});
+    };
+    window.addEventListener('pagehide', leaveOwed);
+    window.addEventListener('pageshow', onBack);
+    return () => {
+      window.removeEventListener('pagehide', leaveOwed);
+      window.removeEventListener('pageshow', onBack);
+    };
+  }, [left, leaveOwed, readAgain]);
 
   // Keep the clock moving, so ages and "today" stay right while the tab is open.
   useEffect(() => {
@@ -1153,7 +1205,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       tellNotes(typed.news);
       return typed.notes;
     };
-    const commitNotes = (change: (current: AppData) => AppData) => void commit(change);
 
     /** Stores the keys: sealed with the passphrase when one is set, else plain. Never while locked. */
     const storeKeys = async (next: StoredKeys) => {
@@ -1199,9 +1250,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         update(key, (lead, moment) => markEmailed(lead, personIndex, localDate(moment), moment)),
       unmarkEmailed: (key, personIndex) => update(key, (lead, moment) => unmarkEmailed(lead, personIndex, moment)),
       setNotes: (key, notes, from) => typeNotes({ kind: 'lead', key }, notes, from, setData),
-      saveNotesNow: (key, notes, from) => typeNotes({ kind: 'lead', key }, notes, from, commitNotes),
+      leaveNotes: (key, notes, from) => typeNotes({ kind: 'lead', key }, notes, from, leaveOwed),
       setApplicationNotes: (folder, notes, from) => typeNotes({ kind: 'application', folder }, notes, from, setData),
-      saveApplicationNotesNow: (folder, notes, from) => typeNotes({ kind: 'application', folder }, notes, from, commitNotes),
+      leaveApplicationNotes: (folder, notes, from) => typeNotes({ kind: 'application', folder }, notes, from, leaveOwed),
       markFollowupSent: (key, personIndex) =>
         update(key, (lead, moment) => markFollowupSent(lead, personIndex, localDate(moment))),
       setStatus: (key, status, options) => {
@@ -1786,12 +1837,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         memoryRecords.current.clear();
         // The theme and text size copy goes too: Delete everything wipes all app data (FR-9.5).
         clearDisplayCopy();
+        // Words a closing page left (left-notes.ts). Only now: a delete that fails must change nothing.
+        clearLeftNotes();
         // With saving off, the welcome screens stay skipped: their last step says data is saved.
         if (savingOffRef.current) fresh.settings.welcomeDone = true;
         startOver(fresh);
       },
     };
-  }, [startHunt, tabSync, takeKeys, commit, answeredFor, keeps]);
+  }, [startHunt, tabSync, takeKeys, commit, answeredFor, keeps, leaveOwed]);
 
   const state = useMemo<AppState>(
     () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions }),

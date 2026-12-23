@@ -14,6 +14,12 @@ const RECORD = 'data';
 const KEYS_RECORD = 'keys';
 const FOLDER_RECORD = 'folder';
 const FOLDER_SYNC_RECORD = 'folder-sync';
+const TAKEN_RECORD = 'left-notes-taken';
+/**
+ * How many ids of what was taken in are kept (takeOnce). What an id stands for is removed right after its take, so an
+ * old one matters only when the browser stopped in between, or another tab was taking the same thing at that moment.
+ */
+const TAKEN_KEPT = 100;
 
 /**
  * The browser won't let the app store anything: there is no IndexedDB, or
@@ -237,6 +243,19 @@ export interface RecordChange {
 }
 
 /**
+ * The last step of a save: writes the data with the list of the folders that hold a CV version, stamped with the
+ * format version its contents need, records included, so an older app refuses data it would be blind to (FRD D24).
+ */
+function putData(store: IDBObjectStore, data: AppData, holds: ReadonlySet<string>, revision: number): void {
+  const records = store.count(recordRange());
+  records.onsuccess = () => {
+    const { cvFolders: _tabs, ...rest } = data;
+    const kept: AppData = holds.size > 0 ? { ...rest, cvFolders: [...holds].sort() } : rest;
+    store.put({ ...kept, formatVersion: formatVersionFor(kept, records.result > 0), revision }, RECORD);
+  };
+}
+
+/**
  * Saves the data over revision `base`, the one this tab last read or wrote, and
  * resolves with the new revision. The check and the writes are one transaction,
  * so no other tab can save in between, and a closed tab never leaves half a
@@ -335,22 +354,16 @@ export async function saveData(data: AppData, base: number, change: RecordChange
       /** The folders the stored data lists as holding a CV version, as read at the start of this save. */
       let listed: string[] = [];
       steps.push(() => {
-        const records = store.count(recordRange());
-        records.onsuccess = () => {
-          const holds = new Set(listed);
-          // A record made or written over with a backup's version holds one now. One written over with none
-          // keeps what it held, so its place in the list stays as it was.
-          for (const { folder, cv } of [...(change.create ?? []), ...(change.replace ?? [])]) if (cv) holds.add(folder);
-          for (const { folder, cv } of change.versions ?? []) {
-            if (cv) holds.add(folder);
-            else holds.delete(folder);
-          }
-          for (const folder of change.remove ?? []) holds.delete(folder);
-          const { cvFolders: _tabs, ...rest } = data;
-          const kept: AppData = holds.size > 0 ? { ...rest, cvFolders: [...holds].sort() } : rest;
-          // Stamped with the version its contents need, so an older app refuses data it would be blind to (FRD D24).
-          store.put({ ...kept, formatVersion: formatVersionFor(kept, records.result > 0), revision: next }, RECORD);
-        };
+        const holds = new Set(listed);
+        // A record made or written over with a backup's version holds one now. One written over with none
+        // keeps what it held, so its place in the list stays as it was.
+        for (const { folder, cv } of [...(change.create ?? []), ...(change.replace ?? [])]) if (cv) holds.add(folder);
+        for (const { folder, cv } of change.versions ?? []) {
+          if (cv) holds.add(folder);
+          else holds.delete(folder);
+        }
+        for (const folder of change.remove ?? []) holds.delete(folder);
+        putData(store, data, holds, next);
       });
       const run = (index: number) => steps[index]?.(() => run(index + 1));
 
@@ -363,6 +376,45 @@ export async function saveData(data: AppData, base: number, change: RecordChange
       transaction.oncomplete = () => resolve(next);
       transaction.onerror = () => reject(transaction.error ?? new Error('The save failed'));
       transaction.onabort = () => reject(refusal ?? transaction.error ?? new Error('The save was stopped'));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Takes in what was left outside the store, once (left-notes.ts). `take` gets the saved data and which of `ids` no take
+ * has had before. Those ids, and the data when it changed, are written in one transaction, so two tabs that open
+ * together, or one that stops halfway, never take the same thing twice. The data is written as a save writes it. With
+ * no data there is nothing to write to, and nothing is. Null when the data is in a newer format: nothing is taken.
+ */
+export async function takeOnce<News>(
+  ids: readonly string[],
+  take: (saved: AppData | null, fresh: ReadonlySet<string>) => { data: AppData | null; news: News },
+): Promise<{ wrote: boolean; news: News } | null> {
+  const database = await open();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE, 'readwrite');
+      const store = transaction.objectStore(STORE);
+      let outcome: { wrote: boolean; news: News } | null = null;
+      const list = store.get(TAKEN_RECORD);
+      const read = store.get(RECORD);
+      read.onsuccess = () => {
+        const stored = read.result as AppData | undefined;
+        if (stored && stored.formatVersion > FORMAT_VERSION) return;
+        const before = Array.isArray(list.result) ? (list.result as unknown[]) : [];
+        const fresh = new Set(ids.filter((id) => !before.includes(id)));
+        const saved = stored ? withDefaults(stored) : null;
+        const { data, news } = take(saved, fresh);
+        const wrote = data !== null && data !== saved;
+        if (wrote) putData(store, data, new Set(storedCvFolders(stored)), revisionOf(stored) + 1);
+        if (saved && fresh.size > 0) store.put([...before, ...fresh].slice(-TAKEN_KEPT), TAKEN_RECORD);
+        outcome = { wrote, news };
+      };
+      transaction.oncomplete = () => resolve(outcome);
+      transaction.onerror = () => reject(transaction.error ?? new Error('The save failed'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('The save was stopped'));
     });
   } finally {
     database.close();
