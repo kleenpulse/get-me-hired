@@ -41,9 +41,9 @@ function NavItem({ item, active, bar }: { item: (typeof ITEMS)[number]; active: 
       {active && (
         <m.span
           layoutId={bar ? 'nav-pill-bar' : 'nav-pill-rail'}
-          // Measured only when another screen is chosen. The rail and the bar stay where they are while the page
-          // scrolls, so a page that gets shorter would else look like a marker that moved, and it would fly back to
-          // its item. The item's own route, never a constant: the marker slides only between two different values.
+          // Measured only when another screen is chosen: when its item moves for another reason (a larger text size), the
+          // marker stays on it, and doesn't slide after it. The item's own route, never a constant: the marker slides only
+          // between two different values.
           layoutDependency={item.route}
           aria-hidden
           className={cx('absolute inset-0 bg-inverse', bar ? 'rounded-tile' : 'rounded-pill')}
@@ -94,36 +94,47 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
       </a>
 
       <div className="mx-auto flex min-h-dvh max-w-[1600px]">
-        {/* The rail: a rounded panel set 8px in from the window edge. */}
-        <nav
-          aria-label={strings.nav.label}
-          className="on-rail sticky top-2 m-2 hidden h-[calc(100dvh-16px)] w-52 shrink-0 flex-col gap-1 overflow-y-auto rounded-frame p-3 lg:flex"
-        >
-          <p className="px-3 pt-2 pb-4 type-card-title">{strings.appName}</p>
-          {main.map((item) => (
-            <NavItem key={item.route} item={item} active={item.route === route} />
-          ))}
-          <span aria-hidden className="mt-auto" />
-          {pinned.map((item) => (
-            <NavItem key={item.route} item={item} active={item.route === route} />
-          ))}
-          <RailReadouts />
-        </nav>
+        {/* The rail: a rounded panel set 8px in from the window edge, in a column that keeps its place beside the page.
+            It is `fixed` with `layoutScroll`, and never sticky: only then does motion leave the page's scroll out when it
+            measures the marker. On Back and Forward the browser puts the scroll back between two of those measures, and
+            the marker would fly in from as far away as the page was scrolled. On paper it is `absolute`, since a fixed
+            element is printed on every page. */}
+        <div className="m-2 hidden w-52 shrink-0 lg:block">
+          <m.nav
+            layoutScroll
+            aria-label={strings.nav.label}
+            className="on-rail fixed top-2 flex h-[calc(100dvh-16px)] w-52 flex-col gap-1 overflow-y-auto rounded-frame p-3 print:absolute"
+          >
+            <p className="px-3 pt-2 pb-4 type-card-title">{strings.appName}</p>
+            {main.map((item) => (
+              <NavItem key={item.route} item={item} active={item.route === route} />
+            ))}
+            <span aria-hidden className="mt-auto" />
+            {pinned.map((item) => (
+              <NavItem key={item.route} item={item} active={item.route === route} />
+            ))}
+            <RailReadouts />
+          </m.nav>
+        </div>
 
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-gutter pb-[calc(64px+2*var(--gutter))] outline-none lg:py-6 lg:pr-6 lg:pl-4">
           {children}
         </main>
       </div>
 
-      <nav aria-label={strings.nav.label} className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center gap-1 bg-card px-2 lg:hidden">
-        {/* The bar holds the main items plus "More" (DESIGN.md, Shell). */}
+      {/* The bar holds the main items plus "More" (DESIGN.md, Shell). `layoutScroll` for the same reason as the rail's. */}
+      <m.nav
+        layoutScroll
+        aria-label={strings.nav.label}
+        className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center gap-1 bg-card px-2 lg:hidden"
+      >
         {main
           .filter((item) => !item.inMoreOnBar)
           .map((item) => (
             <NavItem key={item.route} item={item} active={item.route === route} bar />
           ))}
         <MoreMenu items={[...main.filter((item) => item.inMoreOnBar), ...pinned]} route={route} />
-      </nav>
+      </m.nav>
     </div>
   );
 }
