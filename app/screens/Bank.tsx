@@ -147,8 +147,13 @@ export function Bank() {
 
   // A tab's forms are gone once another tab shows: with typed words in them, ask once first. True when it switched.
   const switchTo = async (next: Tab, origin?: Element | null): Promise<boolean> => {
+    // The line on screen at the click. Import is the one tab that shows it.
+    const seen = tab === 'import' ? status : null;
     if ((await tabSwitch(tab, next, holdsTyping(), () => askLeave(t.leaveTab, origin))) === 'stay') return false;
     setTab(next);
+    // It has been read, and what it says was added may be changed or deleted on another tab before the way back. A line
+    // that came since, under the ask or while the tab is left, has not: it is kept for the way back.
+    setStatus((current) => (current === seen ? null : current));
     return true;
   };
 
