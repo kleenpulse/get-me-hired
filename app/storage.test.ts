@@ -10,7 +10,7 @@ import { applyInMemory, editInMemory } from './memory-records';
 import { TabSync } from './tab-sync';
 import { emptyData, FORMAT_VERSION, type AppData } from './data';
 import { newPassphrase, sealKeys } from '@/core/key-crypto';
-import { clearFolderHandle, loadApplicationRecord, loadApplicationRecords, loadData, loadSavedState, saveRecordEdits, StaleRecordError, loadKeyRecord, loadKeys, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
+import { clearFolderHandle, loadApplicationRecord, loadApplicationRecords, loadData, loadSavedState, saveRecordEdits, StaleRecordError, loadKeyRecord, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
 
 /** A stand-in for `indexedDB.open` that fails the way a blocking browser does. */
 function failingOpen(error: DOMException): Pick<IDBFactory, 'open'> {
@@ -94,12 +94,12 @@ describe('loading saved data', () => {
 describe('loading keys', () => {
   it('keeps only known providers with a key', async () => {
     vi.stubGlobal('indexedDB', openWith({ gemini: 'key-a', openrouter: 5, someone: 'key-b', anthropic: '' }));
-    expect(await loadKeys()).toEqual({ gemini: 'key-a' });
+    expect(await loadKeyRecord()).toMatchObject({ kind: 'plain', keys: { gemini: 'key-a' } });
   });
 
   it('has no keys on a first visit', async () => {
     vi.stubGlobal('indexedDB', openWith(undefined));
-    expect(await loadKeys()).toEqual({});
+    expect(await loadKeyRecord()).toEqual({ kind: 'plain', raw: undefined, keys: {} });
   });
 });
 
@@ -192,7 +192,7 @@ describe('saving over another tab (NFR-7)', () => {
 describe('the keys record (FR-10.4)', () => {
   it('reads plain keys as plain, and sealed keys as sealed without opening them', async () => {
     vi.stubGlobal('indexedDB', openWith({ gemini: 'test-key-not-real-0000' }));
-    expect(await loadKeyRecord()).toEqual({ kind: 'plain', keys: { gemini: 'test-key-not-real-0000' } });
+    expect(await loadKeyRecord()).toEqual({ kind: 'plain', raw: { gemini: 'test-key-not-real-0000' }, keys: { gemini: 'test-key-not-real-0000' } });
 
     const sealed = await sealKeys({ gemini: 'test-key-not-real-0000' }, await newPassphrase('correct horse', 1_000));
     vi.stubGlobal('indexedDB', openWith(sealed));
@@ -204,13 +204,13 @@ describe('the keys record (FR-10.4)', () => {
   it('reads a damaged sealed record as damaged, never as plain keys', async () => {
     const sealed = await sealKeys({ gemini: 'test-key-not-real-0000' }, await newPassphrase('correct horse', 1_000));
     vi.stubGlobal('indexedDB', openWith({ ...sealed, salt: '!!not base64!!' }));
-    expect(await loadKeyRecord()).toEqual({ kind: 'damaged' });
+    expect(await loadKeyRecord()).toEqual({ kind: 'damaged', raw: { ...sealed, salt: '!!not base64!!' } });
   });
 
   it('never reads a sealed record as plain keys', async () => {
     const sealed = await sealKeys({ gemini: 'test-key-not-real-0000' }, await newPassphrase('correct horse', 1_000));
     vi.stubGlobal('indexedDB', openWith(sealed));
-    expect(await loadKeys()).toEqual({});
+    expect(await loadKeyRecord()).toEqual({ kind: 'sealed', raw: sealed, sealed });
   });
 });
 

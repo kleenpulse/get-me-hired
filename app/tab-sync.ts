@@ -18,6 +18,7 @@
 //   shows, and from then on writes nothing.
 
 import { emptyData, type AppData } from './data';
+import { stable } from './stable';
 import { NewerDataError, revisionOf, StaleDataError, StaleRecordError, type RecordChange, type RecordEdit } from './storage';
 
 export interface SyncStorage {
@@ -65,15 +66,6 @@ export interface TakeBack {
  * it was read (storage.ts, `RecordChange.versions`). The data itself was not behind: this tab's copy stands.
  */
 export type WriteOutcome = 'saved' | 'dropped' | 'failed' | 'newer' | 'stale';
-
-/** JSON with object keys in order, so two copies built in different ways compare equal. */
-export function stable(value: unknown): string {
-  return JSON.stringify(value, (_key, entry: unknown) =>
-    entry && typeof entry === 'object' && !Array.isArray(entry)
-      ? Object.fromEntries(Object.entries(entry as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : entry,
-  );
-}
 
 /**
  * True when data read in from another tab differs from this tab's copy in

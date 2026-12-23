@@ -7,6 +7,7 @@ import type { Brief } from '@/core/brief';
 import type { CvVersion } from '@/core/cv';
 import type { Posting } from '@/core/posting';
 import { FORMAT_VERSION, formatVersionFor, withDefaults, type AppData } from './data';
+import { stable } from './stable';
 
 const DATABASE = 'get-me-hired';
 const STORE = 'app';
@@ -483,14 +484,59 @@ export async function clearData(): Promise<void> {
  */
 export type StoredKeys = Partial<Record<KeyId, string>>;
 
-export async function loadKeys(): Promise<StoredKeys> {
-  const saved = await transact<unknown>('readonly', (store) => store.get(KEYS_RECORD));
+/**
+ * The keys record as one read gave it: `raw`, as it is stored (undefined when there is none), and what that is: plain
+ * keys, or keys sealed with the key passphrase (FR-10.4).
+ */
+export type KeyRecord = { raw: unknown } & ({ kind: 'plain'; keys: StoredKeys } | { kind: 'sealed'; sealed: SealedKeys } | { kind: 'damaged' });
+
+export function readKeyRecord(raw: unknown): KeyRecord {
+  if (isSealedKeys(raw)) return { kind: 'sealed', raw, sealed: raw };
+  // Encrypted keys that can't be read any more: never taken as plain keys, never written over quietly.
+  if (isDamagedSealedKeys(raw)) return { kind: 'damaged', raw };
   const keys: StoredKeys = {};
-  if (typeof saved !== 'object' || saved === null) return keys;
-  for (const [id, value] of Object.entries(saved)) {
+  for (const [id, value] of typeof raw === 'object' && raw !== null ? Object.entries(raw) : []) {
     if (isKeyId(id) && typeof value === 'string' && value) keys[id] = value;
   }
-  return keys;
+  return { kind: 'plain', raw, keys };
+}
+
+export async function loadKeyRecord(): Promise<KeyRecord> {
+  return readKeyRecord(await transact<unknown>('readonly', (store) => store.get(KEYS_RECORD)));
+}
+
+/** Thrown when the stored keys are no longer the ones the write was made from: another tab changed them. Nothing was written. */
+export class StaleKeysError extends Error {
+  constructor() {
+    super('The keys were changed in another tab');
+    this.name = 'StaleKeysError';
+  }
+}
+
+/**
+ * Stores the keys, plain or sealed, over the record `over` (as it is stored, undefined for none), checked by value in
+ * the same transaction. The passphrase and the AES key are never stored.
+ */
+export async function writeKeyRecord(next: StoredKeys | SealedKeys, over: unknown): Promise<void> {
+  const database = await open();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE, 'readwrite');
+      const store = transaction.objectStore(STORE);
+      let stale = false;
+      const read = store.get(KEYS_RECORD);
+      read.onsuccess = () => {
+        stale = stable(read.result) !== stable(over);
+        if (stale) transaction.abort();
+        else store.put(next, KEYS_RECORD);
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error('The save failed'));
+      transaction.onabort = () => reject(stale ? new StaleKeysError() : (transaction.error ?? new Error('The save was stopped')));
+    });
+  } finally {
+    database.close();
+  }
 }
 
 /**
@@ -557,26 +603,6 @@ export async function clearFolderHandle(): Promise<void> {
     store.delete(FOLDER_SYNC_RECORD);
     return store.delete(FOLDER_RECORD);
   });
-}
-
-export async function saveKeys(keys: StoredKeys): Promise<void> {
-  await transact('readwrite', (store) => store.put(keys, KEYS_RECORD));
-}
-
-/** The keys record as stored: plain, or sealed with the key passphrase (FR-10.4). */
-export type KeyRecord = { kind: 'plain'; keys: StoredKeys } | { kind: 'sealed'; sealed: SealedKeys } | { kind: 'damaged' };
-
-export async function loadKeyRecord(): Promise<KeyRecord> {
-  const saved = await transact<unknown>('readonly', (store) => store.get(KEYS_RECORD));
-  if (isSealedKeys(saved)) return { kind: 'sealed', sealed: saved };
-  // Encrypted keys that can't be read any more: never taken as plain keys, never written over quietly.
-  if (isDamagedSealedKeys(saved)) return { kind: 'damaged' };
-  return { kind: 'plain', keys: await loadKeys() };
-}
-
-/** Stores the keys sealed. The passphrase and the AES key are never stored. */
-export async function saveSealedKeys(sealed: SealedKeys): Promise<void> {
-  await transact('readwrite', (store) => store.put(sealed, KEYS_RECORD));
 }
 
 /** Whether the browser promised to keep this site's data when space runs low. */
