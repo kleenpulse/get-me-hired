@@ -509,7 +509,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [applicationsView, setApplicationsView] = useState<ApplicationsView>('list');
   const online = useOnline();
   const [interruptedHunt, setInterruptedHunt] = useState<HuntCheckpoint | null>(null);
-  // Counts records saved on their own in other tabs, so an open application reads its record again.
+  // Counts the times a record may have changed in another tab, so an open application reads its record again.
   const [recordsTick, setRecordsTick] = useState(0);
 
   // Keeps this tab in step with the others: ordered writes over the right revision, and
@@ -604,11 +604,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } else if (outcome === 'failed') setSaveFailed(true);
   }, []);
 
-  /** Writes the data, and tells the other tabs. A copy another tab made stale is never written. */
+  /**
+   * Writes the data, and tells the other tabs: 'records' too when application records were written with it (a deleted
+   * person, an import, a bank change, a saved CV), since an open application reads its record again only for that.
+   * A copy another tab made stale is never written.
+   */
   const write = useCallback(
     async (next: AppData, records?: RecordChange, takeBack?: TakeBack): Promise<WriteOutcome> => {
       const outcome = await tabSync.write(next, records, takeBack);
       wrote(outcome);
+      if (outcome === 'saved' && records) channel.current?.postMessage('records');
       return outcome;
     },
     [tabSync, wrote],
@@ -683,10 +688,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready || loadFailed || savingOff) return;
     const again = () => void readAgain().catch(() => {});
-    const onShow = () => document.visibilityState === 'visible' && again();
+    const onShow = () => {
+      if (document.visibilityState !== 'visible') return;
+      again();
+      setRecordsTick((tick) => tick + 1);
+    };
     document.addEventListener('visibilitychange', onShow);
     const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('get-me-hired');
-    // A record saved on its own moves no data revision: an open application reads its record again instead.
+    // 'records': application records were written, with the data or on their own (a brief, which moves no data
+    // revision). An open application reads its record again. A save of the data says so in its own message.
     if (tabs) tabs.onmessage = (event: MessageEvent) => (event.data === 'records' ? setRecordsTick((tick) => tick + 1) : again());
     channel.current = tabs;
     return () => {
@@ -1542,7 +1552,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saveCv: async (folder, read, cv, kind) => {
         // Loaded when first used: the checks bring the CV core with them, and the first page load doesn't pay for it.
         const { saveCvThrough } = await import('./cv-store');
-        return saveCvThrough({ bank: () => latest.current.bank, commit, tell: () => channel.current?.postMessage('records') }, folder, read, cv, kind);
+        return saveCvThrough({ bank: () => latest.current.bank, commit }, folder, read, cv, kind);
       },
 
       readApplication: async (folder) => {

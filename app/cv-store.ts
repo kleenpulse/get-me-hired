@@ -170,8 +170,6 @@ export interface CvSaveDeps {
    * `records` is called after the change, so it can use what the change found.
    */
   commit: (change: (current: AppData) => AppData, records: () => RecordChange | undefined) => Promise<WriteOutcome | 'memory'>;
-  /** Tells the other tabs that a record changed. */
-  tell: () => void;
 }
 
 /**
@@ -195,8 +193,5 @@ export async function saveCvThrough(deps: CvSaveDeps, folder: string, read: Reco
   );
   const late = holder.check;
   if (late.kind === 'refused') return { outcome: 'refused', why: late.why, problems: late.problems };
-  // The data's revision moved, but nothing a screen shows did: an application open in another tab reads its
-  // record again only when told. With saving off there is no other tab to tell.
-  if (outcome === 'saved') deps.tell();
   return cvSaved(outcome, readAt);
 }
