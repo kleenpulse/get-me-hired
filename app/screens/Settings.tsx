@@ -10,7 +10,7 @@
 // never logged, never put in the address, and never shown again once saved.
 
 import { Check, ClipboardPaste, ExternalLink, Eye, EyeOff, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref } from 'react';
 import {
   isProviderId,
   PROVIDER_IDS,
@@ -41,7 +41,8 @@ import { Banner, Button, Card, cx, IconButton, Tag } from '@/components/ui';
 import { TEXT_SIZES, THEMES } from '../display';
 import { usd } from '../format';
 import { askConfirm } from '../confirm';
-import { askThenSave, closesSentence, dayStatus, passphraseStatus, passphraseWork, retentionSentence, retentionStatus } from '../settings-confirm';
+import { askThenSave, closesSentence, dayStatus, passphraseStatus, passphraseWork, retentionSentence, retentionStatus, type PassphraseLine } from '../settings-confirm';
+import { asWhole, cadenceForm, followedCadence, followedNumber, followedTyped, readCadence, sameCadence, savedOnLeave, shownDelays, type CadenceForm, type TypedNumber } from '../settings-follow';
 import { spendRecords } from '../cap';
 import type { AppData } from '../data';
 import { fundingPagesAtMost } from '../sources';
@@ -202,6 +203,8 @@ function KeyCard({ id }: { id: KeyId }) {
 
   const message = (() => {
     if (!outcome) return null;
+    // The key was removed, or added, in another tab since: the line about it is no longer true.
+    if (outcome.kind === (hasKey ? 'removed' : 'connected')) return null;
     switch (outcome.kind) {
       case 'connected':
         return { tone: 'info' as const, text: savingOff ? k.connectedForNow(info.name) : k.connected(info.name) };
@@ -405,23 +408,35 @@ function PassphraseCard() {
   const p = t.passphrase;
   const [first, setFirst] = useState('');
   const [second, setSecond] = useState('');
-  // Outside the card: another tab's save redraws it mid-run, and the new card must keep its buttons off.
+  // Outside the card: Settings can be left and opened again mid-run, and the new card must keep its buttons off.
   const busy = useSyncExternalStore(passphraseWork.subscribe, passphraseWork.get);
-  const [message, setMessage] = useState<{ tone: 'info' | 'failure'; text: string } | null>(null);
-  // An outcome can arrive after another tab's save replaced this card: it comes to the card on screen.
+  const [message, setMessage] = useState<PassphraseLine | null>(null);
+  // An outcome can arrive after Settings was left and opened again: it comes to the card on screen.
   useEffect(() => passphraseStatus.attach(setMessage), []);
+  // Another tab can lock the keys, or take the passphrase away, while one is typed here. The form is another one then,
+  // so what was typed for the first never stands in the second.
+  const locked = keyLock === 'locked';
+  const [wasLocked, setWasLocked] = useState(locked);
+  if (locked !== wasLocked) {
+    setWasLocked(locked);
+    setFirst('');
+    setSecond('');
+  }
 
   const tooShort = first.length > 0 && first.length < MIN_PASSPHRASE ? p.tooShort(MIN_PASSPHRASE) : null;
   const different = second.length > 0 && first !== second ? p.different : null;
   const pairOk = first.length >= MIN_PASSPHRASE && first === second;
+  // A line about how the keys are stored goes once another tab stored them the other way.
+  const encrypted = keyLock === 'locked' || keyLock === 'unlocked';
+  const line = message && (message.encrypted ?? encrypted) === encrypted ? message : null;
 
-  const run = (work: () => Promise<string | null>) => {
+  /** `after` tells whether the keys are encrypted once the work is done. */
+  const run = (after: boolean, work: () => Promise<string>) => {
     setMessage(null);
     // Refused silently while another passphrase action runs: every button that starts one is off then.
     void passphraseWork.run(async () => {
       try {
-        const text = await work();
-        if (text) passphraseStatus.say({ tone: 'info', text });
+        passphraseStatus.say({ tone: 'info', text: await work(), encrypted: after });
         setFirst('');
         setSecond('');
       } catch {
@@ -450,7 +465,7 @@ function PassphraseCard() {
             onClick={(event) => {
               const words = strings.confirm.removeDamagedKeys;
               void askConfirm({ title: words.title, body: p.damagedConfirm, confirm: words.verb, tone: 'destructive', origin: event.currentTarget }).then((yes) => {
-                if (yes) run(async () => (await actions.forgetKeys(), p.forgotten));
+                if (yes) run(false, async () => (await actions.forgetKeys(), p.forgotten));
               });
             }}
             disabled={busy}
@@ -468,7 +483,7 @@ function PassphraseCard() {
               try {
                 const outcome = await actions.unlockKeys(first);
                 if (outcome === 'unlocked') setFirst('');
-                else passphraseStatus.say({ tone: 'failure', text: outcome === 'wrong' ? p.wrong : p.damaged });
+                else passphraseStatus.say(outcome === 'wrong' ? { tone: 'failure', text: p.wrong, encrypted: true } : { tone: 'failure', text: p.damaged });
               } catch {
                 passphraseStatus.say({ tone: 'failure', text: p.failed });
               }
@@ -487,7 +502,7 @@ function PassphraseCard() {
               onClick={(event) => {
                 const words = strings.confirm.forgotPassphrase;
                 void askConfirm({ title: words.title, body: p.forgotConfirm, confirm: words.verb, tone: 'destructive', origin: event.currentTarget }).then((yes) => {
-                  if (yes) run(async () => (await actions.forgetKeys(), p.forgotten));
+                  if (yes) run(false, async () => (await actions.forgetKeys(), p.forgotten));
                 });
               }}
             >
@@ -502,7 +517,7 @@ function PassphraseCard() {
             event.preventDefault();
             if (!pairOk) return;
             const changing = keyLock === 'unlocked';
-            run(async () => (await actions.setPassphrase(first), changing ? p.changed : p.saved));
+            run(true, async () => (await actions.setPassphrase(first), changing ? p.changed : p.saved));
           }}
         >
           <AccountName />
@@ -530,7 +545,7 @@ function PassphraseCard() {
                     // A passphrase can be set again, so this ask is not a destructive one.
                     const words = strings.confirm.removePassphrase;
                     void askConfirm({ title: words.title, body: p.removeConfirm, confirm: words.verb, origin: event.currentTarget }).then((yes) => {
-                      if (yes) run(async () => (await actions.removePassphrase(), p.removed));
+                      if (yes) run(false, async () => (await actions.removePassphrase(), p.removed));
                     });
                   }}
                 >
@@ -543,9 +558,9 @@ function PassphraseCard() {
       )}
 
       <div role="status" aria-live="polite">
-        {message && (
-          <Banner tone={message.tone} icon={message.tone === 'info' ? Check : TriangleAlert}>
-            {message.text}
+        {line && (
+          <Banner tone={line.tone} icon={line.tone === 'info' ? Check : TriangleAlert}>
+            {line.text}
           </Banner>
         )}
       </div>
@@ -631,12 +646,16 @@ function NumberField({
   error,
   value,
   onChange,
+  onBlur,
+  ref,
 }: {
   label: string;
   help: string;
   error: string | null;
   value: string;
   onChange: (value: string) => void;
+  onBlur?: () => void;
+  ref?: Ref<HTMLInputElement>;
 }) {
   const id = useId();
   return (
@@ -645,10 +664,12 @@ function NumberField({
         {label}
       </label>
       <input
+        ref={ref}
         id={id}
         inputMode="numeric"
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onBlur={onBlur}
         aria-invalid={error ? true : undefined}
         aria-describedby={`${id}-help`}
         className={cx(INPUT, 'max-w-32 tabular')}
@@ -661,41 +682,99 @@ function NumberField({
   );
 }
 
-const asWhole = (text: string) => (/^\d{1,4}$/.test(text.trim()) ? Number(text.trim()) : Number.NaN);
+/**
+ * A field that copies a saved number. Another tab can change that number while the screen is open: the field takes it,
+ * unless something else is typed in it (settings-follow.ts). `onFollow` runs then.
+ */
+function useSavedNumber(saved: number, onFollow?: () => void): [string, (text: string) => void] {
+  const [text, setText] = useState(String(saved));
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    const next = followedNumber(text, seen, saved);
+    if (next !== text) {
+      setText(next);
+      onFollow?.();
+    }
+  }
+  return [text, setText];
+}
+
+/**
+ * The same for a field that saves on each key (the daily target, the monthly cap): what the user types stays until the
+ * focus leaves, and is saved again then if its last save didn't land. What it returns goes on a NumberField.
+ */
+function useTypedNumber(saved: number, valid: (value: number) => boolean, save: (value: number) => void) {
+  const [field, setField] = useState<TypedNumber>({ text: String(saved), typed: false });
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    setField(followedTyped(field, seen, saved));
+  }
+  const ref = useRef<HTMLInputElement>(null);
+  // A number taken from another tab while the focus is here comes selected whole, so the next key replaces it. Only a
+  // new text does this: a switch to another window ends the typing too, and must leave the caret where it is.
+  useLayoutEffect(() => {
+    if (!field.typed && document.activeElement === ref.current) ref.current?.select();
+  }, [field.text]);
+  return {
+    ref,
+    value: field.text,
+    onChange: (text: string) => {
+      setField({ text, typed: true });
+      const value = asWhole(text);
+      if (valid(value)) save(value);
+    },
+    onBlur: () => {
+      const value = savedOnLeave(field, saved, valid);
+      setField({ ...field, typed: false });
+      if (value !== null) save(value);
+    },
+  };
+}
 
 /** FR-10.2: the daily target, and the follow-up rules (FRD §8.2), within their ranges. */
 function DayCard() {
   const { data, actions } = useApp();
   const d = t.day;
   const settings = data.settings;
-  const [target, setTarget] = useState(String(settings.dailyTarget));
-  const [count, setCount] = useState(String(settings.cadence.followupDelays.length));
-  const [delays, setDelays] = useState(settings.cadence.followupDelays.map(String));
-  const [close, setClose] = useState(String(settings.cadence.closeAfter));
+  const target = useTypedNumber(settings.dailyTarget, isValidDailyTarget, (dailyTarget) => actions.updateSettings({ dailyTarget }));
+  const saved = settings.cadence;
+  const [form, setForm] = useState(() => cadenceForm(saved));
   const [message, setMessage] = useState<string | null>(null);
-  // An ask's outcome can arrive after another tab's save replaced this card. It comes to the card on screen, with
-  // the rules saved, so the fields show what the store holds.
+  // Rules saved in another tab: the form takes them, unless it was changed here (settings-follow.ts).
+  const [seen, setSeen] = useState(saved);
+  if (!sameCadence(seen, saved)) {
+    setSeen(saved);
+    const next = followedCadence(form, seen, saved);
+    if (next) {
+      setForm(next);
+      setMessage(null);
+    }
+  }
+  // An ask's outcome comes to the card on screen, with the rules saved, so the fields show what the store holds.
   useEffect(
     () =>
       dayStatus.attach(({ text, cadence }) => {
         setMessage(text);
-        if (!cadence) return;
-        setCount(String(cadence.followupDelays.length));
-        setDelays(cadence.followupDelays.map(String));
-        setClose(String(cadence.closeAfter));
+        if (cadence) setForm(cadenceForm(cadence));
       }),
     [],
   );
+  const change = (part: Partial<CadenceForm>) => {
+    setForm((current) => ({ ...current, ...part }));
+    setMessage(null);
+  };
 
-  const targetOk = isValidDailyTarget(asWhole(target));
-  const followups = Number(count);
-  const shown = Array.from({ length: followups }, (_, index) => delays[index] ?? '5');
+  const targetOk = isValidDailyTarget(asWhole(target.value));
+  const { count, close } = form;
+  const shown = shownDelays(form);
   const delaysOk = shown.map((delay) => isWholeIn(asWhole(delay), DELAY_RANGE));
   const closeOk = isWholeIn(asWhole(close), CLOSE_RANGE);
 
   const saveCadence = async (origin: Element | null) => {
     if (!delaysOk.every(Boolean) || !closeOk) return;
-    const cadence = { followupDelays: shown.map(asWhole), closeAfter: asWhole(close) };
+    const cadence = readCadence(form);
     // Follow-up dates are worked out from the emailed dates, so new rules act on the past. Leads they close stay
     // closed if the rules change back, so this ask can't be undone.
     const words = strings.confirm.closesLeads;
@@ -722,12 +801,7 @@ function DayCard() {
         label={d.target}
         help={d.targetHelp(DAILY_TARGET_RANGE.min, DAILY_TARGET_RANGE.max)}
         error={targetOk ? null : d.targetBad(DAILY_TARGET_RANGE.min, DAILY_TARGET_RANGE.max)}
-        value={target}
-        onChange={(text) => {
-          setTarget(text);
-          const value = asWhole(text);
-          if (isValidDailyTarget(value)) actions.updateSettings({ dailyTarget: value });
-        }}
+        {...target}
       />
 
       {/* FR-4.2: it saves at once, and starts nothing until the app is next opened. */}
@@ -756,10 +830,7 @@ function DayCard() {
           options={['0', '1', '2', '3'] as const}
           labels={{ 0: d.followupCount(0), 1: d.followupCount(1), 2: d.followupCount(2), 3: d.followupCount(3) }}
           value={count as '0' | '1' | '2' | '3'}
-          onChange={(value) => {
-            setCount(value);
-            setMessage(null);
-          }}
+          onChange={(value) => change({ count: value })}
         />
         <p className="-mt-2 max-w-[68ch] text-ink-2 type-small">{d.followupsHelp}</p>
         {shown.map((delay, index) => (
@@ -770,10 +841,7 @@ function DayCard() {
             help={d.daysHelp(DELAY_RANGE.min, DELAY_RANGE.max)}
             error={delaysOk[index] ? null : d.daysBad(DELAY_RANGE.min, DELAY_RANGE.max)}
             value={delay}
-            onChange={(text) => {
-              setDelays(shown.map((old, at) => (at === index ? text : old)));
-              setMessage(null);
-            }}
+            onChange={(text) => change({ delays: shown.map((old, at) => (at === index ? text : old)) })}
           />
         ))}
         <NumberField
@@ -781,10 +849,7 @@ function DayCard() {
           help={d.daysHelp(CLOSE_RANGE.min, CLOSE_RANGE.max)}
           error={closeOk ? null : d.daysBad(CLOSE_RANGE.min, CLOSE_RANGE.max)}
           value={close}
-          onChange={(text) => {
-            setClose(text);
-            setMessage(null);
-          }}
+          onChange={(text) => change({ close: text })}
         />
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={!delaysOk.every(Boolean) || !closeOk}>
@@ -807,10 +872,10 @@ function DayCard() {
 function RetentionCard() {
   const { data, actions } = useApp();
   const r = t.retention;
-  const [text, setText] = useState(String(data.settings.retentionDays));
+  const [status, setStatus] = useState<string | null>(null);
+  const [text, setText] = useSavedNumber(data.settings.retentionDays, () => setStatus(null));
   const value = asWhole(text);
   const ok = isValidRetentionDays(value);
-  const [status, setStatus] = useState<string | null>(null);
   // As for the follow-up rules: the outcome goes to the card on screen, with the period saved.
   useEffect(
     () =>
@@ -989,8 +1054,8 @@ function RegionSwitches() {
 function SpendCard() {
   const { data, today, actions } = useApp();
   const s = t.spend;
-  const [cap, setCap] = useState(String(data.settings.monthlyCap));
-  const capOk = isValidMonthlyCap(asWhole(cap));
+  const cap = useTypedNumber(data.settings.monthlyCap, isValidMonthlyCap, (monthlyCap) => actions.updateSettings({ monthlyCap }));
+  const capOk = isValidMonthlyCap(asWhole(cap.value));
   const spent = spentThisMonth(spendRecords(data), today);
 
   return (
@@ -1006,12 +1071,7 @@ function SpendCard() {
         label={s.cap}
         help={s.capHelp(MONTHLY_CAP_RANGE.min, MONTHLY_CAP_RANGE.max)}
         error={capOk ? null : s.capBad(MONTHLY_CAP_RANGE.min, MONTHLY_CAP_RANGE.max)}
-        value={cap}
-        onChange={(text) => {
-          setCap(text);
-          const value = asWhole(text);
-          if (isValidMonthlyCap(value)) actions.updateSettings({ monthlyCap: value });
-        }}
+        {...cap}
       />
 
       <p className="max-w-[68ch] type-body">

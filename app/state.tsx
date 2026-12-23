@@ -374,7 +374,7 @@ export interface AppState {
    * `damaged`, the stored keys can't be read, and can only be removed.
    */
   keyLock: KeyLock;
-  /** Counts the times another tab's saved data was read in. Data and Settings use it as a key, so their forms start over. */
+  /** Counts the times another tab's saved data was read in. Data uses it as a key, so its cards start over. */
   reloads: number;
   /**
    * Counts the times this tab started over because everything was deleted in another one. A screen keyed by it alone
@@ -580,7 +580,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           // Notes typed here and not stored yet go on the copy read. It then differs from `loaded`, so it is saved.
           const { data: next, news } = typedNotes.current.onto(read);
-          // Only another tab's hunt progress changed: take it in, but don't make Data and Settings start over.
+          // Only another tab's hunt progress changed: take it in, but don't make Data start over.
           const rekey = needsRekey(latest.current, next);
           loaded.current = read;
           // Rendered at once, as a restore is: what is queued behind the read (a change that changed nothing, made

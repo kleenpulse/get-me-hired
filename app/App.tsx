@@ -148,7 +148,7 @@ export function App() {
           )}
           {/* A screen stays when another tab's data is read in, and shows what is saved now: what the user has in hand (an
               open question or panel, a filter, the focus) isn't lost to a note saved next door. It starts over only when the
-              tab does. Data and Settings still start over at each read, since their fields keep a copy of what they show. */}
+              tab does. Data still starts over at each read, since its cards keep a copy of what they show. */}
           {route === 'today' && <Today key={starts} />}
           <ScreenBoundary resetKey={route}>
             <Suspense
@@ -169,7 +169,7 @@ export function App() {
                   question before it and a typed address stay. */}
               {route === 'profile' && <Profile key={starts} />}
               {route === 'data' && <Data key={reloads} />}
-              {route === 'settings' && <Settings key={reloads} />}
+              {route === 'settings' && <Settings key={starts} />}
             </Suspense>
           </ScreenBoundary>
         </Shell>

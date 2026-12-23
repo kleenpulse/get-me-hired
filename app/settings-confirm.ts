@@ -62,9 +62,9 @@ export interface StatusSlot<T> {
 }
 
 /**
- * Another tab's save read in replaces every Settings card (App.tsx keys it by reloads), and the new card reads its
- * fields from the data it was drawn with. An ask's outcome can arrive after that, so it goes through a slot to the
- * card the user sees, with the values saved: the card shows them, never fields that disagree with the store.
+ * Settings can be left and opened again while a card's work runs, and the new card reads its fields from the data it was
+ * drawn with. An outcome can arrive after that, so it goes through a slot to the card the user sees, with the values
+ * saved: the card shows them, never fields that disagree with the store.
  */
 export function statusSlot<T>(): StatusSlot<T> {
   let shown: ((outcome: T) => void) | null = null;
@@ -82,8 +82,16 @@ export function statusSlot<T>(): StatusSlot<T> {
 /** One slot for each card, never shared, so a line never lands on another card. */
 export const dayStatus = statusSlot<{ text: string; cadence?: Cadence }>();
 export const retentionStatus = statusSlot<{ text: string; days?: number }>();
-/** The passphrase card's line: its tone and words only, never a passphrase or a key. */
-export const passphraseStatus = statusSlot<{ tone: 'info' | 'failure'; text: string }>();
+/**
+ * The passphrase card's line: its tone and words only, never a passphrase or a key. `encrypted` is how the keys are
+ * stored while the words are true, left out when they don't depend on it.
+ */
+export interface PassphraseLine {
+  tone: 'info' | 'failure';
+  text: string;
+  encrypted?: boolean;
+}
+export const passphraseStatus = statusSlot<PassphraseLine>();
 
 /** Whether a piece of work is running, outside any card, so a card drawn while it runs reads it on mount. */
 export interface BusyFlag {
@@ -120,8 +128,8 @@ export function busyFlag(): BusyFlag {
 }
 
 /**
- * The passphrase actions (set, change, remove, unlock, forget) run one at a time. Another tab's save redraws the
- * card mid-run; without this, the new card's buttons would be on, and a Remove during a Set would end with the
+ * The passphrase actions (set, change, remove, unlock, forget) run one at a time. Settings can be left and
+ * opened again mid-run; without this, the new card's buttons would be on, and a Remove during a Set would end with the
  * passphrase set again after "removed".
  */
 export const passphraseWork = busyFlag();
