@@ -443,7 +443,9 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 
 **A held key.** Enter held down presses a button once. The repeats do nothing, so a focus that moves to the next button after an action never presses that one too.
 
-**A question inside the page** (not a dialog), such as the one before a page address or a CV is sent: the focus goes to the question itself, never to one of its buttons. A dialog starts on the safe choice; here a second press of the key that opened the question would then turn it down unread. Its buttons take no press in the first 0.6 seconds, because a double click or a double tap can land on them.
+**A question inside the page** (not a dialog), such as the one before a page address or a CV is sent: the focus goes to the question itself, never to one of its buttons. A dialog starts on the safe choice; here a second press of the key that opened the question would then turn it down unread.
+
+**A question's yes** takes no press in its first 0.6 seconds, inside the page or in a dialog, when it sends, changes or deletes something: a double click or a double tap can land on it. Nothing is shown for a press that came too soon, and the next one counts. Cancel, Escape and the backdrop work at once.
 
 ### Pieces
 

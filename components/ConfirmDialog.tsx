@@ -29,6 +29,7 @@ import * as m from 'motion/react-m';
 import { useReducedMotion } from 'motion/react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { DIALOG_SPRING } from '@/app/motion';
+import { isAnswer } from '@/app/question';
 import { dropAll, fallbackClose, setConfirmHost, type ConfirmRequest } from '@/app/confirm';
 import { useRoute } from '@/app/router';
 import { strings } from '@/app/strings';
@@ -103,7 +104,7 @@ function Panel({
   ids?: { title: string; body: string };
   cancelRef?: Ref<HTMLButtonElement>;
   scrollRef?: Ref<HTMLDivElement>;
-  onDecide?: (yes: boolean) => void;
+  onDecide?: (yes: boolean, event: { timeStamp: number }) => void;
 }) {
   return (
     <>
@@ -117,10 +118,10 @@ function Panel({
         </p>
       </div>
       <div className="flex shrink-0 flex-wrap justify-end gap-2">
-        <Button ref={cancelRef} onClick={onDecide && (() => onDecide(false))}>
+        <Button ref={cancelRef} onClick={onDecide && ((event) => onDecide(false, event))}>
           {request.keep ?? t.cancel}
         </Button>
-        <Button variant={request.tone === 'destructive' ? 'destructive' : 'primary'} onClick={onDecide && (() => onDecide(true))}>
+        <Button variant={request.tone === 'destructive' ? 'destructive' : 'primary'} onClick={onDecide && ((event) => onDecide(true, event))}>
           {request.confirm}
         </Button>
       </div>
@@ -229,10 +230,14 @@ export function ConfirmHost() {
     if (dialog.current?.open) dialog.current.close();
   }, [route]);
 
+  // When the open request was shown. Kept with its id, so the next one in the queue, or the same question asked again
+  // with a changed sentence, never takes the time of the one before it.
+  const openedAt = useRef({ id: 0, at: Infinity });
   useEffect(() => {
     const element = dialog.current;
     if (!open || open.yes !== null || !element || element.open) return;
     element.showModal();
+    openedAt.current = { id: open.id, at: performance.now() };
     // Cancel first: Enter on a destructive ask never deletes by accident.
     cancel.current?.focus();
   }, [open]);
@@ -253,6 +258,12 @@ export function ConfirmHost() {
       ghostTimer.current = fallbackClose(was.id, () => shownGhost.current?.id ?? null, () => ghostDone(was.id), CLOSE_AFTER_MS);
     }
     closeNow();
+  };
+
+  /** A press on one of the two buttons. A yes too soon to be one (question.ts) does nothing: the question stays. */
+  const press = (yes: boolean, event: { timeStamp: number }) => {
+    if (yes && !(openedAt.current.id === current.current?.id && isAnswer(openedAt.current.at, event.timeStamp))) return;
+    decide(yes);
   };
 
   const onClose = () => {
@@ -306,7 +317,7 @@ export function ConfirmHost() {
             animate={{ opacity: 1 }}
             transition={still ? { duration: 0 } : { duration: 0.18, delay: 0.12 }}
           >
-            <Panel request={request} ids={{ title: titleId, body: bodyId }} cancelRef={cancel} scrollRef={scroll} onDecide={decide} />
+            <Panel request={request} ids={{ title: titleId, body: bodyId }} cancelRef={cancel} scrollRef={scroll} onDecide={press} />
           </m.div>
         )}
       </m.dialog>

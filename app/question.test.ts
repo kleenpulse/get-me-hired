@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { isAnswer, SEEN_AFTER_MS } from './question';
 
@@ -21,5 +22,25 @@ describe('a press answers a question only once it could be seen', () => {
   it('waits longer than a slow double click', () => {
     // Windows' default time between the two clicks.
     expect(SEEN_AFTER_MS).toBeGreaterThan(500);
+  });
+});
+
+describe('the questions that use it (they need a browser: these hold only where the rule stands)', () => {
+  const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+  it('a confirm dialog’s yes goes through it, by the open request’s own id; its Cancel, Escape and backdrop don’t', () => {
+    const code = source('../components/ConfirmDialog.tsx');
+    expect(code).toContain('if (yes && !(openedAt.current.id === current.current?.id && isAnswer(openedAt.current.at, event.timeStamp))) return;');
+    expect(code).toContain('onDecide={press}');
+    expect(code).toMatch(/element\.showModal\(\);\s+openedAt\.current = \{ id: open\.id, at: performance\.now\(\) \};/);
+    expect(code.match(/decide\(false\)/g)).toHaveLength(2);
+  });
+
+  it('no yes in the delete dialog or on Data goes past it', () => {
+    const card = source('../components/LeadCard.tsx');
+    expect(card.match(/remove\((?:true|false)\)/g)).toHaveLength(2);
+    expect(card.match(/answer\(event, \(\) => void remove\((?:true|false)\)\)/g)).toHaveLength(2);
+    // Block and remove, and Bring it in: checked at the click, since a submit has a later time of its own.
+    expect(source('./screens/Data.tsx').match(/!isAnswer\(openedAt\.current, event\.timeStamp\) && event\.preventDefault\(\)/g)).toHaveLength(2);
   });
 });
