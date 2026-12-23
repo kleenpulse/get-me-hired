@@ -380,6 +380,8 @@ export async function loadApplicationRecord(folder: string): Promise<{ revision:
       const record = store.get(recordKey(folder));
       transaction.oncomplete = () => resolve({ revision: revisionOf(data.result), record: isApplicationRecord(record.result) ? record.result : null });
       transaction.onerror = () => reject(transaction.error ?? new Error('The read failed'));
+      // As in loadSavedState: a read the browser stops may fire this alone.
+      transaction.onabort = () => reject(transaction.error ?? new Error('The read was stopped'));
     });
   } finally {
     database.close();

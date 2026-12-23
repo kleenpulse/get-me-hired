@@ -209,14 +209,15 @@ interface Actions {
   importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean, replaceApplications?: boolean) => Promise<ImportOutcome>;
   /**
    * Starts an application from a pasted job post (FR-12.1, FR-12.3): its row and its post are saved in one
-   * transaction (FRD D24). `not-saved` when another tab saved first: nothing was made.
+   * transaction (FRD D24). `not-saved` when another tab saved first, `not-read` when the applications held here
+   * couldn't be read: nothing was made.
    *
    * With `leadKey` it is started from that lead (FR-12.10), which is never changed. `lead` says what became
    * of the tie: `tied`, `untied` (the company is no longer the lead's, or the lead has no address to tie
    * to), or `gone` (the lead left since the form opened: the application is made, tied to nothing).
    */
   createApplication: (input: { text: string; link: string; company: string; role: string; foundVia: FoundVia; leadKey?: string }) => Promise<
-    { kind: 'ok'; folder: string; lead: 'none' | 'tied' | 'untied' | 'gone' } | { kind: 'invalid'; problem: string } | { kind: 'not-saved' }
+    { kind: 'ok'; folder: string; lead: 'none' | 'tied' | 'untied' | 'gone' } | { kind: 'invalid'; problem: string } | { kind: 'not-saved' } | { kind: 'not-read' }
   >;
   /**
    * Moves an application by §8.4's rules, on the user's word only (§8.5). A move that was made carries its
@@ -1411,8 +1412,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const made = newPosting({ text: input.text, link: input.link, source: 'paste', receivedAt: now.toISOString() });
         if (made.kind !== 'ok') return { kind: 'invalid', problem: made.problem };
         const today = localDate(now);
-        // A folder must be free of rows and of records, a record with no row included.
-        const records = savingOffRef.current ? [...memoryRecords.current.keys()] : (await loadApplicationRecords()).map((record) => record.folder);
+        // A folder must be free of rows and of records, a record with no row included. Only this read is caught, as
+        // in acceptSuggestion: nothing has changed yet.
+        let records: string[];
+        try {
+          records = (await heldRecords()).map((record) => record.folder);
+        } catch {
+          return { kind: 'not-read' };
+        }
         let folder = '';
         let tie: 'none' | 'tied' | 'untied' | 'gone' = 'none';
         const outcome = await commit(
