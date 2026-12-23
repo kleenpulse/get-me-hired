@@ -290,6 +290,8 @@ function FolderCard() {
   const [pending, setPending] = useState<Incoming | null>(null);
   const [busy, setBusy] = useState<'reading' | 'saving' | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
+  // Whether this browser may hold the link: false when it couldn't be saved, so it is only this tab's.
+  const stored = useRef(false);
   const supported = canLinkFolder();
 
   // The linked folder, if any, and whether the browser still lets the app read it.
@@ -300,6 +302,7 @@ function FolderCard() {
       async (saved) => {
         if (!active || !saved) return;
         const handle = saved as LinkedFolder;
+        stored.current = true;
         setFolder(handle);
         setAccess(await handle.queryPermission({ mode: 'read' }).catch(() => 'prompt' as const));
       },
@@ -332,7 +335,10 @@ function FolderCard() {
       // A newly linked folder starts with nothing settled (folder-sync.ts).
       await clearFolderBase().catch(() => {});
       // Kept so the link survives a reload. If this browser can't save, it still reads now.
-      await saveFolderHandle(handle).catch(() => {});
+      stored.current = await saveFolderHandle(handle).then(
+        () => true,
+        () => false,
+      );
       setFolder(handle);
       setAccess('granted');
       await read(handle);
@@ -363,8 +369,16 @@ function FolderCard() {
   };
 
   const unlink = async () => {
+    // Emptied first, so the same sentence twice is still read out.
+    setMessage(null);
     // Only the app's link goes. The folder and its files are left as they are.
-    await clearFolderHandle().catch(() => {});
+    const gone = await clearFolderHandle().then(
+      () => true,
+      () => false,
+    );
+    // Still held by the browser, so it would be linked again after a reload. A link that was never stored just goes.
+    if (!gone && stored.current) return setMessage({ tone: 'failure', text: f.notUnlinked });
+    stored.current = false;
     setFolder(null);
     setAccess(null);
     setMessage({ tone: 'info', text: f.unlinked });

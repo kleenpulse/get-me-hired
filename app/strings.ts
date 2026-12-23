@@ -1288,6 +1288,7 @@ export const strings = {
         unsupported: 'A file in this folder couldn’t be read, so the app won’t write over it. Nothing was saved.',
       },
       failed: 'The folder couldn’t be linked. Try again.',
+      notUnlinked: 'The folder couldn’t be unlinked. Try again.',
       // The code that reads it didn’t load. A folder whose files can’t be read has its own words (problems).
       notRead: 'The folder couldn’t be read. Try again.',
       confirmTitle: 'Bring in the files from your folder?',

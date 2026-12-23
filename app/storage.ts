@@ -500,9 +500,11 @@ export async function saveFolderHandle(handle: unknown): Promise<void> {
 
 /** Unlink: drops the app's handle. The folder and its files are left as they are. */
 export async function clearFolderHandle(): Promise<void> {
-  // The settled copies belong to that folder: they go with its link (folder-sync.ts).
-  await transact('readwrite', (store) => store.delete(FOLDER_SYNC_RECORD));
-  await transact('readwrite', (store) => store.delete(FOLDER_RECORD));
+  // The settled copies belong to that folder: they go with its link, in one transaction (folder-sync.ts).
+  await transact('readwrite', (store) => {
+    store.delete(FOLDER_SYNC_RECORD);
+    return store.delete(FOLDER_RECORD);
+  });
 }
 
 export async function saveKeys(keys: StoredKeys): Promise<void> {

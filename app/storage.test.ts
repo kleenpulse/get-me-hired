@@ -10,7 +10,7 @@ import { applyInMemory, editInMemory } from './memory-records';
 import { TabSync } from './tab-sync';
 import { emptyData, FORMAT_VERSION, type AppData } from './data';
 import { newPassphrase, sealKeys } from '@/core/key-crypto';
-import { loadApplicationRecord, loadApplicationRecords, loadData, loadSavedState, saveRecordEdits, StaleRecordError, loadKeyRecord, loadKeys, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
+import { clearFolderHandle, loadApplicationRecord, loadApplicationRecords, loadData, loadSavedState, saveRecordEdits, StaleRecordError, loadKeyRecord, loadKeys, NewerDataError, recordKey, revisionOf, saveData, StaleDataError, StorageBlockedError } from './storage';
 
 /** A stand-in for `indexedDB.open` that fails the way a blocking browser does. */
 function failingOpen(error: DOMException): Pick<IDBFactory, 'open'> {
@@ -391,5 +391,46 @@ describe('a backup replace built on a record that has moved since (FIX 2)', () =
     const records = new Map([[FOLDER, { folder: FOLDER, posting: post, writtenAt: 2 }]]);
     expect(applyInMemory(records, { replace: [{ folder: FOLDER, posting: { ...post, text: 'y' }, writtenAt: 1 }] })).toBe(false);
     expect(records.get(FOLDER)?.posting.text).toBe('x');
+  });
+});
+
+describe('unlinking the folder', () => {
+  const held = () => fakeIndexedDb({ data: emptyData(), folder: { name: 'jobs' }, 'folder-sync': { rows: {}, posts: {} } });
+
+  it('forgets the handle and what was settled with that folder together, and nothing else', async () => {
+    const idb = held();
+    vi.stubGlobal('indexedDB', idb.factory);
+    await clearFolderHandle();
+    expect([...idb.records.keys()]).toEqual(['data']);
+  });
+
+  it('fails when the browser refuses to forget the handle, with what was settled still there too', async () => {
+    const idb = held();
+    const open = () => {
+      const request = idb.factory.open();
+      const { transaction } = request.result;
+      return Object.assign(request, {
+        result: {
+          ...request.result,
+          transaction: () => {
+            const made = transaction();
+            const store = made.objectStore();
+            // Only the handle's delete is refused: the other one alone would go through.
+            const refusing = {
+              ...store,
+              delete: (key: string) => {
+                const asked = store.delete(key);
+                if (key === 'folder') made.abort();
+                return asked;
+              },
+            };
+            return Object.assign(made, { objectStore: () => refusing });
+          },
+        },
+      });
+    };
+    vi.stubGlobal('indexedDB', { open });
+    await expect(clearFolderHandle()).rejects.toThrow('The save was stopped');
+    expect([...idb.records.keys()].sort()).toEqual(['data', 'folder', 'folder-sync']);
   });
 });
