@@ -47,7 +47,7 @@ function bothOf(theirs: string, mine: string, old: string): string {
   if (hasLines(theirs, mine)) return theirs;
   // Both went on from its last word. A word made longer ("Call", "Callers") is a change, not an addition.
   const wentOn = (text: string) => text.startsWith(old) && /^\s/.test(text.slice(old.length));
-  return theirs + GAP + (wentOn(theirs) && wentOn(mine) ? mine.slice(old.length).trim() : mine);
+  return theirs + GAP + (wentOn(theirs) && wentOn(mine) ? mine.slice(old.length).trimStart() : mine);
 }
 
 /**
