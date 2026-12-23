@@ -151,6 +151,43 @@ describe('leaving words behind as the page goes', () => {
     expect(page.back()).toBe('mine');
   });
 
+  it('leaves its next words under a new key each time it comes back, whoever has its last ones', () => {
+    const page = leftNotes();
+    const keys = () => [...storage.held.keys()];
+    leftNotes().leave([onLead('another page’s')], 7);
+    const [other] = keys();
+    page.leave([onLead('one')], 7);
+    const first = keys()[1]!;
+    // The first round: its record is still there, so back() removes that one and no other.
+    expect(page.back()).toBe('mine');
+    expect(keys()).toEqual([other]);
+    page.leave([onLead('two')], 7);
+    const second = keys()[1]!;
+    // The second: another tab took it in. That is judged by the key it was left under.
+    storage.held.delete(second);
+    expect(page.back()).toBe('taken');
+    page.leave([onLead('three')], 7);
+    const third = keys()[1]!;
+    expect(new Set([other, first, second, third]).size).toBe(4);
+    // A remove of the old keys that comes late ends nothing.
+    storage.removeItem(first);
+    storage.removeItem(second);
+    expect(records().map(({ notes }) => notes)).toEqual([[onLead('another page’s')], [onLead('three')]]);
+    clearLeftNotes();
+    expect(keys()).toEqual([]);
+  });
+
+  it('keeps its key while it goes: the boxes, then the page, write over one record', () => {
+    const page = leftNotes();
+    page.leave([onLead('one')], 7);
+    const [key] = storage.held.keys();
+    page.leave([onLead('one'), onApplication('two')], 7);
+    expect([...storage.held.keys()]).toEqual([key]);
+    // Nothing left, nothing decided: the key stays its own.
+    const quiet = leftNotes();
+    expect(quiet.back()).toBe('mine');
+  });
+
   it('its words stay its own when it left nothing, or could not', () => {
     expect(leftNotes().back()).toBe('mine');
     vi.stubGlobal('localStorage', refusing);
