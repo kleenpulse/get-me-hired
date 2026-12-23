@@ -1,9 +1,17 @@
 // The offer to clear a linked folder's copies after "Delete a person" (FR-9.5, FRD D24). Drawn by the lead card
 // while it stays on screen, and by Today when the delete took the card off Today's list (app/card-leave.ts).
+//
+// The offer is made once: when it goes, the app holds the name no more and nothing can find the copies again. So it is
+// a modal dialog from its first draw, also while its code loads and when that fails: nothing else on the page can be
+// pressed meanwhile, and only the user ends it.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { LinkedFolder } from '@/app/folder';
+import { strings } from '@/app/strings';
 import type { PersonToFind } from '@/core/person-in-files';
+import { Button } from './ui';
+
+const c = strings.lead.clearCopies;
 
 /** A person just deleted, while a folder is linked: the offer to clear its copies. */
 export interface ClearOffer {
@@ -11,15 +19,73 @@ export interface ClearOffer {
   folder: LinkedFolder;
 }
 
+type Loaded = typeof import('./ClearCopies') | 'loading' | 'failed';
+
 /** The clear-copies dialog, loaded only when an offer is made, so the first page load doesn't carry the folder code. */
 export function ClearOfferDialog({ offer, onClose }: { offer: ClearOffer; onClose: () => void }) {
-  const [module, setModule] = useState<typeof import('./ClearCopies') | null>(null);
+  const [loaded, setLoaded] = useState<Loaded>('loading');
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let active = true;
-    void import('./ClearCopies').then((loaded) => active && setModule(loaded));
+    import('./ClearCopies').then(
+      (module) => active && setLoaded(module),
+      () => active && setLoaded('failed'),
+    );
     return () => {
       active = false;
     };
+  }, [tries]);
+  if (typeof loaded !== 'string') return <loaded.ClearCopiesDialog person={offer.person} folder={offer.folder} onClose={onClose} />;
+  const again = () => {
+    setLoaded('loading');
+    setTries((count) => count + 1);
+  };
+  return <WaitingDialog name={offer.person.name} failed={loaded === 'failed'} onAgain={again} onClose={onClose} />;
+}
+
+/** The dialog before its code is there: the same title and shape as ClearCopiesDialog, which takes its place. */
+function WaitingDialog({ name, failed, onAgain, onClose }: { name: string; failed: boolean; onAgain: () => void; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    dialog.current?.showModal();
   }, []);
-  return module ? <module.ClearCopiesDialog person={offer.person} folder={offer.folder} onClose={onClose} /> : null;
+  // As each stage of ClearCopiesDialog does: the heading takes the focus, so what changed is read out.
+  useEffect(() => {
+    heading.current?.focus();
+  }, [failed]);
+  const close = () => {
+    dialog.current?.close();
+    onClose();
+  };
+  return (
+    <dialog ref={dialog} aria-labelledby={titleId} onCancel={onClose} className="on-float m-auto w-[min(560px,calc(100vw-2*var(--gutter)))] rounded-card p-5">
+      <div className="flex flex-col gap-4">
+        <h2 id={titleId} ref={heading} tabIndex={-1} className="type-card-title outline-none">
+          {c.title(name)}
+        </h2>
+        {failed ? (
+          <>
+            <p role="alert" className="max-w-[68ch] type-body">
+              {strings.lead.deleteDialog.folderCopies} {c.saveFailed}
+            </p>
+            <p className="max-w-[68ch] text-ink-2 type-small">{c.notNowNote}</p>
+            <div className="flex flex-col gap-2">
+              <Button variant="primary" onClick={onAgain} className="w-full justify-center">
+                {c.tryAgain}
+              </Button>
+              <Button onClick={close} className="w-full justify-center">
+                {c.notNow}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <p role="status" className="type-body">
+            {strings.loadingScreen}
+          </p>
+        )}
+      </div>
+    </dialog>
+  );
 }

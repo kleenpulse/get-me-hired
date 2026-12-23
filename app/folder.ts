@@ -58,10 +58,7 @@ export const RUN_FILE = REPORT_FILE_NAME;
  */
 export const RUNS_SCAN_LIMIT = ZIP_LIMITS.entries * 10;
 
-/** True in browsers that can link a folder (Chrome and Edge today). */
-export function canLinkFolder(): boolean {
-  return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
-}
+export { canLinkFolder } from './linked-folder';
 
 /** Asks the user to pick the folder, for reading only. Must run from a click. */
 export async function pickFolder(): Promise<LinkedFolder> {
