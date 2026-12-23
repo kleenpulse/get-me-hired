@@ -51,7 +51,11 @@ export interface LeftNotes {
 
 /** One page's own record. */
 export function leftNotes(): LeftNotes {
-  const key = PREFIX + randomId();
+  // Another tab takes a record in, then removes its key when the text is still the one it read. No tab can do both in one
+  // step, and it sees this page's writes late (4.2 ms at most, measured in Chrome on one machine: not a bound). So a page
+  // that came back leaves its next words under a new key, where no such remove is on its way. Within one leaving, the
+  // boxes and the page still write over each other under one key: that short window stays.
+  let key = PREFIX + randomId();
   let wrote = false;
   return {
     leave: (notes, revision) => {
@@ -67,12 +71,14 @@ export function leftNotes(): LeftNotes {
     back: () => {
       if (!wrote) return 'mine';
       wrote = false;
+      const old = key;
+      key = PREFIX + randomId();
       try {
-        if (localStorage.getItem(key) === null) return 'taken';
+        if (localStorage.getItem(old) === null) return 'taken';
       } catch {
         // It can't be read, so nobody else could read it either.
       }
-      remove(key);
+      remove(old);
       return 'mine';
     },
   };
@@ -134,7 +140,7 @@ export async function takeLeftNotes(): Promise<{ wrote: boolean; news: NoteNews 
   const taken = await takeOnce(lefts.map(({ id }) => id), (saved, fresh) => takeIn(saved, lefts.filter(({ id }) => fresh.has(id))));
   // The data is in a newer format: this app reads nothing, and leaves everything.
   if (!taken) return { wrote: false, news: null };
-  // Its page may have come back and left other words under the same key since.
+  // Its page may have left more words under the same key since.
   for (const { key, text } of records) if (localStorage.getItem(key) === text) remove(key);
   return taken;
 }
