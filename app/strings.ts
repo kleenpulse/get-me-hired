@@ -1248,6 +1248,8 @@ export const strings = {
       writeDenied: 'The browser didn’t allow saving to this folder, so nothing was saved.',
       nothingToSave: 'Your folder already has everything here. Nothing was changed.',
       nothingWritten: 'Nothing was written to your folder.',
+      // A Save that failed before any of the user's files was written. After one, writeProblems says it stopped partway.
+      notStarted: 'Nothing was saved to your folder. Try again.',
       cvLeft: (count: number) =>
         `${plural(count, 'CV file or row in your folder was', 'CV files or rows in your folder were')} changed outside this browser, or couldn’t be read, so ${count === 1 ? 'it was' : 'they were'} left as ${count === 1 ? 'it is' : 'they are'}. ${count === 1 ? 'It' : 'They'} may still hold details of a person you deleted here. Read the folder to choose which to keep.`,
       // Said whether the Save wrote files or had none to write.

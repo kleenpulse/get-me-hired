@@ -27,12 +27,22 @@ export async function saveToLinkedFolder(folder: LinkedFolder, actions: FolderSa
   let allowed = await folder.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt' as const);
   if (allowed !== 'granted') allowed = await folder.requestPermission({ mode: 'readwrite' }).catch(() => 'denied' as const);
   if (allowed !== 'granted') return { ok: false, text: f.writeDenied };
+  // Apart from the save itself: a failure here comes before the folder is touched, so nothing "stopped partway".
+  let writeFolder: typeof import('./folder-write')['writeFolder'];
+  let snapshot: Awaited<ReturnType<FolderSaveActions['savedSnapshot']>>;
   try {
-    const { writeFolder } = await import('./folder-write');
-    // Rows and posts from one read of what is saved, and what was last settled with this folder (FRD D24).
-    const snapshot = await actions.savedSnapshot();
+    ({ writeFolder } = await import('./folder-write'));
+    // Rows and posts from one read of what is saved.
+    snapshot = await actions.savedSnapshot();
+  } catch {
+    return { ok: false, text: f.notStarted };
+  }
+  try {
+    // What was last settled with this folder (FRD D24).
     const base = await loadFolderBase().catch(() => undefined);
     const result = await writeFolder(folder as unknown as WritableFolder, snapshot.data, today, { records: snapshot.records, base });
+    // The first write was refused (a folder moved or deleted since, a full disk): none of the user's files changed.
+    if (!result.ok && result.problem === 'write-failed' && result.wrote === 0) return { ok: false, text: f.notStarted };
     if (!result.ok) return { ok: false, text: f.writeProblems[result.problem] };
     // Stored only now: the whole save is done.
     await saveFolderBase(result.nextBase).catch(() => {});

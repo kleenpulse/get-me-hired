@@ -819,6 +819,52 @@ describe('a Save and a Read through the tab’s queue', () => {
     expect(JSON.stringify(recordIn(idb, ACME))).toBe(record);
   });
 
+  describe('a Save that wrote none of the user’s files', () => {
+    const NOTHING = 'Nothing was saved to your folder. Try again.';
+    const PARTWAY = 'Saving stopped partway. No file was left half-written, and the copy in .get-me-hired/backups is safe. Try again.';
+    const text = (files: Map<string, Uint8Array>) => [...files].map(([name, bytes]) => `${name}:${dec(bytes)}`).sort();
+    const failing = (files: Map<string, Uint8Array>, failOn: string) => {
+      const made = memFolder(files, { failOn });
+      const allowed = async () => 'granted' as const;
+      return { ...made, folder: { ...made.folder, queryPermission: allowed, requestPermission: allowed } as unknown as LinkedFolder };
+    };
+
+    it('says so when the saved data can’t be read, and the folder and its base are as they were', async () => {
+      holding();
+      const files = folderWithCv(writeCv(version()));
+      const before = text(files);
+      const { folder, log } = linked(files);
+      const { actions } = await tab();
+      const saved = await saveToLinkedFolder(folder, { ...actions, savedSnapshot: () => Promise.reject(new Error('The read failed')) }, DAY);
+      expect(saved).toEqual({ ok: false, text: NOTHING });
+      expect(text(files)).toEqual(before);
+      expect(log).toEqual([]);
+      expect(await loadFolderBase()).toEqual(emptyBase());
+    });
+
+    it('says so when the first write is refused, and "partway" once one of the user’s files was written', async () => {
+      holding();
+      // A folder that lacks two of the files, so a Save has more than one to write. Their order is the Save's own.
+      const lacking = () => new Map([...folderWithCv(writeCv(version()))].filter(([name]) => name !== 'bank.json' && name !== 'applications.csv'));
+      const all = linked(lacking());
+      await saveToLinkedFolder(all.folder, (await tab()).actions, DAY);
+      const wrote = all.log.filter((line) => line.startsWith('write ') && !line.includes('.get-me-hired/')).map((line) => line.slice('write '.length));
+      expect(wrote.length).toBeGreaterThan(1);
+      for (const [failOn, said] of [[wrote[0]!, NOTHING], [wrote.at(-1)!, PARTWAY]] as const) {
+        holding();
+        const files = lacking();
+        const before = text(files);
+        const saved = await saveToLinkedFolder(failing(files, failOn).folder, (await tab()).actions, DAY);
+        expect(saved).toEqual({ ok: false, text: said });
+        // The user's own files, the day's copy aside.
+        const own = text(files).filter((line) => !line.startsWith('.get-me-hired/'));
+        if (said === NOTHING) expect(own).toEqual(before);
+        else expect(own).not.toEqual(before);
+        expect(await loadFolderBase()).toEqual(emptyBase());
+      }
+    });
+  });
+
   it('a version to check first turns the Save’s message into a check-first one, with the folder’s sentence', async () => {
     holding();
     // Its line backs a requirement neither brief holds: counted to check (backup.ts, versionToCheck).
