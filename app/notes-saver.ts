@@ -1,7 +1,7 @@
 // Saves a lead's notes (FR-6.7), or an application's (FR-19.7), as they're typed, so at most a moment of typing
 // is ever at risk: after a short pause, when the box loses focus, when the page
-// is hidden, and when the card goes away (another tab's data read in, or a move
-// to another screen). A page that goes has no time to save: it leaves the words
+// is hidden, and when the card goes away (its lead left the list, or a move to
+// another screen). A page that goes has no time to save: it leaves the words
 // behind (left-notes.ts). It saves only a real change, so mounting the
 // card twice in a row (React's dev check) saves nothing.
 

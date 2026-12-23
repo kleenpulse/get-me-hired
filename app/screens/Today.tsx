@@ -21,9 +21,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { daysBetween } from '@/core/dates';
 import { missingFields } from '@/core/profile';
 import { buildToday, type TodayGroup } from '@/core/ranking';
-import { ClearOfferDialog, type ClearOffer } from '@/components/ClearOffer';
+import { useClearOffer } from '@/components/ClearOffer';
 import { LeadCard, type CardOutcome } from '@/components/LeadCard';
-import { focusAfterLeave, outcomeForToday, type FocusedCard } from '../card-leave';
+import { focusAfterLeave, outcomeForToday } from '../card-leave';
+import { focusFell, focusLeft } from '../focus';
 import { Banner, Button, Card, cx, EmptyState, SignalDot, StatusPill, type Icon } from '@/components/ui';
 import { capAllowsStart, capState, type CapState } from '../cap';
 import { clockTime, usd } from '../format';
@@ -191,39 +192,25 @@ export function Today() {
 
   // A card can leave the list while focus is in it, and what it shows goes with it (app/card-leave.ts).
   const cards = useRef<HTMLOListElement>(null);
-  const focusedCard = useRef<FocusedCard | null>(null);
+  const focusedCard = useRef<string | null>(null);
   // The keys as last drawn: a card's outcome arrives after the commit that decided whether the card stays.
   const drawnKeys = useRef<ReadonlySet<string>>(new Set());
   // The outcome of a card that left: its sentence and notes, shown until the next one or until Today is left.
-  const [gone, setGone] = useState<Omit<CardOutcome, 'offer'> | null>(null);
-  // Its folder offer. It holds the deleted person's name and addresses, only in memory, until the dialog closes, the
-  // next outcome replaces it, or Today is left: never stored or logged.
-  const [goneOffer, setGoneOffer] = useState<ClearOffer | null>(null);
-  // Where focus was when the offer came (the card now in the gone card's place), to give it back when it closes.
-  const offerFrom = useRef<Element | null>(null);
-  const show = ({ offer, ...notes }: CardOutcome) => {
+  const [gone, setGone] = useState<CardOutcome | null>(null);
+  const show = (outcome: CardOutcome) => {
     // Emptied first, so the same sentence twice is still read out.
     setGone(null);
-    requestAnimationFrame(() => setGone(notes));
-    offerFrom.current = offer ? document.activeElement : null;
-    setGoneOffer(offer ?? null);
+    requestAnimationFrame(() => setGone(outcome));
   };
-  const closeOffer = () => {
-    setGoneOffer(null);
-    const back = offerFrom.current;
-    offerFrom.current = null;
-    // A frame later: Escape closes it from its cancel event, while the dialog is still open and the page is inert.
-    requestAnimationFrame(() => {
-      if (back instanceof HTMLElement && back.isConnected && back !== document.body) back.focus();
-      else document.getElementById('main')?.focus();
-    });
-  };
+  const clearing = useClearOffer();
   useLayoutEffect(() => {
     const keys = shown.map((entry) => entry.lead.key);
+    const before = [...drawnKeys.current];
     drawnKeys.current = new Set(keys);
-    const active = document.activeElement;
-    const target = focusAfterLeave(focusedCard.current, keys, !active || active === document.body);
-    if (focusedCard.current && !keys.includes(focusedCard.current.key)) focusedCard.current = null;
+    const fell = focusFell(document.activeElement, document.body);
+    const target = focusAfterLeave(focusedCard.current, before, keys, fell);
+    // Its card is gone, or a change made elsewhere replaced the button that held the focus: no blur tells of either.
+    if (fell || !keys.includes(focusedCard.current ?? '')) focusedCard.current = null;
     if (target === null) return;
     if (target === 'main') document.getElementById('main')?.focus();
     else cards.current?.querySelectorAll<HTMLElement>('[data-lead-title]')[target]?.focus();
@@ -357,7 +344,7 @@ export function Today() {
             </Banner>
           )}
         </div>
-        {goneOffer && <ClearOfferDialog offer={goneOffer} onClose={closeOffer} />}
+        {clearing.dialog}
         {!hunt.running && hunt.message && (
           <div>
             <Banner
@@ -504,8 +491,14 @@ export function Today() {
 
         {shown.length > 0 && (
           <ol ref={cards} className="flex flex-col gap-gutter">
-            {shown.map((entry, index) => (
-              <li key={entry.lead.key} onFocus={() => (focusedCard.current = { key: entry.lead.key, index })}>
+            {shown.map((entry) => (
+              <li
+                key={entry.lead.key}
+                onFocus={() => (focusedCard.current = entry.lead.key)}
+                onBlur={(event) => {
+                  if (focusLeft(event.target, document.activeElement)) focusedCard.current = null;
+                }}
+              >
                 <LeadCard
                   lead={entry.lead}
                   reason={entry.reason}
@@ -513,6 +506,7 @@ export function Today() {
                     const taken = outcomeForToday(entry.lead.key, outcome, drawnKeys.current);
                     if (taken) show(taken);
                   }}
+                  onOffer={clearing.offer}
                 />
               </li>
             ))}

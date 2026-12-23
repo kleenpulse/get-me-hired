@@ -374,7 +374,7 @@ export interface AppState {
    * `damaged`, the stored keys can't be read, and can only be removed.
    */
   keyLock: KeyLock;
-  /** Counts the times another tab's saved data was read in. Screens use it as a key, so their forms start over. */
+  /** Counts the times another tab's saved data was read in. Data and Settings use it as a key, so their forms start over. */
   reloads: number;
   /**
    * Counts the times this tab started over because everything was deleted in another one. A screen keyed by it alone
@@ -580,12 +580,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           // Notes typed here and not stored yet go on the copy read. It then differs from `loaded`, so it is saved.
           const { data: next, news } = typedNotes.current.onto(read);
-          // Only another tab's hunt progress changed: take it in, but don't make the screens start over.
+          // Only another tab's hunt progress changed: take it in, but don't make Data and Settings start over.
           const rekey = needsRekey(latest.current, next);
           loaded.current = read;
           // Rendered at once, as a restore is: what is queued behind the read (a change that changed nothing, made
           // on the copy this replaces) is answered 'dropped' right after it, and the screen that hears that answer
-          // must already show the copy read, or it would say it on a card that is about to go.
+          // must already show the copy read, or it would say it over a copy that is about to go.
           flushSync(() => {
             setData(next);
             tellNotes(news);

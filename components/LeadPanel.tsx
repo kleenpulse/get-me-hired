@@ -8,11 +8,12 @@ import { localDate } from '@/core/dates';
 import { shortDate } from '@/app/format';
 import { strings } from '@/app/strings';
 import { LeadCard } from './LeadCard';
+import type { ClearOffer } from './ClearOffer';
 import { IconButton } from './ui';
 
 const t = strings.lead;
 
-export function LeadPanel({ lead, onClose }: { lead: Lead; onClose: () => void }) {
+export function LeadPanel({ lead, onClose, onOffer }: { lead: Lead; onClose: () => void; onOffer: (offer: ClearOffer) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -25,7 +26,7 @@ export function LeadPanel({ lead, onClose }: { lead: Lead; onClose: () => void }
       ref={dialog}
       aria-label={`${lead.company}: ${t.details}`}
       // Only this dialog's own close. A browser's close event doesn't bubble, but React hands it up its own tree, so a
-      // dialog inside this one (the card's delete question, the offer to clear copies) would close the panel with it.
+      // dialog inside this one (the card's delete question) would close the panel with it.
       // Any dialog that holds another needs the same check.
       onClose={(event) => event.target === event.currentTarget && onClose()}
       // A click on the scrim lands on the dialog itself, outside its content.
@@ -38,7 +39,7 @@ export function LeadPanel({ lead, onClose }: { lead: Lead; onClose: () => void }
           <IconButton icon={X} label={t.close} onClick={() => dialog.current?.close()} />
         </div>
 
-        <LeadCard lead={lead} as="div" />
+        <LeadCard lead={lead} as="div" onOffer={onOffer} />
 
         <section className="rounded-card bg-card p-card">
           <h3 className="text-ink-2 type-eyebrow">{t.history}</h3>

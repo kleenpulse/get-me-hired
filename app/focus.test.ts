@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusFell, focusLost } from './focus';
+import { focusFell, focusLeft, focusLost } from './focus';
 
 describe('focusFell', () => {
   const body = { id: 'body' } as unknown as Element;
@@ -37,5 +37,20 @@ describe('focusLost', () => {
   it('is false for a control that only says it is disabled: the browser leaves the focus on it', () => {
     const said = { id: 'said', getAttribute: (name: string) => (name === 'aria-disabled' ? 'true' : null) } as unknown as Element;
     expect(focusLost(said, body)).toBe(false);
+  });
+});
+
+describe('focusLeft: a blur, and what holds the focus as it is sent', () => {
+  const button = {} as Element;
+  const body = {} as Element;
+
+  it('says yes when the focus went elsewhere on the page, or to nothing', () => {
+    expect(focusLeft(button, body)).toBe(true);
+    expect(focusLeft(button, {} as Element)).toBe(true);
+    expect(focusLeft(button, null)).toBe(true);
+  });
+
+  it('says no when the window was left: the page still holds it there', () => {
+    expect(focusLeft(button, button)).toBe(false);
   });
 });

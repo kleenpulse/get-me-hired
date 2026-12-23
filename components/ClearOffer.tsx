@@ -1,11 +1,11 @@
-// The offer to clear a linked folder's copies after "Delete a person" (FR-9.5, FRD D24). Drawn by the lead card
-// while it stays on screen, and by Today when the delete took the card off Today's list (app/card-leave.ts).
+// The offer to clear a linked folder's copies after "Delete a person" (FR-9.5, FRD D24). Held by the screen the lead
+// card is on, never by the card: the delete can take the card away, and so can another tab's save while it is open.
 //
 // The offer is made once: when it goes, the app holds the name no more and nothing can find the copies again. So it is
 // a modal dialog from its first draw, also while its code loads and when that fails: nothing else on the page can be
 // pressed meanwhile, and only the user ends it.
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { LinkedFolder } from '@/app/folder';
 import { strings } from '@/app/strings';
 import type { PersonToFind } from '@/core/person-in-files';
@@ -17,6 +17,35 @@ const c = strings.lead.clearCopies;
 export interface ClearOffer {
   person: PersonToFind;
   folder: LinkedFolder;
+}
+
+/**
+ * The offer as a screen holds it: `offer` opens it, and `dialog` is drawn by the screen. It holds the deleted person's
+ * name and addresses, only in memory, until the dialog closes, another offer replaces it or the screen is left: never
+ * stored or logged.
+ */
+export function useClearOffer(): { offer: (made: ClearOffer) => void; dialog: ReactNode } {
+  const [open, setOpen] = useState<ClearOffer | null>(null);
+  // Where the focus was when the offer came, to give it back when it closes: the card's people, or, when the card left
+  // the list, the card now in its place.
+  const from = useRef<Element | null>(null);
+  const close = () => {
+    setOpen(null);
+    const back = from.current;
+    from.current = null;
+    // A frame later: Escape closes it from its cancel event, while the dialog is still open and the page is inert.
+    requestAnimationFrame(() => {
+      if (back instanceof HTMLElement && back.isConnected && back !== document.body) back.focus();
+      else document.getElementById('main')?.focus();
+    });
+  };
+  return {
+    offer: (made) => {
+      from.current = document.activeElement;
+      setOpen(made);
+    },
+    dialog: open && <ClearOfferDialog offer={open} onClose={close} />,
+  };
 }
 
 type Loaded = typeof import('./ClearCopies') | 'loading' | 'failed';
