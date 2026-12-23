@@ -41,6 +41,10 @@ function NavItem({ item, active, bar }: { item: (typeof ITEMS)[number]; active: 
       {active && (
         <m.span
           layoutId={bar ? 'nav-pill-bar' : 'nav-pill-rail'}
+          // Measured only when another screen is chosen. The rail and the bar stay where they are while the page
+          // scrolls, so a page that gets shorter would else look like a marker that moved, and it would fly back to
+          // its item. The item's own route, never a constant: the marker slides only between two different values.
+          layoutDependency={item.route}
           aria-hidden
           className={cx('absolute inset-0 bg-inverse', bar ? 'rounded-tile' : 'rounded-pill')}
           transition={TAB_SPRING}
