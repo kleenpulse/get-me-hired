@@ -513,8 +513,6 @@ export function planFolderWrite(existing: readonly ZipFile[], data: AppData, cv:
   };
 }
 
-export type WriteProblem = ImportProblem | 'write-failed';
-
 export type WriteResult =
   | {
       ok: true;
@@ -537,7 +535,9 @@ export type WriteResult =
       /** What the folder base is now. Store it: the save is complete. */
       nextBase: FolderBase;
     }
-  | { ok: false; problem: WriteProblem; incoming: Incoming | null };
+  | { ok: false; problem: ImportProblem; incoming: Incoming | null }
+  /** Stopped at a write. `wrote` counts the user's own files written before it: at 0 none of them changed. */
+  | { ok: false; problem: 'write-failed'; incoming: Incoming | null; wrote: number };
 
 async function exists(folder: WritableFolder, name: string, kind: 'file' | 'directory'): Promise<boolean> {
   try {
@@ -761,7 +761,7 @@ export async function writeFolder(folder: WritableFolder, current: AppData, day:
       wrote += 1;
     }
   } catch {
-    return { ok: false, problem: 'write-failed', incoming };
+    return { ok: false, problem: 'write-failed', incoming, wrote };
   }
   // Only after today's backup and the whole save succeeded.
   if (backedUp) await pruneBackups(folder).catch(() => []);
