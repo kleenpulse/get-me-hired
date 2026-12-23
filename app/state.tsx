@@ -183,7 +183,7 @@ interface Actions {
    */
   /**
    * Resolves `deleted`, `gone` when that person isn't at that place any more, or `not-saved` when
-   * another tab saved first and nothing was deleted.
+   * another tab saved first or storage failed, and nothing was deleted.
    */
   /**
    * `dropReports`: the reports the dialog showed and the user ticked to delete too (FRD D24). The result says what
@@ -209,8 +209,8 @@ interface Actions {
   importBackup: (incoming: Incoming, replaceProfile: boolean, replaceBank: boolean, replaceApplications?: boolean) => Promise<ImportOutcome>;
   /**
    * Starts an application from a pasted job post (FR-12.1, FR-12.3): its row and its post are saved in one
-   * transaction (FRD D24). `not-saved` when another tab saved first, `not-read` when the applications held here
-   * couldn't be read: nothing was made.
+   * transaction (FRD D24). `not-saved` when another tab saved first or storage failed, `not-read` when the
+   * applications held here couldn't be read: nothing was made.
    *
    * With `leadKey` it is started from that lead (FR-12.10), which is never changed. `lead` says what became
    * of the tie: `tied`, `untied` (the company is no longer the lead's, or the lead has no address to tie
@@ -281,8 +281,8 @@ interface Actions {
   /**
    * Edits the fact bank by hand (FR-11.8): the change runs on the bank in the newest data, inside the
    * save, so another tab's bank is built on, and the answer is the one applied. `not-saved` when
-   * another tab saved at the same moment, `not-read` when the stored applications couldn't be read first:
-   * nothing changed.
+   * another tab saved at the same moment or storage failed, `not-read` when the stored applications couldn't be
+   * read first: nothing changed.
    */
   /**
    * Applies a bank edit to the newest bank. `reserved` holds the fact ids stored evidence names, for a new
