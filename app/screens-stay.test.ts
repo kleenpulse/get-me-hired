@@ -20,10 +20,12 @@ const part = (code: string, from: string, to: string) => {
 };
 
 describe('a screen is drawn from nothing only when the tab starts over', () => {
-  it('Today, Board, History and Settings are keyed by it, and only Data by each read', () => {
-    for (const name of ['Today', 'Board', 'History', 'Settings']) expect(app).toContain(`<${name} key={starts} />`);
-    expect(app.match(/key=\{reloads\}/g)).toHaveLength(1);
-    expect(app).toContain('<Data key={reloads} />');
+  it('five screens are keyed by it, none by each read, and on Data only the card that reads the folder link is', () => {
+    for (const name of ['Today', 'Board', 'History', 'Data', 'Settings']) expect(app).toContain(`<${name} key={starts} />`);
+    expect(app).not.toMatch(/key=\{reloads\}/);
+    const data = source('./screens/Data.tsx');
+    expect(data.match(/key=\{reloads\}/g)).toHaveLength(1);
+    expect(data).toContain('<FolderCard key={reloads} last={lastLink} />');
   });
 });
 

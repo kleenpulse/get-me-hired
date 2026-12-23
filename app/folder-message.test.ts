@@ -417,7 +417,7 @@ describe('when the message after a Save to the folder is a check-first one', () 
     expect(screen).toContain("tone: checkFirst(summary) ? 'warning' : 'info'");
     expect(screen).not.toContain('saveCheckFirst');
     // The mark that goes with the tint: every message banner on the Data screen draws it for anything but a plain message.
-    expect(screen.match(/<Banner tone=\{message\.tone\} icon=\{message\.tone === 'info' \? Check : TriangleAlert\}>/g)).toHaveLength(3);
+    expect(screen.match(/<Banner tone=\{(message|line)\.tone\} icon=\{\1\.tone === 'info' \? Check : TriangleAlert\}>/g)).toHaveLength(3);
     expect(screen).toContain("setMessage(outcome.ok ? { tone: outcome.tone, text: outcome.text } : { tone: 'failure', text: outcome.text });");
   });
 });
