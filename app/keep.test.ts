@@ -312,7 +312,7 @@ describe('the wiring (it needs a browser: these hold only where each step stands
   });
 
   it('a drafted profile’s cost is kept the same way', () => {
-    expect(part('draftProfile: async (document, signal) => {', 'readPortfolio:')).toContain('void keeps(stands)((current) => addExtraSpend(current, record));');
+    expect(part('draftProfile: async (document, signal, provider) => {', 'readPortfolio:')).toContain('void keeps(stands)((current) => addExtraSpend(current, record));');
   });
 
   it('a refusal is left out of the banner only for a copy that holds nothing else, and the last one never is', () => {

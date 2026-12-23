@@ -30,6 +30,7 @@ import { ChipField, FieldLabel, INPUT, TextField } from '@/components/fields';
 import { Banner, Button, Card, cx, IconButton, StatusPill } from '@/components/ui';
 import { mergeDraft, readCvFile } from '../cv-file';
 import { creditsLine, portfolioAddress, readNote } from '../portfolio';
+import { followed, sameProfile } from '../profile-follow';
 import { isAnswer } from '../question';
 import { downloadText } from '../download';
 import { useOnline } from '../online';
@@ -43,8 +44,6 @@ const f = t.fields;
 
 /** A profile.md is a few kilobytes. Anything this big is something else. */
 const MAX_FILE_BYTES = 1_000_000;
-
-const same = (a: ProfileData, b: ProfileData) => JSON.stringify(cleanProfile(a)) === JSON.stringify(cleanProfile(b));
 
 function Group({ id, title, caption, children }: { id: string; title: string; caption: string; children: ReactNode }) {
   return (
@@ -266,6 +265,14 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
   const lastStep = useRef<CvStep['kind']>('idle');
   const lastSource = useRef<CvSource['kind']>('file');
 
+  const provider = data.settings.provider;
+  // The provider a question names, and the one its Send goes to. When another tab removes the only key while the question
+  // is open there is none to name, so it keeps the last one, and Send says the key is missing.
+  const lastProvider = useRef(provider);
+  if (provider) lastProvider.current = provider;
+  const named = lastProvider.current;
+  const name = named ? PROVIDERS[named].name : '';
+
   // A call still running when the screen goes away is stopped, and nothing is added.
   useEffect(() => () => control.current?.abort(), []);
   // Each step unmounts the button that started it, so focus moves to the next one a keyboard
@@ -275,8 +282,6 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
   useEffect(() => {
     const from = lastStep.current;
     lastStep.current = step.kind;
-    // Each opening starts its own time, once the question is drawn.
-    askedAt.current = step.kind === 'ask' ? performance.now() : Infinity;
     if (step.kind === 'ask') question.current?.focus();
     else if (step.kind === 'working') stopButton.current?.focus();
     else if (step.kind === 'idle' && (from === 'working' || from === 'reading')) {
@@ -285,9 +290,12 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
       (back && !back.disabled ? back : title.current)?.focus();
     }
   }, [step.kind]);
+  // Each opening starts its own time, once the question is drawn. So does each provider it names: another tab can change
+  // it while the question is open, and a press made for the one before is no answer for this one.
+  useEffect(() => {
+    askedAt.current = step.kind === 'ask' ? performance.now() : Infinity;
+  }, [step.kind, named]);
 
-  const provider = data.settings.provider;
-  const name = provider ? PROVIDERS[provider].name : '';
   const hasKey = provider !== null && keyProviders.includes(provider);
   const blocked = !hasKey ? c.noKey : keyLock === 'locked' || keyLock === 'damaged' ? c.locked : !online ? c.offline : null;
   // The page part says on its own when only the Firecrawl key is missing.
@@ -338,7 +346,7 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
     const words = from === 'page' ? p : c;
     const used = creditsLine(credits);
     setStep({ kind: 'working', controller, label: from === 'page' ? p.working(name) : c.working(name) });
-    const outcome = await actions.draftProfile(document, controller.signal);
+    const outcome = await actions.draftProfile(document, controller.signal, named);
     control.current = null;
     setStep({ kind: 'idle' });
     if (outcome.kind === 'cancelled') return setNote({ tone: 'info', lines: [c.stopped, ...used] });
@@ -371,7 +379,7 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
     if (source.kind === 'file') return draft(source.document, controller, 'file', 0);
 
     setStep({ kind: 'working', controller, label: p.reading });
-    const read = await actions.readPortfolio(source.url, controller.signal);
+    const read = await actions.readPortfolio(source.url, controller.signal, named);
     if (read.kind !== 'ok') {
       control.current = null;
       setStep({ kind: 'idle' });
@@ -409,7 +417,8 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
           aria-describedby="cv-ask-body"
           className="flex flex-col gap-3 rounded-tile bg-background p-4"
         >
-          <h3 id="cv-ask-title" className="type-body-strong">
+          {/* Heard again when another tab changes the provider it names. */}
+          <h3 id="cv-ask-title" aria-live="polite" className="type-body-strong">
             {step.source.kind === 'page' ? p.askTitle(name) : c.askTitle(name)}
           </h3>
           <p id="cv-ask-body" className="max-w-[68ch] break-words type-body">
@@ -534,9 +543,20 @@ export function Profile() {
   const stored = useRef(saved);
   stored.current = saved;
 
-  // Until a save has landed, the form still holds unsaved changes: another tab's data must not start it over.
+  // Until a save has landed, the form still holds unsaved changes: another tab's profile must not replace them.
   const [saving, setSaving] = useState(false);
-  const dirty = saving || !same(draft, saved);
+  // The saved profile the form was last drawn beside. When it changes, the form takes the new one if it held the old one.
+  const [seen, setSeen] = useState(data.profile);
+  if (data.profile !== seen) {
+    setSeen(data.profile);
+    const next = followed(draft, seen ?? emptyProfile(), saved, saving);
+    if (next) {
+      setDraft(next);
+      setShowErrors(false);
+      setMessage(null);
+    }
+  }
+  const dirty = saving || !sameProfile(draft, saved);
   const missing = missingFields(cleanProfile(draft));
   const set = <K extends keyof ProfileData>(key: K) => (value: ProfileData[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -569,7 +589,7 @@ export function Profile() {
     setSaving(false);
     if (!kept) {
       // Another tab saved another profile: Save again would replace it, so the user is told that, not just to try again.
-      const theirs = !same(stored.current, saved);
+      const theirs = !sameProfile(stored.current, saved);
       return setMessage({ text: theirs ? strings.errors.draftKept : t.notSaved, tone: 'failure' });
     }
     setShowErrors(false);

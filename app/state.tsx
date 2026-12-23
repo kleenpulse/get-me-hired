@@ -149,18 +149,19 @@ interface Actions {
    */
   saveProfile: (profile: Profile) => Promise<boolean>;
   /**
-   * Drafts the profile's facts from a document's text with the hunt's provider
-   * (FR-3.1). The screen asks the user before calling it (FR-3.7). Only the call's
-   * cost is saved, toward the monthly cap: the draft goes back to the screen for
-   * review, and nothing of it is stored before "Save profile" (FR-3.2).
+   * Drafts the profile's facts from a document's text (FR-3.1). The screen asks the
+   * user before calling it (FR-3.7), and `provider` is the one its question named,
+   * whatever another tab has set since. Only the call's cost is saved, toward the
+   * monthly cap: the draft goes back to the screen for review, and nothing of it is
+   * stored before "Save profile" (FR-3.2).
    */
-  draftProfile: (document: DocumentText | PageDocument, signal: AbortSignal) => Promise<ProfileDraftOutcome>;
+  draftProfile: (document: DocumentText | PageDocument, signal: AbortSignal, provider: ProviderId | null) => Promise<ProfileDraftOutcome>;
   /**
    * Reads a page the user named as their own through Firecrawl (FR-3.1, FRD D28), only after the screen asked.
    * The cap is checked first against the largest draft a page can make, so no credit is spent on a page the cap
-   * would stop. The draft itself is `draftProfile`.
+   * would stop. The draft itself is `draftProfile`, and `provider` is the one the question named, as there.
    */
-  readPortfolio: (url: string, signal: AbortSignal) => Promise<PortfolioRead>;
+  readPortfolio: (url: string, signal: AbortSignal, provider: ProviderId | null) => Promise<PortfolioRead>;
   /** Runs the app in memory only, after the browser refused to store data. */
   continueWithoutSaving: () => void;
   /** Changes settings that save as they're made: the daily target, the display, the cap, the sources (FR-10.2, FR-10.5). */
@@ -376,6 +377,13 @@ export interface AppState {
   /** Counts the times another tab's saved data was read in. Screens use it as a key, so their forms start over. */
   reloads: number;
   /**
+   * Counts the times this tab started over because everything was deleted in another one. A screen keyed by it alone
+   * stays through every other read. A limit: when that other tab has saved past the revision this tab held before the
+   * delete is seen here, the read looks like an ordinary one (tab-sync.ts), so nothing starts over, and a call still
+   * running goes on.
+   */
+  starts: number;
+  /**
    * A hunt that stopped partway, found on open with no tab hunting (FR-4.15). `null`
    * otherwise. Settle it with actions.settleInterrupted.
    */
@@ -523,6 +531,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const channel = useRef<BroadcastChannel | null>(null);
   const [changedElsewhere, setChangedElsewhere] = useState<AppState['changedElsewhere']>(false);
   const [reloads, setReloads] = useState(0);
+  const [starts, setStarts] = useState(0);
   /** Says what became of notes typed here, when it isn't simply that they were saved. */
   const tellNotes = useCallback((news: NoteNews) => {
     if (news) setChangedElsewhere(news === 'both' ? 'both-notes' : 'dropped');
@@ -565,6 +574,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             flushSync(() => {
               startOver(read);
               setReloads((count) => count + 1);
+              setStarts((count) => count + 1);
             });
             return;
           }
@@ -581,7 +591,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             tellNotes(news);
             if (!rekey) return;
             setReloads((count) => count + 1);
-            // Profile with unsaved changes keeps them (App.tsx doesn't re-key it). Say so.
+            // Profile with unsaved changes keeps them (profile-follow.ts). Say so.
             if (unsavedScreen() === 'profile') setChangedElsewhere((current) => current || 'draft-kept');
           });
         },
@@ -1286,9 +1296,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return outcome === 'saved' || outcome === 'memory';
       },
 
-      draftProfile: async (document, signal) => {
+      draftProfile: async (document, signal, provider) => {
         if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') return { kind: 'locked' };
-        const provider = latest.current.settings.provider;
         const key = provider ? keys.current[provider] : undefined;
         if (!provider || !key) return { kind: 'no-key' };
         const today = localDate(new Date());
@@ -1315,9 +1324,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return result;
       },
 
-      readPortfolio: async (url, signal) => {
+      readPortfolio: async (url, signal, provider) => {
         if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') return { kind: 'locked' };
-        const provider = latest.current.settings.provider;
         if (!provider || !keys.current[provider]) return { kind: 'no-key' };
         const key = keys.current.firecrawl;
         if (!key) return { kind: 'no-reader' };
@@ -1847,8 +1855,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [startHunt, tabSync, takeKeys, commit, answeredFor, keeps, leaveOwed]);
 
   const state = useMemo<AppState>(
-    () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions }),
-    [ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions],
+    () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, starts, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions }),
+    [ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, starts, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions],
   );
 
   return <AppContext.Provider value={state}>{children}</AppContext.Provider>;
