@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '@/styles/global.css';
 import { App } from './App';
 import { applyDisplay, readDisplayCopy } from './display';
+import { mountHeldEnter } from './held-enter';
 import { registerServiceWorker } from './pwa';
 import { mountScrollbar } from './scrollbar';
 import { AppProvider } from './state';
@@ -18,6 +19,9 @@ registerServiceWorker();
 
 // The overlay page scrollbar. The native one is hidden in global.css.
 mountScrollbar();
+
+// A held Enter presses a button once, wherever the focus goes next.
+mountHeldEnter();
 
 createRoot(root).render(
   <StrictMode>
