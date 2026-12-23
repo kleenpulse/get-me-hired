@@ -3,9 +3,9 @@
 // behind a typed confirmation (FR-9.5).
 
 import { Ban, Check, Download, FileUp, FolderOpen, HardDrive, Save, TriangleAlert, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { writeBank, type Bank } from '@/core/bank';
-import { applyBlockList, readTypedEntry, sameEntry, type BlockEntry } from '@/core/block';
+import { readTypedEntry, sameEntry, type BlockEntry } from '@/core/block';
 import { INPUT } from '@/components/fields';
 import { Banner, Button, Card, IconButton } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
@@ -16,9 +16,11 @@ import { baseAfterRead } from '../folder-sync';
 import { saveToLinkedFolder } from '../folder-save';
 import { checkFirst, importDialogWords, importMessage, type Source } from '../folder-message';
 import { focusLost } from '../focus';
+import { applyBlocks } from '../found';
 import { isAnswer } from '../question';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
+import { stable } from '../tab-sync';
 import { strings } from '../strings';
 
 const t = strings.data;
@@ -36,10 +38,20 @@ function BlockCard() {
   const inputId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [text, setText] = useState('');
-  const [pending, setPending] = useState<{ entry: BlockEntry; removes: number } | null>(null);
-  // When its question was opened: a press too soon after that answers nothing (question.ts).
+  const [pending, setPending] = useState<BlockEntry | null>(null);
+  // Counted on the data as it is now: another tab can add or remove a lead while the question is open.
+  const removes = useMemo(() => (pending ? applyBlocks(data, [pending]).removed : 0), [data, pending]);
+  // When its question was opened, or its number changed: a press too soon after that answers nothing (question.ts).
   const openedAt = useRef(Infinity);
-  const [message, setMessage] = useState<{ tone: 'info' | 'failure'; text: string } | null>(null);
+  useEffect(() => {
+    openedAt.current = pending ? performance.now() : Infinity;
+    // Nothing is left to ask about: the leads went in another tab. What was typed stays in the field.
+    if (pending && removes === 0) dialog.current?.close();
+  }, [pending, removes]);
+  const [message, setMessage] = useState<{ tone: 'info' | 'failure'; text: string; about?: { entry: BlockEntry; listed: boolean } } | null>(null);
+  const listed = (entry: BlockEntry) => data.doNotContact.some((known) => sameEntry(known, entry));
+  // A line about an entry goes once it is no longer true: another tab changed the list, or the change wasn't saved.
+  const line = message && (!message.about || listed(message.about.entry) === message.about.listed) ? message : null;
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
 
@@ -47,30 +59,29 @@ function BlockCard() {
   // card's heading when the list is empty. Never the text field, which would open a touch keyboard over the list.
   const unblock = (entry: BlockEntry, index: number) => {
     actions.unblock(entry);
-    setMessage({ tone: 'info', text: k.unblocked(entry.value) });
+    setMessage({ tone: 'info', text: k.unblocked(entry.value), about: { entry, listed: false } });
     requestAnimationFrame(() => {
       const left = list.current?.querySelectorAll<HTMLButtonElement>('button') ?? [];
       (left[Math.min(index, left.length - 1)] ?? heading.current)?.focus();
     });
   };
 
-  const block = (entry: BlockEntry) => {
-    const removed = actions.block([entry]);
+  /** False when the number of leads it removes isn't `shown` any more: nothing was blocked. */
+  const block = (entry: BlockEntry, shown: number): boolean => {
+    if (!actions.blockIf(entry, shown)) return false;
     setText('');
-    setPending(null);
-    setMessage({ tone: 'info', text: k.done(entry.value, removed) });
+    setMessage({ tone: 'info', text: k.done(entry.value, shown), about: { entry, listed: true } });
+    return true;
   };
 
   const submit = () => {
     const read = readTypedEntry(text, today);
     if (!read.ok) return setMessage({ tone: 'failure', text: read.reason === 'shared' ? k.shared : k.invalid });
-    if (data.doNotContact.some((known) => sameEntry(known, read.entry))) return setMessage({ tone: 'failure', text: k.already });
+    if (listed(read.entry)) return setMessage({ tone: 'failure', text: k.already, about: { entry: read.entry, listed: true } });
     // A domain can remove saved leads, so it asks first and says how many (it can't be undone).
-    const removes = data.leads.filter((lead) => applyBlockList(lead, [read.entry]).kind === 'drop').length;
-    if (removes === 0) return block(read.entry);
-    setPending({ entry: read.entry, removes });
+    if (block(read.entry, 0)) return;
+    setPending(read.entry);
     dialog.current?.showModal();
-    openedAt.current = performance.now();
   };
 
   return (
@@ -108,9 +119,9 @@ function BlockCard() {
         </div>
       </form>
       <div role="status">
-        {message && (
-          <Banner tone={message.tone} icon={message.tone === 'info' ? Check : TriangleAlert}>
-            {message.text}
+        {line && (
+          <Banner tone={line.tone} icon={line.tone === 'info' ? Check : TriangleAlert}>
+            {line.text}
           </Banner>
         )}
       </div>
@@ -135,25 +146,25 @@ function BlockCard() {
       <dialog
         ref={dialog}
         aria-labelledby="block-title"
-        onClose={() => {
-          openedAt.current = Infinity;
-          setPending(null);
-        }}
+        onClose={() => setPending(null)}
         className="on-float m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
       >
-        {pending && (
+        {pending && removes > 0 && (
           <form
             className="flex flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              block(pending.entry);
-              dialog.current?.close();
+              // Refused, the question stays, with the number as it is now.
+              if (block(pending, removes)) dialog.current?.close();
             }}
           >
             <h3 id="block-title" className="type-card-title">
-              {k.confirmTitle(pending.entry.value)}
+              {k.confirmTitle(pending.value)}
             </h3>
-            <p className="type-body">{k.confirmBody(pending.removes)}</p>
+            {/* Read out when another tab changes the number. */}
+            <p aria-live="polite" className="type-body">
+              {k.confirmBody(removes)}
+            </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button onClick={() => dialog.current?.close()}>{k.cancel}</Button>
               {/* Checked at the click, not at the submit, which has its own, later time. */}
@@ -176,6 +187,23 @@ const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 
 // 'warning' (peach, check first) when bringing files in changed what the user had judged (FRD D24).
 type Message = { tone: 'info' | 'warning' | 'failure'; text: string };
+
+/** What the import question compares, with no question open. */
+const NOTHING_HELD = { profile: '', bank: '', applications: '' };
+
+/**
+ * A tick that lets the import write over something held here (`held`). When another tab changes that, it comes off for
+ * good: the user never said yes to losing the new one, and a choice that went and came back must not come back ticked.
+ */
+function useTick(held: string): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(false);
+  const [seen, setSeen] = useState(held);
+  if (seen !== held) {
+    setSeen(held);
+    setOn(false);
+  }
+  return [on, setOn];
+}
 
 /**
  * "Bring in this backup?": the same check and merge for a backup ZIP and a linked
@@ -201,15 +229,21 @@ function ImportConfirm({
   afterSaved?: (incoming: Incoming) => Promise<void>;
 }) {
   const { data, actions } = useApp();
-  const [replaceProfile, setReplaceProfile] = useState(false);
-  const [replaceBank, setReplaceBank] = useState(false);
-  const [replaceApplications, setReplaceApplications] = useState(false);
+  // Compared by value: each read of another tab's data gives new objects.
+  const held = useMemo(
+    () => (pending ? { profile: stable(data.profile), bank: stable(data.bank), applications: stable(data.applications ?? []) } : NOTHING_HELD),
+    [pending, data.profile, data.bank, data.applications],
+  );
+  const [replaceProfile, setReplaceProfile] = useTick(held.profile);
+  const [replaceBank, setReplaceBank] = useTick(held.bank);
+  const [replaceApplications, setReplaceApplications] = useTick(held.applications);
   const words = importDialogWords(from);
-  // Each file or folder read opens the question anew: a press too soon after that answers nothing (question.ts).
+  // Each file or folder read opens the question anew, and so does a change to what a tick is about: a press too soon
+  // after that answers nothing (question.ts).
   const openedAt = useRef(Infinity);
   useEffect(() => {
     openedAt.current = pending ? performance.now() : Infinity;
-  }, [pending]);
+  }, [pending, held.profile, held.bank, held.applications]);
 
   const bringIn = async () => {
     if (!pending) return;
@@ -247,37 +281,40 @@ function ImportConfirm({
           <p className="type-body">{b.contents(pending.leads.length, pending.runs.filter((run) => run.report).length, pending.profile !== null)}</p>
           <p className="max-w-[68ch] text-ink-2 type-small">{b.mergeNote}</p>
           {words.keepNote && <p className="max-w-[68ch] text-ink-2 type-small">{words.keepNote}</p>}
-          {/* Only asked when there is a profile on both sides. Keeping yours is the default. */}
-          {pending.profile && data.profile && (
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <Checkbox
-                checked={replaceProfile}
-                onChange={(event) => setReplaceProfile(event.target.checked)}
-              />
-              {words.replaceProfile}
-            </label>
-          )}
-          {/* Only asked when both sides hold a bank and they differ. Keeping yours is the default (FRD D24). */}
-          {pending.bank && data.bank && !sameBank(pending.bank, data.bank) && (
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <Checkbox
-                checked={replaceBank}
-                onChange={(event) => setReplaceBank(event.target.checked)}
-              />
-              {words.replaceBank}
-            </label>
-          )}
-          {pending.bankProblem && <p className="max-w-[68ch] type-small">{b.bankRefused[pending.bankProblem]}</p>}
-          {/* Asked only when both sides hold applications. Keeping yours is the default (FRD D24). */}
-          {(pending.applications.length > 0 || pending.postings.length > 0) && (data.applications?.length ?? 0) > 0 && (
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-              <Checkbox
-                checked={replaceApplications}
-                onChange={(event) => setReplaceApplications(event.target.checked)}
-              />
-              {words.replaceApplications}
-            </label>
-          )}
+          {/* A choice that another tab's change adds or takes away is read out. */}
+          <div aria-live="polite" className="flex flex-col gap-4 empty:hidden">
+            {/* Only asked when there is a profile on both sides. Keeping yours is the default. */}
+            {pending.profile && data.profile && (
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
+                <Checkbox
+                  checked={replaceProfile}
+                  onChange={(event) => setReplaceProfile(event.target.checked)}
+                />
+                {words.replaceProfile}
+              </label>
+            )}
+            {/* Only asked when both sides hold a bank and they differ. Keeping yours is the default (FRD D24). */}
+            {pending.bank && data.bank && !sameBank(pending.bank, data.bank) && (
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
+                <Checkbox
+                  checked={replaceBank}
+                  onChange={(event) => setReplaceBank(event.target.checked)}
+                />
+                {words.replaceBank}
+              </label>
+            )}
+            {pending.bankProblem && <p className="max-w-[68ch] type-small">{b.bankRefused[pending.bankProblem]}</p>}
+            {/* Asked only when both sides hold applications. Keeping yours is the default (FRD D24). */}
+            {(pending.applications.length > 0 || pending.postings.length > 0) && (data.applications?.length ?? 0) > 0 && (
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
+                <Checkbox
+                  checked={replaceApplications}
+                  onChange={(event) => setReplaceApplications(event.target.checked)}
+                />
+                {words.replaceApplications}
+              </label>
+            )}
+          </div>
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => ref.current?.close()}>{b.cancel}</Button>
             {/* Checked at the click, not at the submit, which has its own, later time. */}
@@ -291,17 +328,25 @@ function ImportConfirm({
   );
 }
 
+/** What the folder card showed last: the folder's name and whether the browser lets the app read it. */
+type ShownLink = { name: string; access: FolderAccess | null };
+
 /**
  * FR-9.3: link the folder the agent skill writes to, read it in, and save to it.
  * Opening and reading never change the folder; only Save writes, with the
  * guards in folder-write.ts.
  */
-function FolderCard() {
+function FolderCard({ last }: { last: RefObject<ShownLink | null> }) {
   const { data, today, actions } = useApp();
   const f = t.folder;
   const dialog = useRef<HTMLDialogElement>(null);
   const [folder, setFolder] = useState<LinkedFolder | null>(null);
   const [access, setAccess] = useState<FolderAccess | null>(null);
+  // Until the stored link is read, the card shows what it showed last, or the cards below would jump at every save in
+  // another tab. Only the drawing: `folder` is empty until then, so nothing is read or saved from a name on the screen.
+  const [looking, setLooking] = useState(true);
+  const [before] = useState(() => last.current);
+  const shown = looking ? before : folder && { name: folder.name, access };
   const [pending, setPending] = useState<Incoming | null>(null);
   // One thing at a time: a Read or a Save goes on in the folder it started in, so the link can't go meanwhile.
   // 'asking' is the browser's own question, for read access.
@@ -322,20 +367,25 @@ function FolderCard() {
   useEffect(() => {
     if (!supported) return;
     let active = true;
-    loadFolderHandle().then(
-      async (saved) => {
-        if (!active || !saved) return;
-        const handle = saved as LinkedFolder;
+    void (async () => {
+      const handle = (await loadFolderHandle().catch(() => null)) as LinkedFolder | null | undefined;
+      const next = await handle?.queryPermission({ mode: 'read' }).catch(() => 'prompt' as const);
+      if (!active) return;
+      if (handle) {
         stored.current = true;
         setFolder(handle);
-        setAccess(await handle.queryPermission({ mode: 'read' }).catch(() => 'prompt' as const));
-      },
-      () => {},
-    );
+        setAccess(next ?? 'prompt');
+      }
+      setLooking(false);
+    })();
     return () => {
       active = false;
     };
   }, [supported]);
+
+  useEffect(() => {
+    if (!looking) last.current = folder && { name: folder.name, access };
+  }, [last, looking, folder, access]);
 
   // No list of deps: with nothing asked it returns at once, and it runs once the buttons work again.
   useEffect(() => {
@@ -406,6 +456,7 @@ function FolderCard() {
   };
 
   const unlink = async () => {
+    if (!folder) return;
     // Emptied first, so the same sentence twice is still read out.
     setMessage(null);
     setBusy('unlinking');
@@ -433,18 +484,18 @@ function FolderCard() {
         <p className="max-w-[68ch] type-body">{f.unsupported}</p>
       ) : (
         <>
-          <p className="max-w-[68ch] type-body">{folder ? f.linked(folder.name) : f.body}</p>
+          <p className="max-w-[68ch] type-body">{shown ? f.linked(shown.name) : f.body}</p>
           <p className="max-w-[68ch] text-ink-2 type-small">{f.note}</p>
           <p className="max-w-[68ch] text-ink-2 type-small">{f.personCopies}</p>
           <div className="flex flex-wrap gap-2">
-            {!folder && (
+            {!shown && (
               <Button icon={FolderOpen} onClick={() => void link()}>
                 {f.link}
               </Button>
             )}
-            {folder && access === 'granted' && (
+            {shown?.access === 'granted' && (
               <>
-                <Button icon={FolderOpen} disabled={busy !== null} onClick={() => void read(folder)}>
+                <Button icon={FolderOpen} disabled={busy !== null} onClick={() => void (folder && read(folder))}>
                   {busy === 'reading' ? f.reading : f.read}
                 </Button>
                 <Button icon={Save} disabled={busy !== null} onClick={() => void save()}>
@@ -452,12 +503,12 @@ function FolderCard() {
                 </Button>
               </>
             )}
-            {folder && access !== 'granted' && (
+            {shown && shown.access !== 'granted' && (
               <Button ref={reconnectButton} icon={FolderOpen} disabled={busy !== null} onClick={() => void reconnect()}>
                 {f.reconnect}
               </Button>
             )}
-            {folder && (
+            {shown && (
               <Button ref={unlinkButton} variant="quiet" disabled={busy !== null} onClick={() => void unlink()}>
                 {f.unlink}
               </Button>
@@ -624,8 +675,9 @@ function DeleteEverything() {
 }
 
 export function Data() {
-  const { data, persistence, savingOff, actions } = useApp();
+  const { data, persistence, savingOff, reloads, actions } = useApp();
   const browser = browserName(navigator.userAgent);
+  const lastLink = useRef<ShownLink | null>(null);
 
   return (
     <div className="flex flex-col gap-gutter">
@@ -653,7 +705,9 @@ export function Data() {
         </Card>
 
         <div className="flex flex-col gap-gutter">
-          <FolderCard />
+          {/* It reads the stored link once, as it is drawn. Another tab can unlink the folder, or link another one, so it
+              starts over at each read: Read and Save must work on the folder that is linked now. */}
+          <FolderCard key={reloads} last={lastLink} />
           <BackupCard />
           <BlockCard />
           <Card className="flex flex-col gap-3">

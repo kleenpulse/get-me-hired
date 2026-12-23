@@ -176,9 +176,11 @@ interface Actions {
   /**
    * Adds entries to the do-not-contact list (FR-5.7) and applies them to saved
    * leads at once: leads on a blocked domain are removed, and blocked people and
-   * addresses taken off. Returns how many leads were removed.
+   * addresses taken off.
    */
-  block: (entries: BlockEntry[]) => number;
+  block: (entries: BlockEntry[]) => void;
+  /** Blocks one entry, only while that removes `removes` saved leads: the number the user saw. Else false, and nothing changed. */
+  blockIf: (entry: BlockEntry, removes: number) => boolean;
   unblock: (entry: BlockEntry) => void;
   /**
    * Deletes one person's name and contacts everywhere the app stores them, and
@@ -374,7 +376,7 @@ export interface AppState {
    * `damaged`, the stored keys can't be read, and can only be removed.
    */
   keyLock: KeyLock;
-  /** Counts the times another tab's saved data was read in. Data uses it as a key, so its cards start over. */
+  /** Counts the times another tab's saved data was read in. Data's card for the linked folder uses it as a key, so it reads the link again. */
   reloads: number;
   /**
    * Counts the times this tab started over because everything was deleted in another one. A screen keyed by it alone
@@ -580,7 +582,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           // Notes typed here and not stored yet go on the copy read. It then differs from `loaded`, so it is saved.
           const { data: next, news } = typedNotes.current.onto(read);
-          // Only another tab's hunt progress changed: take it in, but don't make Data start over.
+          // Only another tab's hunt progress changed: take it in, but don't make the linked folder's card start over.
           const rekey = needsRekey(latest.current, next);
           loaded.current = read;
           // Rendered at once, as a restore is: what is queued behind the read (a change that changed nothing, made
@@ -1367,10 +1369,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
 
       // A functional update, so a change already queued (a hunt finishing, a lead marked
-      // emailed) is never overwritten. The count for the message comes from the same helper.
-      block: (entries) => {
-        setData((current) => applyBlocks(current, entries).data);
-        return applyBlocks(latest.current, entries).removed;
+      // emailed) is never overwritten.
+      block: (entries) => setData((current) => applyBlocks(current, entries).data),
+      blockIf: (entry, removes) => {
+        let done = false;
+        // Counted inside the change, which flushSync runs before it returns.
+        flushSync(() =>
+          setData((current) => {
+            const made = applyBlocks(current, [entry]);
+            done = made.removed === removes;
+            return done ? made.data : current;
+          }),
+        );
+        return done;
       },
 
       deletePerson: async (key, personIndex, name, block, dropReports = []) => {
