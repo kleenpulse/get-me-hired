@@ -61,7 +61,7 @@ import { readerProblemLines } from './run-report';
 import { browserLocks, HUNT_LOCK, withHuntLock } from './hunt-lock';
 import { settleInterrupted } from './interrupted';
 import { unsavedScreen } from './router';
-import { withApplicationNotes, withNotes } from './notes-saver';
+import { onlyNotesChanged, owedNotes, type NoteHome, type NoteNews } from './owed-notes';
 import { useOnline } from './online';
 import { guardedSave, settled, type GuardedSettings, type SaveCheck } from './settled';
 import { NO_FILTER, type BoardFilter } from './board-filter';
@@ -127,20 +127,23 @@ interface Actions {
    * (FR-6.12). Returns what Undo needs, or null when nothing moved.
    */
   setStatus: (key: string, status: LeadStatus, options?: SetStatusOptions) => MoveRecord | null;
-  /** Saves the user's notes on a lead (FR-6.7), cleaned and capped. They never go into a hunt. */
-  setNotes: (key: string, notes: string) => void;
+  /**
+   * Saves the notes the user typed over `from` on a lead (FR-6.7), cleaned and capped. They never go into a hunt.
+   * Gives what the note now holds: both texts, when another tab changed it meanwhile (owed-notes.ts).
+   */
+  setNotes: (key: string, notes: string, from: string) => string;
   /**
    * The same, written to storage at once (flushSync, then the write), for a page being
    * hidden or closed. Only from a DOM event, never from React's render or a cleanup.
    */
-  saveNotesNow: (key: string, notes: string) => void;
+  saveNotesNow: (key: string, notes: string, from: string) => string;
   /**
    * Saves the user's notes on an application (FR-19.7), found by folder, cleaned and capped. Nothing is saved
    * for a folder that can't hold notes (notesFolders). They never go to a model.
    */
-  setApplicationNotes: (folder: string, notes: string) => void;
+  setApplicationNotes: (folder: string, notes: string, from: string) => string;
   /** The same, written to storage at once, for a page being hidden or closed. Only from a DOM event. */
-  saveApplicationNotesNow: (folder: string, notes: string) => void;
+  saveApplicationNotesNow: (folder: string, notes: string, from: string) => string;
   /** Undoes a move within its 10 seconds (FR-6.13). False when the lead changed since, so it can't. */
   undoStatus: (move: MoveRecord) => boolean;
   /** Saves the profile, cleaned first, so what is saved is what `profile.md` can carry. */
@@ -357,9 +360,10 @@ export interface AppState {
   /**
    * Set when another tab's data was read in and something here gave way to it:
    * `dropped`, a save here was refused; `draft-kept`, unsaved form changes here were kept;
-   * `keys-locked`, another tab changed the key passphrase, so the keys here were locked.
+   * `keys-locked`, another tab changed the key passphrase, so the keys here were locked;
+   * `both-notes`, another tab changed a note typed over here, and it now holds both (owed-notes.ts).
    */
-  changedElsewhere: false | 'dropped' | 'draft-kept' | 'keys-locked';
+  changedElsewhere: false | 'dropped' | 'draft-kept' | 'keys-locked' | 'both-notes';
   /**
    * The key passphrase (FR-10.4): `none`, keys are stored plain; `locked`, they're
    * encrypted and this tab hasn't been given the passphrase; `unlocked`, it has;
@@ -498,6 +502,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const loaded = useRef<AppData | null>(null);
   // The copies a commit writes itself, with its records: the save effect leaves them to it (commit-ledger.ts).
   const committed = useRef(commitLedger<AppData>());
+  // Notes typed here that no write has stored yet, put back when a refused save shows another copy (owed-notes.ts).
+  const typedNotes = useRef(owedNotes());
+  // The copies that differ by notes alone from the one handed to a write before them.
+  const noteCopies = useRef(new WeakSet<AppData>());
+  // True while this tab's last write failed, for the `dropped` event: TabSync has reset its own by then.
+  const lastWriteFailed = useRef(false);
   // The newest data, for code that runs outside a render (a hunt finishing).
   const latest = useRef(data);
   latest.current = data;
@@ -505,6 +515,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const channel = useRef<BroadcastChannel | null>(null);
   const [changedElsewhere, setChangedElsewhere] = useState<AppState['changedElsewhere']>(false);
   const [reloads, setReloads] = useState(0);
+  /** Says what became of notes typed here, when it isn't simply that they were saved. */
+  const tellNotes = useCallback((news: NoteNews) => {
+    if (news) setChangedElsewhere(news === 'both' ? 'both-notes' : 'dropped');
+  }, []);
   const [boardFilter, setBoardFilter] = useState<BoardFilter>(NO_FILTER);
   const [applicationsView, setApplicationsView] = useState<ApplicationsView>('list');
   const online = useOnline();
@@ -519,22 +533,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
     sync.current = new TabSync(
       { load: loadData, save: saveData, saveRecords: saveRecordEdits },
       {
-        replace: (next) => {
+        replace: (read) => {
+          // Notes typed here and not stored yet go on the copy read. It then differs from `loaded`, so it is saved.
+          const { data: next, news } = typedNotes.current.onto(read);
           // Only another tab's hunt progress changed: take it in, but don't make the screens start over.
           const rekey = needsRekey(latest.current, next);
-          loaded.current = next;
+          loaded.current = read;
           // Rendered at once, as a restore is: what is queued behind the read (a change that changed nothing, made
           // on the copy this replaces) is answered 'dropped' right after it, and the screen that hears that answer
           // must already show the copy read, or it would say it on a card that is about to go.
           flushSync(() => {
             setData(next);
+            tellNotes(news);
             if (!rekey) return;
             setReloads((count) => count + 1);
             // Profile with unsaved changes keeps them (App.tsx doesn't re-key it). Say so.
             if (unsavedScreen() === 'profile') setChangedElsewhere((current) => current || 'draft-kept');
           });
         },
-        dropped: () => setChangedElsewhere('dropped'),
+        // A copy that only held notes lost nothing: they were put back. After a failed write it may have held more.
+        dropped: (copy) => {
+          if (!noteCopies.current.has(copy) || lastWriteFailed.current) setChangedElsewhere('dropped');
+        },
         // Another tab saved data in a newer format (FRD D24). This tab can't save any more, so a hunt
         // running here stops before it spends more than it could record, and the app asks for a reload.
         newer: () => {
@@ -545,7 +565,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // the copy it replaces; not re-keyed, so the caller's "not saved" sentence and typed words stay.
         restore: (next) => {
           loaded.current = next;
-          flushSync(() => setData(next));
+          flushSync(() => setData(typedNotes.current.again(next)));
         },
       },
     );
@@ -599,9 +619,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   /** What a write's outcome means here: the banner, and the other tabs told of a save. */
   const wrote = useCallback((outcome: WriteOutcome) => {
     if (outcome === 'saved') {
+      lastWriteFailed.current = false;
       setSaveFailed(false);
       channel.current?.postMessage('saved');
-    } else if (outcome === 'failed') setSaveFailed(true);
+    } else if (outcome === 'failed') {
+      lastWriteFailed.current = true;
+      setSaveFailed(true);
+    }
   }, []);
 
   /**
@@ -614,6 +638,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const outcome = await tabSync.write(next, records, takeBack);
       wrote(outcome);
       if (outcome === 'saved' && records) channel.current?.postMessage('records');
+      if (outcome === 'saved') typedNotes.current.stored(next);
       return outcome;
     },
     [tabSync, wrote],
@@ -627,10 +652,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (next: AppData): Promise<WriteOutcome> => {
       const settled = await tabSync.settle(next);
       if (settled.wrote) wrote(settled.outcome);
+      if (settled.wrote && settled.outcome === 'saved') typedNotes.current.stored(next);
       return settled.outcome;
     },
     [tabSync, wrote],
   );
+
+  /**
+   * A copy goes to a write: it is what the next one is compared with. `carriesMore`: the write holds records, or its
+   * caller says itself when it wasn't saved, so it is never taken for typed notes alone.
+   */
+  const handOver = useCallback((next: AppData, carriesMore: boolean) => {
+    if (!carriesMore && onlyNotesChanged(loaded.current, next)) noteCopies.current.add(next);
+    loaded.current = next;
+  }, []);
 
   /** The first real save asks the browser to keep the data (AC-9.1), once. */
   const persistOnce = useCallback(() => {
@@ -677,10 +712,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // the commit's flushSync, before the commit writes, so it must not write that copy too.
   useEffect(() => {
     if (!ready || loadFailed || savingOff || data === loaded.current || committed.current.made(data)) return;
-    loaded.current = data;
+    handOver(data, false);
     void write(data);
     persistOnce();
-  }, [data, ready, loadFailed, savingOff, write, persistOnce]);
+  }, [data, ready, loadFailed, savingOff, handOver, write, persistOnce]);
 
   // Other tabs: read the data again when one of them saves, and when this tab is shown
   // again, in case a message was missed. Changes save as they're made, so there's no
@@ -805,12 +840,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // `unstored`: no write was handed the copy the change was made on (read before `loaded` moves on).
       const takeBack = takingBack ? { to: before, unstored: loaded.current !== before } : undefined;
       // Written here, with its records, so the lock is held until it lands. The save effect left this copy alone.
-      loaded.current = made;
+      handOver(made, Boolean(recordChange) || takingBack);
       const writing = write(made, recordChange, takeBack);
       persistOnce();
       return writing;
     },
-    [write, settleWrite, persistOnce],
+    [handOver, write, settleWrite, persistOnce],
   );
 
   /** One hunt, from loading the runner to saving what it found. Resolves once its run is written. */
@@ -1062,6 +1097,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return replaceLead(current, key, (lead) => change(lead, moment));
       });
 
+    /** Notes typed over `from`, saved through `apply`. What they meet, and what is said, is worked out once, here. */
+    const typeNotes = (home: NoteHome, notes: string, from: string, apply: (change: (current: AppData) => AppData) => void) => {
+      const typed = typedNotes.current.typed(latest.current, home, notes, from);
+      apply(typed.change);
+      tellNotes(typed.news);
+      return typed.notes;
+    };
+    const commitNotes = (change: (current: AppData) => AppData) => void commit(change);
+
     /** Stores the keys: sealed with the passphrase when one is set, else plain. Never while locked. */
     const storeKeys = async (next: StoredKeys) => {
       if (keyLockRef.current === 'locked' || keyLockRef.current === 'damaged') throw new Error('Unlock the keys first');
@@ -1105,11 +1149,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       markEmailed: (key, personIndex) =>
         update(key, (lead, moment) => markEmailed(lead, personIndex, localDate(moment), moment)),
       unmarkEmailed: (key, personIndex) => update(key, (lead, moment) => unmarkEmailed(lead, personIndex, moment)),
-      // A functional update on the data as it is now, so notes typed while another tab's data was read in land on it.
-      setNotes: (key, notes) => setData((current) => withNotes(current, key, notes)),
-      saveNotesNow: (key, notes) => void commit((current) => withNotes(current, key, notes)),
-      setApplicationNotes: (folder, notes) => setData((current) => withApplicationNotes(current, folder, notes)),
-      saveApplicationNotesNow: (folder, notes) => void commit((current) => withApplicationNotes(current, folder, notes)),
+      setNotes: (key, notes, from) => typeNotes({ kind: 'lead', key }, notes, from, setData),
+      saveNotesNow: (key, notes, from) => typeNotes({ kind: 'lead', key }, notes, from, commitNotes),
+      setApplicationNotes: (folder, notes, from) => typeNotes({ kind: 'application', folder }, notes, from, setData),
+      saveApplicationNotesNow: (folder, notes, from) => typeNotes({ kind: 'application', folder }, notes, from, commitNotes),
       markFollowupSent: (key, personIndex) =>
         update(key, (lead, moment) => markFollowupSent(lead, personIndex, localDate(moment))),
       setStatus: (key, status, options) => {
@@ -1687,6 +1730,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           channel.current?.postMessage('saved');
         }
         const fresh = tabSync.stamp(emptyData());
+        typedNotes.current.clear();
         // With saving off, the posts, briefs and CV versions held in memory go too.
         memoryRecords.current.clear();
         // The theme and text size copy goes too: Delete everything wipes all app data (FR-9.5).

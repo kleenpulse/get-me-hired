@@ -52,6 +52,23 @@ describe('saving notes as you type (FR-6.7)', () => {
     expect(saved).toEqual([]);
   });
 
+  it('says what each save was typed over: the text last saved, or given from elsewhere', () => {
+    const saved: string[][] = [];
+    const saver = createNotesSaver((notes, from) => saved.push([notes, from]), 'old', timers);
+    saver.change('new');
+    saver.flush();
+    saver.change('newer');
+    saver.flushNow();
+    saver.saved('from another tab');
+    saver.change('newest');
+    saver.dispose();
+    expect(saved).toEqual([
+      ['new', 'old'],
+      ['newer', 'new'],
+      ['newest', 'from another tab'],
+    ]);
+  });
+
   it('takes a change made elsewhere as the new saved text', () => {
     const saved: string[] = [];
     const saver = createNotesSaver((notes) => saved.push(notes), 'mine', timers);

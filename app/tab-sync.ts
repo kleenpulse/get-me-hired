@@ -32,8 +32,8 @@ export type RecordOutcome = 'saved' | 'stale' | 'newer' | 'failed';
 export interface SyncEvents {
   /** Another tab's data was read in: show it. */
   replace: (data: AppData) => void;
-  /** A change made here wasn't saved, because another tab saved first. */
-  dropped: () => void;
+  /** A copy made here wasn't saved, because another tab saved first. */
+  dropped: (copy: AppData) => void;
   /** Another tab saved data in a newer format: this tab must be reloaded. Fired once. */
   newer: () => void;
   /**
@@ -79,7 +79,7 @@ function stable(value: unknown): string {
  * screen reads and which this tab's copy lacks after its own save.
  */
 export function needsRekey(before: AppData, after: AppData): boolean {
-  const shown = ({ huntInProgress: _hunt, revision: _revision, tabGeneration: _generation, cvFolders: _cv, ...rest }: AppData) => rest;
+  const shown = ({ huntInProgress: _hunt, revision: _revision, tabGeneration: _generation, tabNotes: _notes, cvFolders: _cv, ...rest }: AppData) => rest;
   return stable(shown(before)) !== stable(shown(after));
 }
 
@@ -185,14 +185,14 @@ export class TabSync {
     if (generation !== this.generation) {
       // A take-back already took this copy's change off the screen, and its caller said so.
       if (this.takenBack.has(generation)) return 'dropped';
-      this.events.dropped();
+      this.events.dropped(data);
       // Built before a read the screen may not show yet: what was rendered since was built on this change too (React
       // runs it again on the newer data), so it goes, and the screen shows the copy last read. That copy is what
       // storage holds, so no write is owed for it (`unstored` was about the old copy).
       back(this.lastShown ?? this.stamp(emptyData()), failedBefore);
       return 'dropped';
     }
-    const { tabGeneration: _, ...stored } = data;
+    const { tabGeneration: _generation, tabNotes: _notes, ...stored } = data;
     try {
       this.revision = await this.storage.save(stored, this.revision, change);
       this.failed = false;
@@ -215,7 +215,7 @@ export class TabSync {
       }
       // A read that replaced nothing: storage is at this tab's revision, but refused the records (a record moved).
       if (this.generation === before) back();
-      this.events.dropped();
+      this.events.dropped(data);
       return 'dropped';
     }
   }

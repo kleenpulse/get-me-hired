@@ -6,7 +6,7 @@ import { Banknote, Briefcase, Check, Clock, Copy, Info, Mail, MapPin, ThumbsUp }
 import { useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { personEntry } from '@/core/block';
-import { cleanNotes, emailedCount, NOTES_MAX, type Contact, type Lead, type Person, type Signal } from '@/core/lead';
+import { emailedCount, NOTES_MAX, type Contact, type Lead, type Person, type Signal } from '@/core/lead';
 import { nextStepFor } from '@/core/lifecycle';
 import { PROVIDERS } from '@/core/providers';
 import { newGroupOf, type TodayReason } from '@/core/ranking';
@@ -17,11 +17,11 @@ import { linkedFolder } from '@/app/linked-folder';
 import { isAnswer } from '@/app/question';
 import { isScrubbed } from '@/app/retention';
 import type { PersonToFind } from '@/core/person-in-files';
-import { createNotesSaver, type NotesSaver } from '@/app/notes-saver';
 import { askConfirm } from '@/app/confirm';
 import { deleteStays } from '@/app/delete-dialog';
 import { useApp } from '@/app/state';
 import { strings } from '@/app/strings';
+import { useNotes } from '@/app/use-notes';
 import { ContactLabelPill, LeadTile, TierChip } from './lead-parts';
 import { Banner, Button, Card, cx, IconButton, Reason, StatPill, Tag, UnverifiedTag } from './ui';
 import { Checkbox } from './Checkbox';
@@ -388,53 +388,12 @@ function SectionLabel({ children, aside }: { children: React.ReactNode; aside?: 
 function NotesBlock({ lead }: { lead: Lead }) {
   const { actions } = useApp();
   const id = useId();
-  const [text, setText] = useState(lead.notes);
-  const [saved, setSaved] = useState(false);
-  // What this box last saved, so a change made elsewhere (an import) shows here, and its own
-  // save never rewrites the box while you type (a trailing space would vanish).
-  const lastSaved = useRef(lead.notes);
-  const mounted = useRef(true);
   const key = lead.key;
-  // Saves as you type, after a pause, and when the box, the page or the card goes away
-  // (notes-saver.ts). Only a real change is saved.
-  const saver = useRef<NotesSaver | null>(null);
-  if (!saver.current) {
-    saver.current = createNotesSaver(
-      (notes) => {
-        lastSaved.current = notes;
-        actions.setNotes(key, notes);
-        if (mounted.current) setSaved(true);
-      },
-      lead.notes,
-      { set: (run, ms) => window.setTimeout(run, ms), clear: (timer) => window.clearTimeout(timer) },
-      // The page is going away: write at once, there may be no render left to save in.
-      (notes) => {
-        lastSaved.current = notes;
-        actions.saveNotesNow(key, notes);
-      },
-    );
-  }
-
-  useEffect(() => {
-    if (lead.notes === lastSaved.current) return;
-    lastSaved.current = lead.notes;
-    saver.current?.saved(lead.notes);
-    setText(lead.notes);
-  }, [lead.notes]);
-
-  useEffect(() => {
-    mounted.current = true;
-    const onHide = () => saver.current?.flushNow();
-    window.addEventListener('pagehide', onHide);
-    return () => {
-      mounted.current = false;
-      window.removeEventListener('pagehide', onHide);
-      saver.current?.dispose();
-    };
-  }, []);
-
-  const dirty = cleanNotes(text) !== lead.notes;
-  const save = () => saver.current?.flush();
+  const box = useNotes(
+    lead.notes,
+    (notes, from) => actions.setNotes(key, notes, from),
+    (notes, from) => actions.saveNotesNow(key, notes, from),
+  );
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -446,23 +405,19 @@ function NotesBlock({ lead }: { lead: Lead }) {
         name="notes"
         rows={3}
         maxLength={NOTES_MAX}
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          saver.current?.change(event.target.value);
-          setSaved(false);
-        }}
-        onBlur={save}
+        value={box.text}
+        onChange={(event) => box.change(event.target.value)}
+        onBlur={box.save}
         aria-describedby={`${id}-help`}
         className="min-h-24 w-full resize-y rounded-tile bg-card-nested px-4 py-3 text-foreground placeholder:text-ink-3 type-body"
       />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
-          {t.notesHelp} {t.notesLeft(NOTES_MAX - text.length)}
+          {t.notesHelp} {t.notesLeft(NOTES_MAX - box.text.length)}
         </p>
-        {dirty && <Button onClick={save}>{t.saveNotes}</Button>}
+        {box.dirty && <Button onClick={box.save}>{t.saveNotes}</Button>}
         <span role="status" className="text-ink-2 type-small">
-          {saved && !dirty ? t.notesSaved : ''}
+          {box.saved && !box.dirty ? t.notesSaved : ''}
         </span>
       </div>
     </div>

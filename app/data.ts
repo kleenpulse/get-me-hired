@@ -224,6 +224,11 @@ export interface AppData {
    * can't be written over it.
    */
   tabGeneration?: number;
+  /**
+   * In this tab's memory only, never saved: for each note typed here, the number of the last edit this copy was made
+   * with or after (owed-notes.ts). A change spreads the copy it is made on, so the numbers go with it.
+   */
+  tabNotes?: Record<string, number>;
 }
 
 /** An application row as kept, with what the import found odd about it. */
