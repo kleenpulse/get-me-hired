@@ -24,7 +24,10 @@ export function LeadPanel({ lead, onClose }: { lead: Lead; onClose: () => void }
     <dialog
       ref={dialog}
       aria-label={`${lead.company}: ${t.details}`}
-      onClose={onClose}
+      // Only this dialog's own close. A browser's close event doesn't bubble, but React hands it up its own tree, so a
+      // dialog inside this one (the card's delete question, the offer to clear copies) would close the panel with it.
+      // Any dialog that holds another needs the same check.
+      onClose={(event) => event.target === event.currentTarget && onClose()}
       // A click on the scrim lands on the dialog itself, outside its content.
       onClick={(event) => event.target === dialog.current && dialog.current?.close()}
       className="on-float m-0 ml-auto h-dvh max-h-none w-full max-w-[480px] animate-panel-in overflow-y-auto p-0"
