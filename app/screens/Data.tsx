@@ -16,6 +16,7 @@ import { baseAfterRead } from '../folder-sync';
 import { saveToLinkedFolder } from '../folder-save';
 import { checkFirst, importDialogWords, importMessage, type Source } from '../folder-message';
 import { focusLost } from '../focus';
+import { isAnswer } from '../question';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -36,6 +37,8 @@ function BlockCard() {
   const dialog = useRef<HTMLDialogElement>(null);
   const [text, setText] = useState('');
   const [pending, setPending] = useState<{ entry: BlockEntry; removes: number } | null>(null);
+  // When its question was opened: a press too soon after that answers nothing (question.ts).
+  const openedAt = useRef(Infinity);
   const [message, setMessage] = useState<{ tone: 'info' | 'failure'; text: string } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -67,6 +70,7 @@ function BlockCard() {
     if (removes === 0) return block(read.entry);
     setPending({ entry: read.entry, removes });
     dialog.current?.showModal();
+    openedAt.current = performance.now();
   };
 
   return (
@@ -131,7 +135,10 @@ function BlockCard() {
       <dialog
         ref={dialog}
         aria-labelledby="block-title"
-        onClose={() => setPending(null)}
+        onClose={() => {
+          openedAt.current = Infinity;
+          setPending(null);
+        }}
         className="on-float m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
       >
         {pending && (
@@ -149,7 +156,8 @@ function BlockCard() {
             <p className="type-body">{k.confirmBody(pending.removes)}</p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button onClick={() => dialog.current?.close()}>{k.cancel}</Button>
-              <Button type="submit" variant="destructive">
+              {/* Checked at the click, not at the submit, which has its own, later time. */}
+              <Button type="submit" variant="destructive" onClick={(event) => !isAnswer(openedAt.current, event.timeStamp) && event.preventDefault()}>
                 {k.confirm}
               </Button>
             </div>
@@ -197,6 +205,11 @@ function ImportConfirm({
   const [replaceBank, setReplaceBank] = useState(false);
   const [replaceApplications, setReplaceApplications] = useState(false);
   const words = importDialogWords(from);
+  // Each file or folder read opens the question anew: a press too soon after that answers nothing (question.ts).
+  const openedAt = useRef(Infinity);
+  useEffect(() => {
+    openedAt.current = pending ? performance.now() : Infinity;
+  }, [pending]);
 
   const bringIn = async () => {
     if (!pending) return;
@@ -267,7 +280,8 @@ function ImportConfirm({
           )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => ref.current?.close()}>{b.cancel}</Button>
-            <Button type="submit" variant="primary">
+            {/* Checked at the click, not at the submit, which has its own, later time. */}
+            <Button type="submit" variant="primary" onClick={(event) => !isAnswer(openedAt.current, event.timeStamp) && event.preventDefault()}>
               {b.confirm}
             </Button>
           </div>

@@ -14,6 +14,7 @@ import { ageText, freshness, roleText, roundAgeText, shortDate, whyLine } from '
 import { nameIsCompany, reportsStillNaming, type ShownReport } from '@/app/erase';
 import type { LinkedFolder } from '@/app/folder';
 import { linkedFolder } from '@/app/linked-folder';
+import { isAnswer } from '@/app/question';
 import { isScrubbed } from '@/app/retention';
 import type { PersonToFind } from '@/core/person-in-files';
 import { createNotesSaver, type NotesSaver } from '@/app/notes-saver';
@@ -152,6 +153,11 @@ function PersonBlock({
   const { actions, data, today } = useApp();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  // When the delete dialog was opened: a press too soon after that answers nothing (question.ts).
+  const openedAt = useRef(Infinity);
+  const answer = (event: { timeStamp: number }, act: () => void) => {
+    if (isAnswer(openedAt.current, event.timeStamp)) act();
+  };
   const titleId = useId();
   const d = t.deleteDialog;
   const emails = person.contacts.filter((contact) => contact.method === 'email');
@@ -283,6 +289,7 @@ function PersonBlock({
             setNaming(reportsStillNaming(data, lead.key, index, person.name));
             setDropNaming(false);
             dialog.current?.showModal();
+            openedAt.current = performance.now();
             // The safe choice gets focus, not the first button (Delete).
             cancel.current?.focus();
             const looking = linkedFolder();
@@ -305,6 +312,9 @@ function PersonBlock({
       <dialog
         ref={dialog}
         aria-labelledby={titleId}
+        onClose={() => {
+          openedAt.current = Infinity;
+        }}
         className="on-float m-auto w-[min(480px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
       >
         <div className="flex flex-col gap-4">
@@ -342,11 +352,11 @@ function PersonBlock({
           )}
           {/* Three choices don't fit on one line, so they stack. Focus starts on Cancel. */}
           <div className="flex flex-col gap-2">
-            <Button variant="destructive" onClick={() => remove(false)} className="w-full justify-center">
+            <Button variant="destructive" onClick={(event) => answer(event, () => void remove(false))} className="w-full justify-center">
               {d.deleteOnly}
             </Button>
             {blockThem && (
-              <Button onClick={() => remove(true)} className="w-full justify-center">
+              <Button onClick={(event) => answer(event, () => void remove(true))} className="w-full justify-center">
                 {d.deleteAndBlock}
               </Button>
             )}
