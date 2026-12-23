@@ -2,10 +2,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClearOfferDialog, type ClearOffer } from '@/components/ClearOffer';
-import { canLinkFolder, linkedFolder } from './linked-folder';
+import type { LinkedFolder } from './folder';
+import { canLinkFolder, linkedFolder, linkNow } from './linked-folder';
 
-const load = vi.hoisted(() => ({ handle: async (): Promise<unknown> => null }));
-vi.mock('./storage', () => ({ loadFolderHandle: () => load.handle() }));
+const load = vi.hoisted(() => ({ handle: async (): Promise<unknown> => null, link: async (): Promise<unknown> => null }));
+vi.mock('./storage', () => ({ loadFolderHandle: () => load.handle(), loadLink: () => load.link() }));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the linked folder, asked for by the delete dialog', () => {
@@ -36,6 +37,49 @@ describe('the linked folder, asked for by the delete dialog', () => {
     browser(true);
     load.handle = () => Promise.reject(new Error('The read failed'));
     await expect(linkedFolder()).rejects.toThrow('The read failed');
+  });
+});
+
+describe('whether a folder is the linked one still, asked at a press', () => {
+  const BASE = { bank: 'hash' };
+  const compared = vi.fn();
+  /** A folder drawn on the card. Two handles for one folder are two objects: only the browser can tell. */
+  const shown = (name: string, isSameEntry = async (other: { name: string }) => (compared(), other.name === name)) => ({ name, isSameEntry }) as unknown as LinkedFolder;
+  const stored = (handle: unknown, id: string | null) => {
+    compared.mockClear();
+    load.link = async () => ({ handle, id, base: BASE });
+  };
+
+  it('the same link is the same folder, with no need to compare the two', async () => {
+    stored({ name: 'jobs' }, 'one');
+    expect(await linkNow(shown('jobs'), 'one')).toEqual({ is: 'same', id: 'one', base: BASE });
+    expect(compared).not.toHaveBeenCalled();
+  });
+
+  it('another link to the same folder is the same, with that link’s id and settled copies', async () => {
+    for (const [now, before] of [['two', 'one'], ['two', null], [null, 'one'], [null, null]] as const) {
+      stored({ name: 'jobs' }, now);
+      expect(await linkNow(shown('jobs'), before)).toEqual({ is: 'same', id: now, base: BASE });
+      expect(compared).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('another folder, none, and one the browser can’t compare are a change', async () => {
+    stored({ name: 'other' }, 'two');
+    expect(await linkNow(shown('jobs'), 'one')).toEqual({ is: 'changed' });
+    expect(await linkNow(shown('jobs', () => Promise.reject(new Error('no'))), 'one')).toEqual({ is: 'changed' });
+    // Two links with no id are never taken for one by that alone.
+    stored({ name: 'other' }, null);
+    expect(await linkNow(shown('jobs'), null)).toEqual({ is: 'changed' });
+    for (const id of ['one', null]) {
+      stored(undefined, id);
+      expect(await linkNow(shown('jobs'), id)).toEqual({ is: 'changed' });
+    }
+  });
+
+  it('a link that can’t be read is neither', async () => {
+    load.link = () => Promise.reject(new Error('The read failed'));
+    expect(await linkNow(shown('jobs'), 'one')).toEqual({ is: 'unread' });
   });
 });
 

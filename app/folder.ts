@@ -42,6 +42,8 @@ export type FolderMode = 'read' | 'readwrite';
 export interface LinkedFolder extends FolderHandle {
   queryPermission(options: { mode: FolderMode }): Promise<FolderAccess>;
   requestPermission(options: { mode: FolderMode }): Promise<FolderAccess>;
+  /** Whether another handle is for the same folder. */
+  isSameEntry(other: LinkedFolder): Promise<boolean>;
 }
 
 export const TOP_FILES = ['profile.md', 'leads.csv', 'get-me-hired.json'] as const;

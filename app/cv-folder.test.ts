@@ -17,7 +17,7 @@ import { folderSaveMessage, folderSaveWithMerge, importDialogWords, importMessag
 import { saveToLinkedFolder } from './folder-save';
 import { baseAfterRead, emptyBase, sha256, type FolderBase } from './folder-sync';
 import { planFolderWrite, writeFolder, type WritableFolder } from './folder-write';
-import { clearData, isFolderBase, loadApplicationRecords, loadData, loadFolderBase, loadSavedState, recordKey, saveData, saveFolderBase, saveRecordEdits, type ApplicationRecord } from './storage';
+import { clearData, isFolderBase, loadApplicationRecords, loadData, loadLink, loadSavedState, recordKey, saveData, saveFolderBase, saveRecordEdits, type ApplicationRecord } from './storage';
 import { strings } from './strings';
 import { TabSync } from './tab-sync';
 
@@ -231,7 +231,7 @@ describe('what a Read settles (baseAfterRead)', () => {
     expect(isFolderBase(old)).toBe(true);
     expect(isFolderBase({ ...old, cvs: { [ACME]: 1 } })).toBe(false);
     setUp({ 'folder-sync': old });
-    expect(await loadFolderBase()).toEqual({ ...old, cvs: {} });
+    expect((await loadLink()).base).toEqual({ ...old, cvs: {} });
     const base = await baseAfterRead(await incomingOf(folderOf([record(ACME, { cv: version() }), record(BIRCH)])), old as unknown as FolderBase);
     expect(base.cvs).toEqual({ [ACME]: await sha256(writeCv(version())) });
     expect(emptyBase().cvs).toEqual({});
@@ -724,7 +724,16 @@ describe('a Save and a Read through the tab’s queue', () => {
     const allowed = async () => 'granted' as const;
     return { ...made, folder: { ...made.folder, queryPermission: allowed, requestPermission: allowed } as unknown as LinkedFolder };
   };
-  const holding = (acme: Partial<ApplicationRecord> = {}) => setUp({ data: { ...stored(), formatVersion: 2, revision: 1 }, [recordKey(ACME)]: record(ACME, acme), [recordKey(BIRCH)]: record(BIRCH) });
+  /** The folder's link, as the Data screen passes it to a Save. */
+  const LINK = { id: 'link-1' };
+  const holding = (acme: Partial<ApplicationRecord> = {}) =>
+    setUp({
+      data: { ...stored(), formatVersion: 2, revision: 1 },
+      [recordKey(ACME)]: record(ACME, acme),
+      [recordKey(BIRCH)]: record(BIRCH),
+      folder: { name: 'jobs' },
+      'folder-sync': { ...emptyBase(), link: LINK.id },
+    });
   /** A tab, and the two actions a Save needs, built on it as state.tsx builds them. `between` runs after the records are read. */
   const tab = async () => {
     const sync = new TabSync({ load: loadData, save: saveData, saveRecords: saveRecordEdits }, { replace: () => {}, dropped: () => {}, newer: () => {} });
@@ -755,20 +764,50 @@ describe('a Save and a Read through the tab’s queue', () => {
     const files = folderWithCv(writeCv(version()));
     const { folder } = linked(files);
     const { actions } = await tab();
-    const first = await saveToLinkedFolder(folder, actions, DAY);
+    const first = await saveToLinkedFolder(folder, actions, DAY, LINK);
     expect(first).toMatchObject({ ok: true, tone: 'info' });
     expect(recordIn(idb, ACME)).toMatchObject({ cv: version(), writtenAt: 2 });
     expect((await loadData())?.cvFolders).toEqual([ACME]);
-    expect((await loadFolderBase()).cvs).toEqual({});
+    expect((await loadLink()).base.cvs).toEqual({});
     expect(dec(files.get(CV(ACME)))).toBe(writeCv(version()));
-    const second = await saveToLinkedFolder(folder, actions, DAY);
+    const second = await saveToLinkedFolder(folder, actions, DAY, LINK);
     expect(second).toMatchObject({ ok: true, tone: 'info' });
-    expect((await loadFolderBase()).cvs).toEqual({ [ACME]: await sha256(writeCv(version())) });
+    expect((await loadLink()).base.cvs).toEqual({ [ACME]: await sha256(writeCv(version())) });
   });
 
-  it('everything deleted here while the Save runs: nothing of the folder comes back, and nothing is settled', async () => {
+  it('everything deleted here while the Save writes: nothing of the folder comes back, and nothing is settled', async () => {
     const idb = holding();
     const files = folderWithCv(writeCv(version()));
+    const { folder } = linked(files);
+    const { sync, actions } = await tab();
+    let cleared = false;
+    const during = {
+      ...folder,
+      // The first directory the writer makes is for its writes: the link was read and stands.
+      getDirectoryHandle: async (name: string, options?: { create?: boolean }) => {
+        if (options?.create && !cleared) {
+          cleared = true;
+          await sync.clear(clearData);
+        }
+        return (folder as unknown as WritableFolder).getDirectoryHandle(name, options);
+      },
+    } as unknown as LinkedFolder;
+    expect(await saveToLinkedFolder(during, actions, DAY, LINK)).toEqual({ ok: false, text: f.mergeNotRead });
+    expect(cleared).toBe(true);
+    expect(idb.records.size).toBe(0);
+    // The folder is the user's: the Save they started is whole there.
+    expect(files.has('get-me-hired.json')).toBe(true);
+  });
+
+  it.each([
+    // Everything went, the link too: the Save stops before it touches the folder.
+    { pressed: 'by the card, for a link', link: LINK, said: { ok: false, changed: true, text: f.linkChanged }, wrote: false },
+    // The offer after "Delete a person" works on the folder it was made for, linked or not.
+    { pressed: 'by the offer, for a folder', link: null, said: { ok: false, text: f.mergeNotRead }, wrote: true },
+  ])('everything deleted here before the first write, pressed $pressed: nothing of the folder comes back', async ({ link, said, wrote }) => {
+    const idb = holding();
+    const files = folderWithCv(writeCv(version()));
+    const before = JSON.stringify([...files].map(([name, bytes]) => [name, dec(bytes)]));
     const { folder } = linked(files);
     const { sync, actions } = await tab();
     const during: typeof actions = {
@@ -779,10 +818,9 @@ describe('a Save and a Read through the tab’s queue', () => {
         return snapshot;
       },
     };
-    expect(await saveToLinkedFolder(folder, during, DAY)).toEqual({ ok: false, text: f.mergeNotRead });
+    expect(await saveToLinkedFolder(folder, during, DAY, link)).toEqual(said);
     expect(idb.records.size).toBe(0);
-    // The folder is the user's: the Save they started is whole there.
-    expect(files.has('get-me-hired.json')).toBe(true);
+    expect(JSON.stringify([...files].map(([name, bytes]) => [name, dec(bytes)])) !== before).toBe(wrote);
   });
 
   it('a record that moved before the merge landed: the Save says so, nothing is settled for its cv.json, and a later Save leaves that file', async () => {
@@ -794,11 +832,11 @@ describe('a Save and a Read through the tab’s queue', () => {
     held.between = async () => {
       await saveRecordEdits([{ folder: ACME, readAt: 1, brief: brief() }]);
     };
-    const first = await saveToLinkedFolder(folder, actions, DAY);
+    const first = await saveToLinkedFolder(folder, actions, DAY, LINK);
     expect(first).toEqual({ ok: false, text: f.mergeNotSaved });
     expect(recordIn(idb, ACME)).not.toHaveProperty('cv');
     expect(recordIn(idb, ACME)?.writtenAt).toBe(2);
-    expect((await loadFolderBase()).cvs).toEqual({});
+    expect((await loadLink()).base.cvs).toEqual({});
     expect(dec(files.get(CV(ACME)))).toBe(writeCv(version()));
 
     // The record gets another version, another way. The folder's cv.json was never held here, so it is not
@@ -806,12 +844,12 @@ describe('a Save and a Read through the tab’s queue', () => {
     held.between = async () => {};
     expect(await sync.write(held.current, { versions: [{ folder: ACME, readAt: 2, cv: OTHER }] })).toBe('saved');
     expect(recordIn(idb, ACME)).toMatchObject({ cv: OTHER });
-    const second = await saveToLinkedFolder(folder, actions, DAY);
+    const second = await saveToLinkedFolder(folder, actions, DAY, LINK);
     expect(second).toMatchObject({ ok: true, tone: 'warning' });
     expect(second.text).toContain(f.cvLeft(1));
     expect(dec(files.get(CV(ACME)))).toBe(writeCv(version()));
     expect(recordIn(idb, ACME)).toMatchObject({ cv: OTHER });
-    expect((await loadFolderBase()).cvs).toEqual({});
+    expect((await loadLink()).base.cvs).toEqual({});
   });
 
   it.each([
@@ -824,16 +862,16 @@ describe('a Save and a Read through the tab’s queue', () => {
     const { actions } = await tab();
     const notRead = { ...actions, importBackup: async () => ({ saved: false as const, notRead: true as const }) };
     // A Save before this one leaves the folder with nothing to write, by the same failure, so nothing came in.
-    if (first) await saveToLinkedFolder(folder, notRead, DAY);
-    await saveFolderBase(emptyBase());
+    if (first) await saveToLinkedFolder(folder, notRead, DAY, LINK);
+    expect(await saveFolderBase(emptyBase(), LINK.id)).toBe(true);
     const before = new Map([...files].map(([name, bytes]) => [name, dec(bytes)]));
     const record = JSON.stringify(recordIn(idb, ACME));
-    const saved = await saveToLinkedFolder(folder, notRead, DAY);
+    const saved = await saveToLinkedFolder(folder, notRead, DAY, LINK);
     expect(saved).toEqual({ ok: false, text: 'The save to your folder finished, but what it held couldn’t be brought into this browser. Read the folder again.' });
     const wrote = [...files].filter(([name, bytes]) => before.get(name) !== dec(bytes)).map(([name]) => name);
     expect(wrote.length > 0).toBe(!first);
     // Stored: the posts and rows both sides hold are settled. The folder’s version, which never came in, is not.
-    const base = await loadFolderBase();
+    const { base } = await loadLink();
     expect(base).not.toEqual(emptyBase());
     expect(base.cvs).toEqual({});
     expect(JSON.stringify(recordIn(idb, ACME))).toBe(record);
@@ -855,11 +893,11 @@ describe('a Save and a Read through the tab’s queue', () => {
       const before = text(files);
       const { folder, log } = linked(files);
       const { actions } = await tab();
-      const saved = await saveToLinkedFolder(folder, { ...actions, savedSnapshot: () => Promise.reject(new Error('The read failed')) }, DAY);
+      const saved = await saveToLinkedFolder(folder, { ...actions, savedSnapshot: () => Promise.reject(new Error('The read failed')) }, DAY, LINK);
       expect(saved).toEqual({ ok: false, text: NOTHING });
       expect(text(files)).toEqual(before);
       expect(log).toEqual([]);
-      expect(await loadFolderBase()).toEqual(emptyBase());
+      expect((await loadLink()).base).toEqual(emptyBase());
     });
 
     it('says so when the first write is refused, and "partway" once one of the user’s files was written', async () => {
@@ -867,20 +905,20 @@ describe('a Save and a Read through the tab’s queue', () => {
       // A folder that lacks two of the files, so a Save has more than one to write. Their order is the Save's own.
       const lacking = () => new Map([...folderWithCv(writeCv(version()))].filter(([name]) => name !== 'bank.json' && name !== 'applications.csv'));
       const all = linked(lacking());
-      await saveToLinkedFolder(all.folder, (await tab()).actions, DAY);
+      await saveToLinkedFolder(all.folder, (await tab()).actions, DAY, LINK);
       const wrote = all.log.filter((line) => line.startsWith('write ') && !line.includes('.get-me-hired/')).map((line) => line.slice('write '.length));
       expect(wrote.length).toBeGreaterThan(1);
       for (const [failOn, said] of [[wrote[0]!, NOTHING], [wrote.at(-1)!, PARTWAY]] as const) {
         holding();
         const files = lacking();
         const before = text(files);
-        const saved = await saveToLinkedFolder(failing(files, failOn).folder, (await tab()).actions, DAY);
+        const saved = await saveToLinkedFolder(failing(files, failOn).folder, (await tab()).actions, DAY, LINK);
         expect(saved).toEqual({ ok: false, text: said });
         // The user's own files, the day's copy aside.
         const own = text(files).filter((line) => !line.startsWith('.get-me-hired/'));
         if (said === NOTHING) expect(own).toEqual(before);
         else expect(own).not.toEqual(before);
-        expect(await loadFolderBase()).toEqual(emptyBase());
+        expect((await loadLink()).base).toEqual(emptyBase());
       }
     });
   });
@@ -891,7 +929,7 @@ describe('a Save and a Read through the tab’s queue', () => {
     const odd = version({ roles: [{ id: 'r_own', mode: 'line', facts: [] }, { id: 'r_acme', mode: 'full', facts: [{ factIds: ['f_acme-checkout'], backs: ['q9'] }] }] });
     const { folder } = linked(folderWithCv(writeCv(odd)));
     const { actions } = await tab();
-    const saved = await saveToLinkedFolder(folder, actions, DAY);
+    const saved = await saveToLinkedFolder(folder, actions, DAY, LINK);
     expect(saved).toMatchObject({ ok: true, tone: 'warning' });
     expect(saved.text.endsWith(f.cvsToCheck(1))).toBe(true);
   });
@@ -901,7 +939,7 @@ describe('a Save and a Read through the tab’s queue', () => {
     const files = new Map<string, Uint8Array>();
     const { folder } = linked(files);
     const { actions } = await tab();
-    const saved = await saveToLinkedFolder(folder, actions, DAY);
+    const saved = await saveToLinkedFolder(folder, actions, DAY, LINK);
     expect(saved).toMatchObject({ ok: true, tone: 'warning' });
     expect(saved.text.endsWith(f.cvsNotSaved(1))).toBe(true);
     expect(own(files).some((name) => name.endsWith('cv.json'))).toBe(false);
@@ -922,14 +960,14 @@ describe('a Save and a Read through the tab’s queue', () => {
     const screen = readFileSync(new URL('./screens/Data.tsx', import.meta.url), 'utf8');
     const refused = screen.indexOf("if (!summary.saved) return onDone({ tone: 'failure', text: words.notSaved });");
     expect(importDialogWords('folder').notSaved).toBe('Nothing was brought in: another tab saved changes at the same moment, or this browser couldn’t save. Read the folder again.');
-    expect(screen).toMatch(/<ImportConfirm\s+ref=\{dialog\}\s+pending=\{pending\}\s+from="folder"/);
+    expect(screen).toMatch(/<ImportConfirm\s+ref=\{dialog\}\s+pending=\{pending\?\.incoming \?\? null\}\s+from="folder"/);
     const settles = screen.indexOf('await afterSaved?.(pending)');
     // The same for a merge that never ran because this browser’s own data couldn’t be read.
     const notRead = screen.indexOf("if ('notRead' in summary) return onDone({ tone: 'failure', text: words.notRead });");
     expect(notRead).toBeGreaterThan(0);
     expect(refused).toBeGreaterThan(notRead);
     expect(settles).toBeGreaterThan(refused);
-    expect(screen).toContain('afterSaved={async (incoming) => saveFolderBase(await baseAfterRead(incoming, await loadFolderBase()))}');
+    expect(screen).toContain('afterSaved={(incoming) => settleRead(incoming, pending?.link ?? null)}');
   });
 });
 
