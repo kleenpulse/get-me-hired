@@ -105,4 +105,4 @@ Issues and pull requests are welcome. Three rules matter most:
 
 ## Licence
 
-MIT. The licence file is not in the repo yet.
+MIT. See [LICENSE](LICENSE).
