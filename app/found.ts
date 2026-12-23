@@ -92,6 +92,12 @@ export function addFound(data: AppData, result: HuntResult, now: Date, sample: b
   return { ...data, leads, runs: [...data.runs, run], huntInProgress: null };
 }
 
+/** `addFound`, or the same data when this very run is there: made again after a refused save (keep.ts), it changes nothing. */
+export function addFoundOnce(data: AppData, result: HuntResult, now: Date, sample: boolean, provider: ProviderId | null): AppData {
+  const at = now.toISOString();
+  return data.runs.some((run) => run.at === at && run.sample === sample) ? data : addFound(data, result, now, sample, provider);
+}
+
 /**
  * Adds entries to the do-not-contact list and applies the whole list to the
  * saved leads: a lead on a blocked company domain is removed, and blocked

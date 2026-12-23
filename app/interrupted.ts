@@ -5,9 +5,25 @@
 // History stay true and nothing it found is dropped. Running it again is then
 // an ordinary new hunt.
 
-import type { HuntResult } from '@/core/hunt';
-import type { AppData } from './data';
+import type { HuntCheckpointData, HuntResult, HuntStep } from '@/core/hunt';
+import type { AppData, HuntCheckpoint } from './data';
 import { addFound } from './found';
+
+/**
+ * The data with a hunt marked as in progress. One that stopped partway earlier is recorded first, so its cost and leads
+ * aren't lost. The same data when this hunt is marked already: made again after a refused save (keep.ts), it changes nothing.
+ */
+export function markHunt(data: AppData, marker: HuntCheckpoint): AppData {
+  if (data.huntInProgress?.at === marker.at) return data;
+  return { ...settleInterrupted(data), huntInProgress: marker };
+}
+
+/** What the hunt marked `at` has found and spent so far. The same data without that marker, or when it holds as much. */
+export function markProgress(data: AppData, at: string, found: HuntCheckpointData, steps: HuntStep[]): AppData {
+  const marker = data.huntInProgress;
+  if (marker?.at !== at || marker.usage.calls >= found.usage.calls) return data;
+  return { ...data, huntInProgress: { ...marker, ...found, steps } };
+}
 
 /** The data with a stopped hunt recorded as a run. The same data when there is none. */
 export function settleInterrupted(data: AppData): AppData {

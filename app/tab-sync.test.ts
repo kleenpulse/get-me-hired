@@ -306,7 +306,7 @@ describe('Delete everything (FR-9.5)', () => {
       const hunt = part('const huntWith = useCallback(', '\n    [],\n');
       const held = hunt.indexOf('const stands = tabSync.hold();');
       expect(held).toBeGreaterThan(-1);
-      expect(held).toBeLessThan(hunt.indexOf('setData('));
+      expect(held).toBeLessThan(hunt.indexOf('keep('));
       for (const step of ['onProgress: (progress) => {', '.then((result) => {', '.catch((error: unknown) => {']) {
         expect(hunt.slice(hunt.indexOf(step) + step.length).trimStart().startsWith('if (!stands()) return;'), step).toBe(true);
       }
@@ -318,7 +318,7 @@ describe('Delete everything (FR-9.5)', () => {
     });
 
     it('a drafted profile’s cost is not saved on what the tab starts over from', () => {
-      expect(part('draftProfile: async (document, signal) => {', 'readPortfolio:')).toContain('if (stands()) void commit((current) => addExtraSpend(current, record));');
+      expect(part('draftProfile: async (document, signal) => {', 'readPortfolio:')).toContain('void keeps(stands)((current) => addExtraSpend(current, record));');
     });
 
     it('both ways to learn of it start over by the same function, which stops the hunt', () => {
