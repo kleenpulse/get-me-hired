@@ -54,17 +54,17 @@ import {
   type ApplicationStatus,
 } from '@/core/applications';
 import { localDate } from '@/core/dates';
-import { cleanNotes, NOTES_MAX, type Lead } from '@/core/lead';
+import { NOTES_MAX, type Lead } from '@/core/lead';
 import { webAddress } from '@/core/web-address';
 import { isClosed, isStatus, matchesSearch, nextActionLine } from '../applications-board';
 import type { AppApplication } from '../data';
 import { focusFell } from '../focus';
 import { ageText, datedDay, freshness, roleText, shortDate } from '../format';
-import { createNotesSaver, type NotesSaver } from '../notes-saver';
 import { setLeaveGuard } from '../router';
 import { useApp, type ApplicationsView } from '../state';
 import type { ApplicationRecord } from '../storage';
 import { strings } from '../strings';
+import { useNotes } from '../use-notes';
 import { askConfirm, askLeave, askThenAct } from '../confirm';
 import { ApplicationsBoard } from './ApplicationsBoard';
 import { ProposalCard } from './ProposalCard';
@@ -932,50 +932,11 @@ function NotesCard({ application, open }: { application: AppApplication; open: b
   const id = useId();
   const held = application.notes ?? '';
   const folder = application.row.folder;
-  const [text, setText] = useState(held);
-  const [saved, setSaved] = useState(false);
-  // What this box last saved, so a change made elsewhere (an import, another tab) shows here, and its own
-  // save never rewrites the box while you type (a trailing space would vanish).
-  const lastSaved = useRef(held);
-  const mounted = useRef(true);
-  const saver = useRef<NotesSaver | null>(null);
-  if (!saver.current) {
-    saver.current = createNotesSaver(
-      (notes) => {
-        lastSaved.current = notes;
-        actions.setApplicationNotes(folder, notes);
-        if (mounted.current) setSaved(true);
-      },
-      held,
-      { set: (run, ms) => window.setTimeout(run, ms), clear: (timer) => window.clearTimeout(timer) },
-      // The page is going away: write at once, there may be no render left to save in.
-      (notes) => {
-        lastSaved.current = notes;
-        actions.saveApplicationNotesNow(folder, notes);
-      },
-    );
-  }
-
-  useEffect(() => {
-    if (held === lastSaved.current) return;
-    lastSaved.current = held;
-    saver.current?.saved(held);
-    setText(held);
-  }, [held]);
-
-  useEffect(() => {
-    mounted.current = true;
-    const onHide = () => saver.current?.flushNow();
-    window.addEventListener('pagehide', onHide);
-    return () => {
-      mounted.current = false;
-      window.removeEventListener('pagehide', onHide);
-      saver.current?.dispose();
-    };
-  }, []);
-
-  const dirty = cleanNotes(text) !== held;
-  const save = () => saver.current?.flush();
+  const box = useNotes(
+    held,
+    (notes, from) => actions.setApplicationNotes(folder, notes, from),
+    (notes, from) => actions.saveApplicationNotesNow(folder, notes, from),
+  );
 
   return (
     <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
@@ -988,24 +949,20 @@ function NotesCard({ application, open }: { application: AppApplication; open: b
             name="application-notes"
             rows={4}
             maxLength={NOTES_MAX}
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value);
-              saver.current?.change(event.target.value);
-              setSaved(false);
-            }}
-            onBlur={save}
+            value={box.text}
+            onChange={(event) => box.change(event.target.value)}
+            onBlur={box.save}
             aria-labelledby={`${id}-title`}
             aria-describedby={`${id}-help`}
             className="min-h-24 w-full resize-y rounded-tile bg-card-nested px-4 py-3 text-foreground placeholder:text-ink-3 type-body"
           />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">
-              {n.help} {n.left(NOTES_MAX - text.length)}
+              {n.help} {n.left(NOTES_MAX - box.text.length)}
             </p>
-            {dirty && <Button onClick={save}>{n.save}</Button>}
+            {box.dirty && <Button onClick={box.save}>{n.save}</Button>}
             <span role="status" className="text-ink-2 type-small">
-              {saved && !dirty ? n.saved : ''}
+              {box.saved && !box.dirty ? n.saved : ''}
             </span>
           </div>
         </>

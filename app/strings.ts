@@ -2377,6 +2377,7 @@ export const strings = {
     storage: 'Your data could not be saved in this browser. Changes you make now may be lost when you close the tab.',
     changedElsewhere: 'This app was changed in another tab, so your last change here wasn’t saved. It now shows the latest.',
     keysLocked: 'Your key passphrase was changed in another tab, so your keys are locked here. Unlock them in Settings.',
+    bothNotes: 'A note was changed in another tab while you typed here. It now holds both.',
     draftKept:
       'This app was changed in another tab. Your unsaved profile changes here are kept. Saving them replaces the profile saved there.',
     dismiss: 'Dismiss',

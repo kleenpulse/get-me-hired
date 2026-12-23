@@ -33,11 +33,12 @@ export interface Timers {
   clear: (id: number) => void;
 }
 
+/** `save` gets the notes typed and what they were typed over: the notes this box last saved or was given. */
 export function createNotesSaver(
-  save: (notes: string) => void,
+  save: (notes: string, from: string) => void,
   initial: string,
   timers: Timers,
-  saveNow: (notes: string) => void = save,
+  saveNow: (notes: string, from: string) => void = save,
 ): NotesSaver {
   let text = initial;
   let stored = cleanNotes(initial);
@@ -48,12 +49,13 @@ export function createNotesSaver(
     timer = null;
   };
 
-  const flushWith = (write: (notes: string) => void) => {
+  const flushWith = (write: (notes: string, from: string) => void) => {
     stop();
     const next = cleanNotes(text);
     if (next === stored) return false;
+    const from = stored;
     stored = next;
-    write(next);
+    write(next, from);
     return true;
   };
   const flush = () => flushWith(save);

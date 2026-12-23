@@ -144,7 +144,9 @@ export function App() {
                   ? strings.errors.draftKept
                   : changedElsewhere === 'keys-locked'
                     ? strings.errors.keysLocked
-                    : strings.errors.changedElsewhere}
+                    : changedElsewhere === 'both-notes'
+                      ? strings.errors.bothNotes
+                      : strings.errors.changedElsewhere}
               </Banner>
             </div>
           )}
