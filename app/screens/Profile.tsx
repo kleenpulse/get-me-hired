@@ -30,6 +30,7 @@ import { ChipField, FieldLabel, INPUT, TextField } from '@/components/fields';
 import { Banner, Button, Card, cx, IconButton, StatusPill } from '@/components/ui';
 import { mergeDraft, readCvFile } from '../cv-file';
 import { creditsLine, portfolioAddress, readNote } from '../portfolio';
+import { isAnswer } from '../question';
 import { downloadText } from '../download';
 import { useOnline } from '../online';
 import { Link, setLeaveGuard } from '../router';
@@ -254,7 +255,9 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
   const [address, setAddress] = useState('');
   const [addressError, setAddressError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const sendButton = useRef<HTMLButtonElement>(null);
+  const question = useRef<HTMLDivElement>(null);
+  /** When the question opened, on the clock an event's timeStamp uses. Infinity while none is open: no press answers it. */
+  const askedAt = useRef(Infinity);
   const stopButton = useRef<HTMLButtonElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
   const pageButton = useRef<HTMLButtonElement>(null);
@@ -266,12 +269,15 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
   // A call still running when the screen goes away is stopped, and nothing is added.
   useEffect(() => () => control.current?.abort(), []);
   // Each step unmounts the button that started it, so focus moves to the next one a keyboard
-  // user needs: Send when the ask opens, Stop while it works, then back to the button that started it.
+  // user needs: the question itself when it opens, Stop while it works, then back to the button that started it.
+  // Never the question's Send: a second press of the key that opened it would send before the question was read.
   // After No, `decline` has already moved focus to the five questions, so it stays there.
   useEffect(() => {
     const from = lastStep.current;
     lastStep.current = step.kind;
-    if (step.kind === 'ask') sendButton.current?.focus();
+    // Each opening starts its own time, once the question is drawn.
+    askedAt.current = step.kind === 'ask' ? performance.now() : Infinity;
+    if (step.kind === 'ask') question.current?.focus();
     else if (step.kind === 'working') stopButton.current?.focus();
     else if (step.kind === 'idle' && (from === 'working' || from === 'reading')) {
       // Either button is disabled while the keys are locked or the browser is offline.
@@ -306,6 +312,11 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
       return setNote({ tone: 'failure', lines: [c.noText] });
     }
     setStep({ kind: 'ask', source: { kind: 'file', document: read.document, fileName: file.name } });
+  };
+
+  /** Runs an answer to the question, unless the press came too soon to be one (question.ts). */
+  const answer = (event: { timeStamp: number }, act: () => void) => {
+    if (isAnswer(askedAt.current, event.timeStamp)) act();
   };
 
   const askForPage = (event: FormEvent<HTMLFormElement>) => {
@@ -390,24 +401,33 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
       <p className="max-w-[68ch] text-ink-2 type-small">{c.pdfLater}</p>
 
       {step.kind === 'ask' ? (
-        <div role="group" aria-labelledby="cv-ask-title" className="flex flex-col gap-3 rounded-tile bg-background p-4">
+        <div
+          ref={question}
+          tabIndex={-1}
+          role="group"
+          aria-labelledby="cv-ask-title"
+          aria-describedby="cv-ask-body"
+          className="flex flex-col gap-3 rounded-tile bg-background p-4"
+        >
           <h3 id="cv-ask-title" className="type-body-strong">
             {step.source.kind === 'page' ? p.askTitle(name) : c.askTitle(name)}
           </h3>
-          <p className="max-w-[68ch] break-words type-body">
+          <p id="cv-ask-body" className="max-w-[68ch] break-words type-body">
             {step.source.kind === 'page' ? p.askBody(step.source.url, name) : c.askBody(step.source.fileName, name)}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button ref={sendButton} icon={Send} onClick={() => void send(step.source)}>
+            <Button icon={Send} onClick={(event) => answer(event, () => void send(step.source))}>
               {step.source.kind === 'page' ? p.send(name) : c.send(name)}
             </Button>
             <Button
               variant="quiet"
-              onClick={() => {
-                setStep({ kind: 'idle' });
-                setNote({ tone: 'info', lines: [c.declined] });
-                decline();
-              }}
+              onClick={(event) =>
+                answer(event, () => {
+                  setStep({ kind: 'idle' });
+                  setNote({ tone: 'info', lines: [c.declined] });
+                  decline();
+                })
+              }
             >
               {c.decline}
             </Button>
