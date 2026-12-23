@@ -118,8 +118,18 @@ describe('the Saved CV card', () => {
   it('sits once on an open application, with its own state for each', () => {
     const screen = source('./screens/Applications.tsx');
     expect(screen.match(/<SavedCvCard /g)).toHaveLength(1);
-    expect(screen).toContain('<SavedCvCard key={record.folder} record={record} role={row.role} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />');
+    expect(screen).toContain('<SavedCvCard key={record.folder} record={record} role={row.role} onRecord={keepSaved} onReload={() => setReads((count) => count + 1)} />');
     expect(screen.indexOf('<SavedCvCard ')).toBeGreaterThan(screen.indexOf('<ProposalCard '));
+  });
+
+  it('stays when a read again fails, so no sentence there says that the newest copy is shown', () => {
+    const screen = source('./screens/Applications.tsx');
+    // The record leaves the screen only for another application, or for what a read that worked gives.
+    expect(screen.match(/setRecord\([^)]*\)/g)).toEqual(['setRecord(saved)', "setRecord('loading')", 'setRecord(found)']);
+    for (const stale of [strings.applications.brief.stale, strings.applications.savedCv.stale]) {
+      expect(stale).toContain('nothing was saved');
+      expect(stale).not.toMatch(/newest|read again/i);
+    }
   });
 });
 

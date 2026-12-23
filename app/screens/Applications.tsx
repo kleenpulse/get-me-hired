@@ -6,7 +6,7 @@
 // is shown as text, never as markup, and its link becomes a link only through
 // webAddress. Nothing here is sent anywhere.
 
-import { ArrowRight, ArrowLeft, Ban, Check, Circle, CircleAlert, CircleDashed, CircleDot, FileText, Info, Lightbulb, Minus, Plus, Trash2, X } from 'lucide-react';
+import { ArrowRight, ArrowLeft, Ban, Check, Circle, CircleAlert, CircleDashed, CircleDot, FileText, Info, Lightbulb, Minus, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { INPUT, TextField } from '@/components/fields';
@@ -58,6 +58,7 @@ import { cleanNotes, NOTES_MAX, type Lead } from '@/core/lead';
 import { webAddress } from '@/core/web-address';
 import { isClosed, isStatus, matchesSearch, nextActionLine } from '../applications-board';
 import type { AppApplication } from '../data';
+import { focusFell } from '../focus';
 import { ageText, datedDay, freshness, roleText, shortDate } from '../format';
 import { createNotesSaver, type NotesSaver } from '../notes-saver';
 import { setLeaveGuard } from '../router';
@@ -562,6 +563,7 @@ function NewApplication({
     });
     if (result.kind === 'invalid') return refuse(result.problem);
     if (result.kind === 'not-saved') return refuse(t.notSaved);
+    if (result.kind === 'not-read') return refuse(strings.bank.import.notApplied);
     setForm(opened);
     onCreated(result.folder, form.company.trim(), result.lead);
   };
@@ -629,7 +631,7 @@ function NewApplication({
           </Banner>
         )}
         {problem && (
-          <Reason key={problem.attempt} alert>
+          <Reason key={problem.attempt} alert takeLostFocus>
             {problem.text}
           </Reason>
         )}
@@ -682,21 +684,51 @@ function OpenApplication({
   // Bumped to read the record again: after another tab saved it, or after this tab's save was refused.
   const [reads, setReads] = useState(0);
   const shownFolder = useRef('');
+  // How many reads in a row failed. Kept apart from the record, so a read again that fails leaves what is on screen,
+  // and the words typed there, as they are: a save over an old copy is refused by its writtenAt.
+  const [failed, setFailed] = useState(0);
+  // Try again was pressed and its read hasn't answered: when it works the button goes, and the card's title takes
+  // the focus. A read nobody asked for never moves it.
+  const retrying = useRef(false);
+  const postTitle = useRef<HTMLHeadingElement>(null);
+  /** A copy just saved here is the newest one, so a failed read before it no longer matters. */
+  const keepSaved = (saved: ApplicationRecord) => {
+    setRecord(saved);
+    setFailed(0);
+  };
 
   useEffect(() => {
     let active = true;
     if (!folder) return;
     // "Loading" only for another application; a read again keeps what is on screen until the new copy arrives.
-    if (shownFolder.current !== folder) setRecord('loading');
+    if (shownFolder.current !== folder) {
+      setRecord('loading');
+      setFailed(0);
+      retrying.current = false;
+    }
     shownFolder.current = folder;
     actions.readApplication(folder).then(
-      (found) => active && setRecord(found),
-      () => active && setRecord(null),
+      (found) => {
+        if (!active) return;
+        setRecord(found);
+        setFailed(0);
+      },
+      () => {
+        if (!active) return;
+        retrying.current = false;
+        setFailed((count) => count + 1);
+      },
     );
     return () => {
       active = false;
     };
   }, [actions, folder, recordsTick, reads]);
+
+  useEffect(() => {
+    if (failed > 0 || !retrying.current) return;
+    retrying.current = false;
+    if (focusFell(document.activeElement, document.body)) postTitle.current?.focus();
+  }, [failed]);
 
   if (!application) {
     return (
@@ -760,28 +792,51 @@ function OpenApplication({
       <NextActionCard row={row} onSaid={onMoved} />
       <NotesCard key={row.folder} application={application} open={notesOpen} />
       <Card as="article" aria-labelledby="post-title" className="flex flex-col gap-3">
-        <h2 id="post-title" className="type-card-title">
+        <h2 id="post-title" ref={postTitle} tabIndex={-1} className="type-card-title">
           {t.open.post}
         </h2>
+        {failed > 0 && (
+          <div role="alert">
+            <Banner
+              tone="failure"
+              icon={TriangleAlert}
+              action={
+                <Button
+                  onClick={() => {
+                    retrying.current = true;
+                    setReads((count) => count + 1);
+                  }}
+                >
+                  {t.open.tryAgain}
+                </Button>
+              }
+            >
+              {/* Drawn again for each failure, so a second one is announced too. The button stays, and keeps the focus. */}
+              <span key={failed}>{t.open.notRead}</span>
+            </Banner>
+          </div>
+        )}
         {record === 'loading' ? (
-          <p role="status" className="text-ink-2 type-body">
-            {t.open.loading}
-          </p>
+          failed === 0 && (
+            <p role="status" className="text-ink-2 type-body">
+              {t.open.loading}
+            </p>
+          )
         ) : record === null ? (
-          <p className="text-ink-2 type-body">{t.open.noPost}</p>
+          failed === 0 && <p className="text-ink-2 type-body">{t.open.noPost}</p>
         ) : (
           <Post record={record} textRef={postRef} />
         )}
       </Card>
       {record !== 'loading' && record !== null && (
         <>
-          <FitCard record={record} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
-          <BriefCard record={record} postRef={postRef} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
-          <EvidenceCard record={record} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
+          <FitCard record={record} onRecord={keepSaved} onReload={() => setReads((count) => count + 1)} />
+          <BriefCard record={record} postRef={postRef} onRecord={keepSaved} onReload={() => setReads((count) => count + 1)} />
+          <EvidenceCard record={record} onRecord={keepSaved} onReload={() => setReads((count) => count + 1)} />
           <SkillsCard record={record} />
           <ProposalCard record={record} role={row.role} />
           {/* Its own state per application: a message from one never shows on another. */}
-          <SavedCvCard key={record.folder} record={record} role={row.role} onRecord={setRecord} onReload={() => setReads((count) => count + 1)} />
+          <SavedCvCard key={record.folder} record={record} role={row.role} onRecord={keepSaved} onReload={() => setReads((count) => count + 1)} />
         </>
       )}
       <RemoveCard application={application} index={number - 1} onRemoved={onRemoved} onSaid={onMoved} />

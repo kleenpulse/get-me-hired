@@ -1472,6 +1472,9 @@ export const strings = {
         `Changed ${count === 1 ? 'once' : `${count} times`}, last on ${date}, to delete a person's details. It is no longer exactly as received.`,
       noLink: 'No link',
       noPost: 'The post for this application isn’t stored here.',
+      // A read that failed, never one that found nothing (noPost). Shown above the post when one is on screen already.
+      notRead: 'The saved post couldn’t be read.',
+      tryAgain: 'Try again',
       loading: 'Loading the post…',
     },
     brief: {
@@ -1503,7 +1506,7 @@ export const strings = {
       add: 'Mark it',
       remove: (what: string) => `Remove ${what}`,
       needsReview: 'These words are no longer in the post (it was changed to delete a person, or this came from a file). Check them: remove this and mark the words again.',
-      stale: 'This application was changed in another tab, so nothing was saved. The newest copy is shown now; your words are still in the box.',
+      stale: 'This application was changed in another tab, so nothing was saved. Your words are still in the box.',
       failed: 'This couldn’t be saved. Try again.',
       leave: 'Leave this application? The words you typed in the brief will be lost.',
     },
@@ -1702,7 +1705,7 @@ export const strings = {
         unknown: 'fields this app doesn’t know',
       },
       unreadable: 'This application holds a saved CV this version of the app can’t read. It is kept as it is.',
-      stale: 'This application changed in another tab, so nothing was saved. It was read again: try once more.',
+      stale: 'This application changed in another tab, so nothing was saved. Try once more.',
       changed: 'This application changed while you were deciding, so nothing was saved. Look at it again, then try once more.',
       newer: 'Nothing was saved: your data was saved by a newer version of Get Me Hired. Update the app first.',
       failed: 'That didn’t work, and nothing was saved. Try again.',

@@ -120,8 +120,11 @@ function memoryDatabase(initial: unknown): { factory: Pick<IDBFactory, 'open'>; 
   return { factory: idb.factory as unknown as Pick<IDBFactory, 'open'>, record: () => idb.records.get('data') };
 }
 
-describe('reading the data with every application record', () => {
-  it('fails when the browser stops the read with no error of its own, and never waits for good', async () => {
+describe('reading the application records', () => {
+  it.each([
+    { what: 'every record', read: () => loadApplicationRecords() },
+    { what: 'one record', read: () => loadApplicationRecord('2026-11-30-acme-engineer') },
+  ])('fails when the browser stops the read of $what with no error of its own, and never waits for good', async ({ read }) => {
     const idb = fakeIndexedDb({ data: emptyData() });
     vi.stubGlobal('IDBKeyRange', idb.keyRange);
     // 'abort' fires alone, with no 'error' before it.
@@ -141,7 +144,7 @@ describe('reading the data with every application record', () => {
     };
     vi.stubGlobal('indexedDB', { open });
     const waited = new Promise((resolve) => setTimeout(() => resolve('still waiting'), 200));
-    await expect(Promise.race([loadApplicationRecords(), waited])).rejects.toThrow('The read was stopped');
+    await expect(Promise.race([read(), waited])).rejects.toThrow('The read was stopped');
   });
 });
 
