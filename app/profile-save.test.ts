@@ -21,8 +21,7 @@ const inOrder = (text: string, ...parts: string[]) => {
 describe('a profile that wasn’t saved is never called saved, and its form is never emptied', () => {
   it('the save takes itself back when its write doesn’t land, and answers whether it is kept', () => {
     const action = /      saveProfile: async \(profile\) => \{\n[\s\S]*?\n      \},/.exec(state)?.[0] ?? '';
-    expect(action).toContain('const next = { ...current, profile: clean };');
-    expect(action).toContain("await commit(change, undefined, 'take-back')");
+    expect(action).toContain("await commit(answeredFor((current) => ({ ...current, profile: clean })), undefined, 'take-back')");
     expect(action).toContain("return outcome === 'saved' || outcome === 'memory';");
   });
 
@@ -45,9 +44,10 @@ describe('a profile that wasn’t saved is never called saved, and its form is n
     expect(save.match(/setDraft\(/g)).toHaveLength(1);
   });
 
-  it('only the copy that held the profile alone is dropped without the app’s banner: a hunt that ends meanwhile isn’t', () => {
-    // The form answers for its own copy. Anything else that was refused is said, whatever the screen.
-    expect(state).toContain('if (loaded.current === current) spokenFor.current.add(next);');
+  it('only the copy that held the profile alone is dropped without the app’s banner', () => {
+    // The form answers for its own copy, as a hunt's saves are made again (keep.ts). Anything else that was refused is
+    // said, whatever the screen.
+    expect(state).toContain('if (next !== current && loaded.current === current) spokenFor.current.add(next);');
     expect(state).toMatch(/dropped: \(copy\) => \{\n\s+if \(!spokenFor\.current\.has\(copy\) \|\| lastWriteFailed\.current\) setChangedElsewhere\('dropped'\);\n\s+\},/);
     expect(state.match(/spokenFor\.current\.add\(/g)).toHaveLength(2);
     // What is up already, such as that a change wasn't saved, isn't covered by "your profile changes are kept".

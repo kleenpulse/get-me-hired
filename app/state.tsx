@@ -56,10 +56,11 @@ import type { ImportOutcome, Incoming } from './backup';
 import { downloadBlob } from './download';
 import { addressesAt, deletePerson, deleteShownReports, longerLeft, personToFind, reportsNaming, type ShownReport } from './erase';
 import { capAllowsStart, capState, spendRecords, type CapState } from './cap';
-import { addFound, applyBlocks } from './found';
+import { addFoundOnce, applyBlocks } from './found';
 import { readerProblemLines } from './run-report';
 import { browserLocks, HUNT_LOCK, withHuntLock } from './hunt-lock';
-import { settleInterrupted } from './interrupted';
+import { markHunt, markProgress, settleInterrupted } from './interrupted';
+import { keeper, type Change, type CommitOutcome } from './keep';
 import { unsavedScreen } from './router';
 import { onlyNotesChanged, owedNotes, type NoteHome, type NoteNews } from './owed-notes';
 import { useOnline } from './online';
@@ -90,8 +91,6 @@ import type { Brief } from '@/core/brief';
 import { emptyBank, sameBank, type Bank as FactBank } from '@/core/bank';
 import type { EditResult } from '@/core/bank-edit';
 
-/** What a commit did: written, kept in memory (saving is off), or not saved. */
-type CommitOutcome = WriteOutcome | 'memory';
 /** Whether a folder is linked, for a sentence that names its files (FR-19.8). False when storage can't be read. */
 const folderLinked = async (): Promise<boolean> => (await loadFolderHandle().catch(() => null)) != null;
 type FoundVia = ApplicationRow['found_via'];
@@ -511,7 +510,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Notes typed here that no write has stored yet, put back when a refused save shows another copy (owed-notes.ts).
   const typedNotes = useRef(owedNotes());
   // Copies nobody need hear about when they are dropped: they differ from the one handed to a write before them by notes
-  // alone, or by a saved profile alone.
+  // alone, or by a change that is answered for elsewhere (answeredFor).
   const spokenFor = useRef(new WeakSet<AppData>());
   // True while this tab's last write failed, for the `dropped` event: TabSync has reset its own by then.
   const lastWriteFailed = useRef(false);
@@ -882,6 +881,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [handOver, write, settleWrite, persistOnce],
   );
 
+  /**
+   * For a change that is answered for when it is refused: by its own screen (a saved profile), or by being made again
+   * (keep.ts). The app's "wasn't saved" banner then leaves it out, unless the copy holds more that could be lost.
+   */
+  const answeredFor = useCallback(
+    (change: Change): Change =>
+      (current) => {
+        const next = change(current);
+        // Made on a copy already handed to a write, so this change is all it holds that could be lost.
+        if (next !== current && loaded.current === current) spokenFor.current.add(next);
+        return next;
+      },
+    [],
+  );
+
+  /** Saves of the app's own, for one piece of work (keep.ts). */
+  const keeps = useCallback(
+    (stands: () => boolean) => keeper((change, say) => commit(say ? change : answeredFor(change)), stands),
+    [commit, answeredFor],
+  );
+
   /** One hunt, from loading the runner to saving what it found. Resolves once its run is written. */
   const huntWith = useCallback(
     (
@@ -898,23 +918,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const real = !sample && Boolean(provider && key && profile);
       // False once everything was deleted: from then on nothing of this hunt is shown or saved.
       const stands = tabSync.hold();
+      const keep = keeps(stands);
+      const started = new Date();
+      const startedAt = started.toISOString();
       if (real && provider) {
         // Saved before any call, so a tab that closes mid-hunt is found on the next open (FR-4.15).
-        // A hunt that stopped partway earlier is recorded first, so its cost and leads aren't lost.
-        const started = new Date();
-        setData((current) => ({
-          ...settleInterrupted(current),
-          huntInProgress: {
-            at: started.toISOString(),
-            date: localDate(started),
-            provider,
-            steps: waitingSteps(),
-            leads: [],
-            dropped: [],
-            usage: NO_USAGE,
-            chargedUsd: 0,
-          },
-        }));
+        const marker = { at: startedAt, date: localDate(started), provider, steps: waitingSteps(), leads: [], dropped: [], usage: NO_USAGE, chargedUsd: 0 };
+        void keep((current) => markHunt(current, marker));
       }
       // What it has found and spent is saved when a model call lands: the cost changes only then,
       // and the leads of that call come with it. That's about 10 saves a hunt, so other open tabs
@@ -924,9 +934,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const data = progress.checkpoint;
         if (!real || !data || data.usage.calls === lastCalls) return;
         lastCalls = data.usage.calls;
-        setData((current) =>
-          current.huntInProgress ? { ...current, huntInProgress: { ...current.huntInProgress, ...data, steps: progress.steps } } : current,
-        );
+        void keep((current) => markProgress(current, startedAt, data, progress.steps));
       };
       // Keep the screen awake while a real hunt runs (FR-4.15). The browser lets go of it when the
       // tab is hidden, so it's asked for again when the tab is shown. Where it's missing, nothing happens.
@@ -983,7 +991,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const finishedAt = new Date();
           const known = new Set(latest.current.leads.map((lead) => lead.key));
           const added = result.leads.filter((lead) => !known.has(lead.key)).length;
-          const saved = commit((current) => addFound(current, result, finishedAt, sample, provider)).then(() => undefined);
+          const saved = keep((current) => addFoundOnce(current, result, finishedAt, sample, provider)).then(() => undefined);
           setHunt((current) => ({
             ...current,
             running: false,
@@ -999,7 +1007,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const problem = classifyProviderError(error);
           // The same rule as real-hunt.ts (stepsWhenLoadFailed).
           const steps = stepsWhenLoadFailed(latest.current.settings.sources, Boolean(readerKeyValue), latest.current.settings.fundingRegions);
-          const saved = commit((current) => addFound(current, { status: 'failed', problem, leads: [], dropped: [], steps }, new Date(), sample, provider)).then(
+          const failedAt = new Date();
+          const saved = keep((current) => addFoundOnce(current, { status: 'failed', problem, leads: [], dropped: [], steps }, failedAt, sample, provider)).then(
             () => undefined,
           );
           setHunt((current) => ({
@@ -1222,13 +1231,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       saveProfile: async (profile) => {
         const clean = cleanProfile(profile);
-        const change = (current: AppData) => {
-          const next = { ...current, profile: clean };
-          // Made on a copy already handed to a write, so the profile is all it holds that could be lost.
-          if (loaded.current === current) spokenFor.current.add(next);
-          return next;
-        };
-        const outcome = await commit(change, undefined, 'take-back');
+        const outcome = await commit(answeredFor((current) => ({ ...current, profile: clean })), undefined, 'take-back');
         return outcome === 'saved' || outcome === 'memory';
       },
 
@@ -1256,7 +1259,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // A call that didn't say what it used is charged at its bound, never at $0.
           if (result.usage.unreported > 0) budget.chargeUnreported(result.bound);
           const record = { date: today, sample: false, listCost: budget.runCost(result.usage), unreported: result.usage.unreported };
-          if (stands()) void commit((current) => addExtraSpend(current, record));
+          void keeps(stands)((current) => addExtraSpend(current, record));
         }
         return result;
       },
@@ -1788,7 +1791,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         startOver(fresh);
       },
     };
-  }, [startHunt, tabSync, takeKeys, commit]);
+  }, [startHunt, tabSync, takeKeys, commit, answeredFor, keeps]);
 
   const state = useMemo<AppState>(
     () => ({ ready, data, now, today, persistence, saveFailed, loadFailed, savingOff, changedElsewhere, keyLock, reloads, boardFilter, applicationsView, interruptedHunt, recordsTick, keyProviders, readerKey, hunt, actions }),
