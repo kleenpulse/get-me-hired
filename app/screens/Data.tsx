@@ -15,6 +15,7 @@ import { clearFolderBase, clearFolderHandle, loadFolderBase, loadFolderHandle, s
 import { baseAfterRead } from '../folder-sync';
 import { saveToLinkedFolder } from '../folder-save';
 import { checkFirst, importDialogWords, importMessage, type Source } from '../folder-message';
+import { focusLost } from '../focus';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { strings } from '../strings';
@@ -288,8 +289,17 @@ function FolderCard() {
   const [folder, setFolder] = useState<LinkedFolder | null>(null);
   const [access, setAccess] = useState<FolderAccess | null>(null);
   const [pending, setPending] = useState<Incoming | null>(null);
-  const [busy, setBusy] = useState<'reading' | 'saving' | null>(null);
+  // One thing at a time: a Read or a Save goes on in the folder it started in, so the link can't go meanwhile.
+  // 'asking' is the browser's own question, for read access.
+  const [busy, setBusy] = useState<'reading' | 'saving' | 'asking' | 'unlinking' | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
+  // Unlink, or the question for access, has ended. Its button was off meanwhile, so the focus was dropped: the effect
+  // below gives it back, or to the card's title when Unlink worked and its button is gone. Never to "Link a folder",
+  // which takes its place: Enter held a moment too long would press it and open the folder picker.
+  const [ended, setEnded] = useState<'unlink' | 'ask' | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const reconnectButton = useRef<HTMLButtonElement>(null);
+  const unlinkButton = useRef<HTMLButtonElement>(null);
   // Whether this browser may hold the link: false when it couldn't be saved, so it is only this tab's.
   const stored = useRef(false);
   const supported = canLinkFolder();
@@ -312,6 +322,16 @@ function FolderCard() {
       active = false;
     };
   }, [supported]);
+
+  // No list of deps: with nothing asked it returns at once, and it runs once the buttons work again.
+  useEffect(() => {
+    if (!ended || busy) return;
+    // Used once: a later render never moves the focus.
+    setEnded(null);
+    // The focus stays wherever the user put it meanwhile.
+    if (!focusLost(document.activeElement, document.body)) return;
+    (ended === 'ask' ? reconnectButton.current : (unlinkButton.current ?? title.current))?.focus();
+  });
 
   const read = async (handle: LinkedFolder) => {
     setBusy('reading');
@@ -351,9 +371,12 @@ function FolderCard() {
 
   const reconnect = async () => {
     if (!folder) return;
+    setBusy('asking');
     const next = await folder.requestPermission({ mode: 'read' }).catch(() => 'denied' as const);
+    setBusy(null);
     setAccess(next);
     if (next === 'granted') await read(folder);
+    else setEnded('ask');
   };
 
   const save = async () => {
@@ -371,11 +394,14 @@ function FolderCard() {
   const unlink = async () => {
     // Emptied first, so the same sentence twice is still read out.
     setMessage(null);
+    setBusy('unlinking');
     // Only the app's link goes. The folder and its files are left as they are.
     const gone = await clearFolderHandle().then(
       () => true,
       () => false,
     );
+    setBusy(null);
+    setEnded('unlink');
     // Still held by the browser, so it would be linked again after a reload. A link that was never stored just goes.
     if (!gone && stored.current) return setMessage({ tone: 'failure', text: f.notUnlinked });
     stored.current = false;
@@ -386,7 +412,9 @@ function FolderCard() {
 
   return (
     <Card className="flex flex-col gap-3">
-      <h2 className="type-card-title">{f.title}</h2>
+      <h2 ref={title} tabIndex={-1} className="type-card-title">
+        {f.title}
+      </h2>
       {!supported ? (
         <p className="max-w-[68ch] type-body">{f.unsupported}</p>
       ) : (
@@ -411,12 +439,12 @@ function FolderCard() {
               </>
             )}
             {folder && access !== 'granted' && (
-              <Button icon={FolderOpen} onClick={() => void reconnect()}>
+              <Button ref={reconnectButton} icon={FolderOpen} disabled={busy !== null} onClick={() => void reconnect()}>
                 {f.reconnect}
               </Button>
             )}
             {folder && (
-              <Button variant="quiet" onClick={() => void unlink()}>
+              <Button ref={unlinkButton} variant="quiet" disabled={busy !== null} onClick={() => void unlink()}>
                 {f.unlink}
               </Button>
             )}
