@@ -208,7 +208,15 @@ export class TabSync {
         return 'failed';
       }
       const before = this.generation;
-      await this.readNow();
+      try {
+        await this.readNow();
+      } catch {
+        // The other tab's save can't be read either. The revision is still the old one, so the next write is refused
+        // too, and reads again.
+        this.failed = true;
+        back();
+        return 'failed';
+      }
       if (this.outdated) {
         back();
         return 'newer';

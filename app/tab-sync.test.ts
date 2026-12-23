@@ -11,9 +11,14 @@ function sharedStorage(initial: AppData | null) {
   let newer = false;
   let saves = 0;
   let failing = 0;
+  let unreadable = 0;
   const storage: SyncStorage = {
     load: async () => {
       await gate;
+      if (unreadable > 0) {
+        unreadable -= 1;
+        throw new Error('The read failed');
+      }
       // Like loadData on a record stamped with a version this app doesn't read.
       if (newer) throw new NewerDataError();
       return record;
@@ -37,6 +42,10 @@ function sharedStorage(initial: AppData | null) {
     /** The next `count` saves fail for a reason that isn't another tab (a plain Error), as a broken store would. */
     failSaves: (count: number) => {
       failing = count;
+    },
+    /** The next `count` reads fail, as when the browser won't open the store. */
+    failReads: (count: number) => {
+      unreadable = count;
     },
     /** Another tab, running a newer app, saves data in a format this one can't read. */
     newerTabSaves: () => {
@@ -551,6 +560,35 @@ describe('a change that says it was not saved takes itself back', () => {
     expect(await mine.sync.write(target(before, 30), undefined, { to: before, unstored: false })).toBe('dropped');
     expect(mine.shown).toHaveLength(1);
     expect(mine.restored).toEqual([]);
+    expect(mine.dropped()).toBe(1);
+  });
+
+  it('is a failed write when the read after a refusal fails, and the next writes read and land', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const before = mine.sync.start(at(2))!;
+    shared.otherTabSaves({ settings: { ...at(2).settings, monthlyCap: 9 } });
+    shared.failReads(1);
+    expect(await mine.sync.write(target(before, 30), undefined, { to: before, unstored: false })).toBe('failed');
+    expect(mine.restored.map(plain)).toEqual([plain(before)]);
+    expect([mine.shown.length, mine.dropped()]).toEqual([0, 0]);
+
+    // The tab still holds the old revision: it never writes over the other tab's save, it reads it in.
+    const again = mine.restored[0]!;
+    expect(await mine.sync.write(target(again, 30), undefined, { to: again, unstored: false })).toBe('dropped');
+    expect(mine.shown[0]).toMatchObject({ settings: { monthlyCap: 9 } });
+    expect(await mine.sync.write(target(mine.shown[0]!, 30))).toBe('saved');
+    expect(shared.record()).toMatchObject({ settings: { monthlyCap: 9, dailyTarget: 30 } });
+  });
+
+  it('that failed read owes a write, for a change nobody takes back', async () => {
+    const shared = sharedStorage(at(2));
+    const mine = tab(shared.storage);
+    const changed = target(mine.sync.start(at(2))!, 30);
+    shared.otherTabSaves({ settings: { ...at(2).settings, monthlyCap: 9 } });
+    shared.failReads(1);
+    expect(await mine.sync.write(changed)).toBe('failed');
+    expect(await mine.sync.settle(changed)).toEqual({ outcome: 'dropped', wrote: true });
     expect(mine.dropped()).toBe(1);
   });
 
