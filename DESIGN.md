@@ -441,6 +441,8 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 
 **Focus.** Every focusable control shows a 2px ring with a 2px gap: black in light, white in dark, white on the rail and inside any inverse surface, black inside any tint. It appears only for keyboard focus.
 
+**A held key.** Enter held down presses a button once. The repeats do nothing, so a focus that moves to the next button after an action never presses that one too.
+
 ### Pieces
 
 | Piece | Spec |
