@@ -600,6 +600,6 @@ describe('the wiring (it needs a browser: these hold only where each step stands
     const hook = source('./use-notes.ts');
     // Waiting words meet a changed note before the box takes it in.
     expect(hook).toMatch(/if \(held === lastSaved\.current\) return;\n[^\n]*\n\s+if \(saver\.current\?\.flush\(\)\) return;/);
-    expect(hook).toContain('if (now !== notes) saver.current?.saved(now);');
+    expect(hook).toContain('if (now !== notes) show(now);');
   });
 });

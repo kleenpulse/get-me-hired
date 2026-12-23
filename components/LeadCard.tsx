@@ -401,6 +401,7 @@ function NotesBlock({ lead }: { lead: Lead }) {
         {t.notesLabel}
       </label>
       <textarea
+        ref={box.area}
         id={id}
         name="notes"
         rows={3}

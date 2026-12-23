@@ -946,6 +946,7 @@ function NotesCard({ application, open }: { application: AppApplication; open: b
       {open ? (
         <>
           <textarea
+            ref={box.area}
             name="application-notes"
             rows={4}
             maxLength={NOTES_MAX}
