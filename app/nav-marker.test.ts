@@ -28,6 +28,14 @@ describe('the marker of the chosen screen', () => {
     expect(outside).not.toContain('<NavItem');
   });
 
+  it('leaves the rail’s empty column out of what the browser holds on to while the page changes above', () => {
+    // The first thing on the screen is the browser's anchor. This column is as tall as the page and never moves: with it
+    // as the anchor, a sentence that came in above pushed down what the user was reading, on every wide screen.
+    const column = shell.match(/<div className="([^"]*)">\s*<m\.nav\b[^>]*on-rail/)![1]!.split(' ');
+    expect(column).toContain('[overflow-anchor:none]');
+    expect(shell.match(/overflow-anchor/g)).toHaveLength(1);
+  });
+
   it('is printed with its rail once, not on every page', () => {
     const rail = shell.match(/<m\.nav\b[^>]*on-rail[^>]*>/)![0];
     expect(rail).toMatch(/[ "]print:absolute[ "]/);

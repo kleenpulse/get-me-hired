@@ -98,8 +98,10 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
             It is `fixed` with `layoutScroll`, and never sticky: only then does motion leave the page's scroll out when it
             measures the marker. On Back and Forward the browser puts the scroll back between two of those measures, and
             the marker would fly in from as far away as the page was scrolled. On paper it is `absolute`, since a fixed
-            element is printed on every page. */}
-        <div className="m-2 hidden w-52 shrink-0 lg:block">
+            element is printed on every page.
+            Its column is no place for the browser to hold on to: empty, and as tall as the page, it is the first thing
+            found on the screen and never moves, so whatever came in above pushed down what the user was reading. */}
+        <div className="m-2 hidden w-52 shrink-0 [overflow-anchor:none] lg:block">
           <m.nav
             layoutScroll
             aria-label={strings.nav.label}
