@@ -46,6 +46,7 @@ import { asWhole, cadenceForm, followedCadence, followedNumber, followedTyped, r
 import { spendRecords } from '../cap';
 import { useKeptFocus } from '../kept-focus';
 import { SAID_ROOM, showBoth } from '../said';
+import { afterSending } from '../sent-field';
 import type { AppData } from '../data';
 import { fundingPagesAtMost } from '../sources';
 import { useApp } from '../state';
@@ -177,7 +178,7 @@ function KeyCard({ id }: { id: KeyId }) {
     if (!result.ok) return setOutcome({ kind: 'problem', problem: result.problem });
     try {
       await actions.saveKey(id, key);
-      setKey('');
+      setKey(afterSending(key));
       setShown(false);
       setOutcome({ kind: 'connected' });
     } catch {

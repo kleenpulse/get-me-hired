@@ -98,7 +98,8 @@ describe('the Bank’s entries: what a delete, a merge or a split says', () => {
   it('has one way out: the words are drawn, then the focus moves, then the words are brought on the screen', () => {
     const finish = part(entries, 'const finish = (change: () => void, words?: string, pressed?: Element) => {', '\n  };');
     inOrder(finish, 'flushSync(() => {', 'change();', 'setSaid(', '});', 'focusAndShow(document.getElementById(headingId) ?? addRole.current, saidLine.current, pressed);');
-    expect(entries.match(/focusAndShow\(/g)).toHaveLength(1);
+    // Of the panel: a fact's form gives the focus to a field of its own, with no words.
+    expect(part(entries, 'export function EditableEntries(', '\nexport function PersonForm(').match(/focusAndShow\(/g)).toHaveLength(1);
     // Beside `finish`, the words are only ever taken away.
     expect(entries.match(/setSaid\((?!null\))/g)).toHaveLength(1);
     for (const caller of ['closeForm(into, mg.merged(', "closeForm('', w.entryRemoved(name), origin);", 'finish(() => {}, w.factRemoved, origin);', 'closeForm(id, mg.splitDone(']) expect(entries).toContain(caller);

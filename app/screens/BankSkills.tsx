@@ -15,6 +15,7 @@ import { addAlias, addSkill, removeAlias, removeSkill, renameSkill, setSkillGrou
 import { heldProblems, pruneHeld, removeSkillSentence, type CardMemory } from '../bank-screen';
 import { useKeptFocus } from '../kept-focus';
 import { focusAndShow, SAID_ROOM, showBoth } from '../said';
+import { afterSending } from '../sent-field';
 import { useApp } from '../state';
 import { strings } from '../strings';
 import { confirmedChange, useEdit, useLeaveGuard, type ProblemStore } from './BankEdit';
@@ -50,7 +51,7 @@ function NewSkill({ onAdding, onAdded }: { onAdding: () => void; onAdded: (name:
     if (result?.kind === 'ok') {
       flushSync(() => {
         onAdded(name.trim().replace(/\s+/g, ' '), (result as { applicationsChanged?: number }).applicationsChanged ?? 0);
-        setName('');
+        setName(afterSending(name));
       });
       // Added with Enter, the focus stays in the field, and the words are brought on the screen all the same.
       const title = document.getElementById(`${id}-title`);
@@ -162,7 +163,7 @@ function SkillCard({
     const result = await run((current) => addAlias(current, skill.name, alias));
     if (result?.kind === 'ok') {
       flushSync(() => {
-        setAlias('');
+        setAlias(afterSending(alias));
         after(result, skill.name, 'names');
       });
       focusAndShow(nameField(), saidLine.current);

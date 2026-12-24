@@ -453,6 +453,8 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 
 **A press never drops the focus.** A button that goes off while its change is saved has the focus again once it works. When it is gone, or stays off, the title of its card takes the focus, or the line that says what was done. When something was removed from a list for good, the words of the next one take it, never the next one's X: a second press would remove that one too. A chip does the same; an example that became one gives it to the next example, since an X takes a chip off again. A lead moved on the Board gives it to the tile at its place in the same column, the one above for the last, else to the column's heading: whoever goes down a column goes on there, and on a phone the other columns stand far below. The applications board follows its tile instead: there one application is moved along. A focus the user moved in the meantime stays where they put it.
 
+**A field is emptied only of what was sent.** A field that is cleared once its words are saved (a skill, a word to avoid, a quote to mark, a key) works meanwhile. What was typed in it since stays.
+
 **A late answer never takes the user back.** A key test takes seconds, and scrolling on meanwhile is the normal thing to do. The focus and the page move only while the press they answer is the last thing the user did. When they scrolled on and the place of the press has left the screen, the focus has its place again and the page stays still. When they pressed or went to something in another card, nothing moves. What was said is drawn, and read out, in every case.
 
 ### Pieces
