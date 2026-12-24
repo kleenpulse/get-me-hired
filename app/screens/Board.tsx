@@ -7,6 +7,7 @@
 
 import { Check } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { addDays } from '@/core/dates';
 import { emailedCount, type Lead, type LeadStatus } from '@/core/lead';
 import { useClearOffer } from '@/components/ClearOffer';
@@ -22,6 +23,7 @@ import { focusFell } from '../focus';
 import { roleText } from '../format';
 import { isScrubbed } from '../retention';
 import { Link } from '../router';
+import { focusAndShow, keyAfterLeave } from '../said';
 import { useApp, type MoveRecord } from '../state';
 import { strings } from '../strings';
 
@@ -259,6 +261,13 @@ function FilterBar({ shown, total }: { shown: number; total: number }) {
   );
 }
 
+/** What a moved lead left behind: its column, and the tiles that stood there with it, by key. */
+interface Left {
+  key: string;
+  status: LeadStatus;
+  before: readonly string[];
+}
+
 export function Board() {
   const { data, today, actions, boardFilter } = useApp();
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -285,8 +294,8 @@ export function Board() {
       (MAIN_STATUSES.includes(column.status) || data.leads.some((lead) => lead.status === column.status)),
   );
 
-  const [lastMove, setLastMove] = useState<{ record: MoveRecord; company: string; status: LeadStatus } | null>(null);
-  const [notNowAt, setNotNowAt] = useState<LeadAt | null>(null);
+  const [lastMove, setLastMove] = useState<{ record: MoveRecord; company: string; status: LeadStatus; left: Left } | null>(null);
+  const [notNowAt, setNotNowAt] = useState<(LeadAt & { byMenu: boolean }) | null>(null);
   const notNowFor = leadStillAt(data.leads, notNowAt);
   const [dragAt, setDragAt] = useState<LeadAt | null>(null);
   const dragged = leadStillAt(data.leads, dragAt);
@@ -314,32 +323,73 @@ export function Board() {
   const dateId = useId();
   const tomorrow = addDays(today, 1);
 
-  const moved = (lead: Lead, status: LeadStatus, snoozeUntil?: string) => {
-    const record = actions.setStatus(lead.key, status, snoozeUntil ? { snoozeUntil } : undefined);
-    if (!record) return;
-    setLastMove({ record, company: lead.company, status });
-    // A move into a column the filter hides still says where the lead went, and Undo works.
-    const hidden = boardFilter.statuses !== null && !boardFilter.statuses.includes(status);
-    setAnnouncement([t.moved(lead.company, strings.statuses[status]), hidden ? t.filter.hiddenColumn : '', t.changeBack].filter(Boolean).join(' '));
+  const tileOf = (key: string) => [...(columnsBox.current?.querySelectorAll<HTMLElement>('[data-open-lead]') ?? [])].find((tile) => tile.dataset.openLead === key);
+
+  /**
+   * A tile that moves takes the focus out of its column with it. The focus stays in the column: on the tile at its place,
+   * the one above for the last, else the column's heading. Whoever goes down a column goes on there, and on a phone the
+   * other columns stand far below. The applications board follows its tile instead: there one application is moved along.
+   */
+  const placeOf = (left: Left): HTMLElement | null => {
+    const heading = document.getElementById(`column-${left.status}`);
+    const keys = [...(heading?.closest('section')?.querySelectorAll<HTMLElement>('[data-open-lead]') ?? [])].map((tile) => tile.dataset.openLead ?? '');
+    const next = keyAfterLeave(left, keys);
+    return (next && tileOf(next)) || heading || document.getElementById('main');
   };
 
-  const move = (lead: Lead, status: LeadStatus) => {
+  /** Moves a lead, and gives what it left behind: its column, and the tiles as they stood there. Null when nothing moved. */
+  const moved = (lead: Lead, status: LeadStatus, snoozeUntil?: string): Left | null => {
+    const left = { key: lead.key, status: lead.status, before: columns.find((column) => column.status === lead.status)?.leads.map((held) => held.key) ?? [] };
+    // Drawn at once, so the focus has somewhere to go.
+    return flushSync(() => {
+      const record = actions.setStatus(lead.key, status, snoozeUntil ? { snoozeUntil } : undefined);
+      if (!record) return null;
+      setLastMove({ record, company: lead.company, status, left });
+      // A move into a column the filter hides still says where the lead went, and Undo works.
+      const hidden = boardFilter.statuses !== null && !boardFilter.statuses.includes(status);
+      setAnnouncement([t.moved(lead.company, strings.statuses[status]), hidden ? t.filter.hiddenColumn : '', t.changeBack].filter(Boolean).join(' '));
+      return left;
+    });
+  };
+
+  /** `byMenu`: from the tile's own menu, which leaves with the tile. A drag never had the focus. */
+  const move = (lead: Lead, status: LeadStatus, byMenu = false) => {
     if (status === lead.status) return;
     // Not now asks for a return date first. Cancelling changes nothing (FR-6.12).
     if (status === 'not-now') {
-      setNotNowAt({ key: lead.key, status: lead.status });
+      setNotNowAt({ key: lead.key, status: lead.status, byMenu });
       setReturnOn(addDays(today, 30));
       dialog.current?.showModal();
       return;
     }
-    moved(lead, status);
+    // The list the option was picked from still holds the focus.
+    const pressed = document.activeElement;
+    const left = moved(lead, status);
+    if (left && byMenu) focusAndShow(placeOf(left), null, pressed);
   };
 
+  // The Undo row goes with the press that ends it, and the focus with it. After Undo it goes to the tile that came back,
+  // else to where the move had left it. When its time runs out it had no focus, since it stands still while it has.
   const undo = () => {
     if (!lastMove) return;
-    const before = strings.statuses[lastMove.record.before.status];
-    setAnnouncement(actions.undoStatus(lastMove.record) ? t.undone(lastMove.company, before) : t.cantUndo(lastMove.company));
-    setLastMove(null);
+    const { record, company, left } = lastMove;
+    const back = flushSync(() => {
+      const undone = actions.undoStatus(record);
+      setAnnouncement(undone ? t.undone(company, strings.statuses[record.before.status]) : t.cantUndo(company));
+      setLastMove(null);
+      return undone;
+    });
+    focusAndShow((back && tileOf(left.key)) || placeOf(left), null);
+  };
+  // Its X asks for nothing but its going. Pressed with a mouse or a finger, the page stays where it is: whoever scrolled on
+  // to see where the lead went is not taken back. By keyboard the place of the focus has to be seen.
+  const dismiss = () => {
+    if (!lastMove) return;
+    const seen = document.activeElement?.matches(':focus-visible') === true;
+    flushSync(() => setLastMove(null));
+    const place = placeOf(lastMove.left);
+    if (seen) focusAndShow(place, null);
+    else place?.focus({ preventScroll: true });
   };
   const closeToast = useCallback(() => setLastMove(null), []);
   const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(returnOn) && returnOn >= tomorrow;
@@ -400,7 +450,7 @@ export function Board() {
               className="flex flex-col gap-3 transition-colors duration-150 md:w-[300px] md:shrink-0"
             >
               <div className="flex items-baseline justify-between gap-2">
-                <h2 id={`column-${status}`} className="type-card-title">
+                <h2 id={`column-${status}`} tabIndex={-1} className="type-card-title">
                   {strings.statuses[status]}
                 </h2>
                 <span className="text-ink-2 type-readout">{t.count(leads.length)}</span>
@@ -414,7 +464,7 @@ export function Board() {
                       key={lead.key}
                       lead={lead}
                       onOpen={() => setOpenKey(lead.key)}
-                      onMove={(status) => move(lead, status)}
+                      onMove={(status) => move(lead, status, true)}
                       dragging={dragged?.key === lead.key}
                       canDrag={wide}
                       onDragChange={(on) => setDragAt(on ? { key: lead.key, status: lead.status } : null)}
@@ -440,13 +490,19 @@ export function Board() {
           dismissLabel={t.dismiss}
           onUndo={undo}
           onClose={closeToast}
+          onDismiss={dismiss}
         />
       )}
 
       <dialog
         ref={dialog}
         aria-labelledby="not-now-title"
-        onClose={() => setNotNowAt(null)}
+        onClose={() => {
+          setNotNowAt(null);
+          // Closed with no answer: the menu it was asked from has the focus again. The browser would give it to the option
+          // that was picked, and that is gone.
+          if (notNowAt?.byMenu) focusAndShow(tileOf(notNowAt.key)?.closest('li')?.querySelector<HTMLElement>('[role=combobox]'), null, dialog.current);
+        }}
         className="on-float m-auto w-[min(440px,calc(100vw-2*var(--gutter)))] rounded-card p-5"
       >
         {notNowFor && (
@@ -457,8 +513,9 @@ export function Board() {
               if (!dateOk) return;
               // Answered: the move below is no change made elsewhere, which would close the question by itself.
               setNotNowAt(null);
-              moved(notNowFor, 'not-now', returnOn);
+              const left = moved(notNowFor, 'not-now', returnOn);
               dialog.current?.close();
+              if (left && notNowAt?.byMenu) focusAndShow(placeOf(left), null, dialog.current);
             }}
           >
             <h2 id="not-now-title" className="type-card-title">

@@ -2,8 +2,10 @@
 // it, a caption for help, and lists of items shown as chips (FR-3.4).
 
 import { Check, Plus, X } from 'lucide-react';
-import { useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { addItems, splitItems } from '@/core/profile';
+import { focusAndShow } from '@/app/said';
 import { strings } from '@/app/strings';
 import { cx } from './ui';
 
@@ -89,6 +91,8 @@ export function ChipField({ label, help, required, values, onChange, examples = 
   const [announcement, setAnnouncement] = useState('');
   const has = (item: string) => values.some((value) => value.toLowerCase() === item.toLowerCase());
   const ideas = examples.filter((example) => !has(example));
+  const box = useRef<HTMLDivElement>(null);
+  const all = (what: 'chip' | 'idea') => box.current?.querySelectorAll<HTMLElement>(`[data-${what}]`) ?? [];
 
   const add = (raw: string) => {
     const items = splitItems(raw).filter((item) => !has(item));
@@ -97,13 +101,29 @@ export function ChipField({ label, help, required, values, onChange, examples = 
     setAnnouncement(items.map(c.added).join(' '));
   };
 
+  // What was pressed goes with its change, and would take the focus along. After an X the words of the chip at its place
+  // have it, never that chip's own X: a second press would remove that one unread. With none left, the field has it.
   const remove = (item: string) => {
-    onChange(values.filter((value) => value !== item));
-    setAnnouncement(c.removed(item));
+    const at = values.indexOf(item);
+    flushSync(() => {
+      onChange(values.filter((value) => value !== item));
+      setAnnouncement(c.removed(item));
+    });
+    const left = all('chip');
+    focusAndShow(left[Math.min(at, left.length - 1)] ?? document.getElementById(id), null);
+  };
+
+  // An example only adds, and its X takes it off again, so the next example may have the focus: who adds three presses
+  // Enter three times. After the last one the words of the chip it became have it: the field would open a phone's keyboard.
+  const addIdea = (idea: string) => {
+    const at = ideas.indexOf(idea);
+    flushSync(() => add(idea));
+    const left = all('idea');
+    focusAndShow(left[Math.min(at, left.length - 1)] ?? [...all('chip')].at(-1), null);
   };
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div ref={box} className="flex flex-col gap-1.5">
       <FieldLabel htmlFor={id} required={required}>
         {label}
       </FieldLabel>
@@ -112,7 +132,9 @@ export function ChipField({ label, help, required, values, onChange, examples = 
         <ul aria-label={label} className="flex flex-wrap gap-2">
           {values.map((value) => (
             <li key={value} className="inline-flex min-h-9 items-center gap-1 rounded-pill bg-card-nested py-1 pr-1 pl-3.5 type-button">
-              {value}
+              <span data-chip tabIndex={-1}>
+                {value}
+              </span>
               <button
                 type="button"
                 aria-label={c.remove(value)}
@@ -166,8 +188,9 @@ export function ChipField({ label, help, required, values, onChange, examples = 
             <button
               key={idea}
               type="button"
+              data-idea
               aria-label={c.add(idea)}
-              onClick={() => add(idea)}
+              onClick={() => addIdea(idea)}
               className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-pill bg-card-nested px-3 type-small transition-transform duration-150 hover:brightness-95 active:scale-[0.98]"
             >
               <Plus size={14} strokeWidth={1.75} aria-hidden />
