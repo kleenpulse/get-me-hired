@@ -183,6 +183,60 @@ describe('a requirement or a knockout removed', () => {
   });
 });
 
+describe('Profile and the Bank’s forms: a chip', () => {
+  const chips = part(readFileSync(new URL('../components/fields.tsx', import.meta.url), 'utf8').replaceAll('\r\n', '\n'), 'export function ChipField(', '\n}\n');
+
+  it('removed gives the focus to the words of the one at its place, never to its X; with none left, to the field', () => {
+    inOrder(part(chips, 'const remove = (item: string) => {', '\n  };'), 'const at = values.indexOf(item);', 'flushSync(() => {', 'onChange(', '});', "const left = all('chip');", 'focusAndShow(left[Math.min(at, left.length - 1)] ?? document.getElementById(id), null);');
+    expect(chips).toContain('<span data-chip tabIndex={-1}>\n                {value}\n              </span>\n              <button\n');
+    expect(chips.match(/data-chip/g)).toHaveLength(1);
+  });
+
+  it('added from an example gives it to the next example, else to the words of the chip it became', () => {
+    inOrder(part(chips, 'const addIdea = (idea: string) => {', '\n  };'), 'const at = ideas.indexOf(idea);', 'flushSync(() => add(idea));', "const left = all('idea');", "focusAndShow(left[Math.min(at, left.length - 1)] ?? [...all('chip')].at(-1), null);");
+    expect(chips).toContain('data-idea\n');
+    expect(chips).toContain('onClick={() => addIdea(idea)}');
+  });
+});
+
+describe('the Board: a lead moved by its menu', () => {
+  const board = readFileSync(new URL('./screens/Board.tsx', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+
+  it('leaves the focus in its column: the tile at its place, else the heading, else the main content', () => {
+    inOrder(part(board, 'const placeOf = (left: Left): HTMLElement | null => {', '\n  };'), 'document.getElementById(`column-${left.status}`)', 'const next = keyAfterLeave(left, keys);', "return (next && tileOf(next)) || heading || document.getElementById('main');");
+    expect(board).toContain('<h2 id={`column-${status}`} tabIndex={-1} className="type-card-title">');
+  });
+
+  it('is drawn before the focus moves, and a drag moves none: it never had it', () => {
+    const moved = part(board, 'const moved = (lead: Lead, status: LeadStatus, snoozeUntil?: string): Left | null => {', '\n  };');
+    // The tiles as they stood are taken before the change.
+    inOrder(moved, 'before: columns.find(', 'return flushSync(() => {', 'actions.setStatus(');
+    inOrder(part(board, 'const move = (lead: Lead, status: LeadStatus, byMenu = false) => {', '\n  };'), 'const pressed = document.activeElement;', 'const left = moved(lead, status);', 'if (left && byMenu) focusAndShow(placeOf(left), null, pressed);');
+    expect(board).toContain('onMove={(status) => move(lead, status, true)}');
+    expect(board).toContain('if (lead) move(lead, status);');
+  });
+
+  it('Not now: the same after its yes, and back on the menu it was asked from after a no', () => {
+    expect(board).toContain('setNotNowAt({ key: lead.key, status: lead.status, byMenu });');
+    inOrder(board, "const left = moved(notNowFor, 'not-now', returnOn);", 'dialog.current?.close();', 'if (left && notNowAt?.byMenu) focusAndShow(placeOf(left), null, dialog.current);');
+    expect(board).toContain("if (notNowAt?.byMenu) focusAndShow(tileOf(notNowAt.key)?.closest('li')?.querySelector<HTMLElement>('[role=combobox]'), null, dialog.current);");
+  });
+
+  it('Undo: the tile that came back, else its place. The X of its row: its place, and no scroll but for a keyboard', () => {
+    inOrder(part(board, 'const undo = () => {', '\n  };'), 'flushSync(() => {', 'actions.undoStatus(record)', 'focusAndShow((back && tileOf(left.key)) || placeOf(left), null);');
+    inOrder(part(board, 'const dismiss = () => {', '\n  };'), "const seen = document.activeElement?.matches(':focus-visible') === true;", 'flushSync(() => setLastMove(null));', 'if (seen) focusAndShow(place, null);', 'else place?.focus({ preventScroll: true });');
+    // Its time running out takes no focus: it stands still while the row has it.
+    expect(board).toContain('const closeToast = useCallback(() => setLastMove(null), []);');
+    expect(board).toContain('onClose={closeToast}\n          onDismiss={dismiss}\n');
+  });
+
+  it('is the one board that does so: the applications board follows its tile, both on purpose', () => {
+    const design = readFileSync(new URL('../DESIGN.md', import.meta.url), 'utf8');
+    expect(design).toContain('whoever goes down a column goes on there');
+    expect(design).toContain('The applications board follows its tile instead');
+  });
+});
+
 describe('a double click', () => {
   it('marks once, and says nothing of words that are gone', () => {
     expect(applications).toContain('onClick={(event) => void (event.detail < 2 && add())}>');

@@ -32,6 +32,33 @@ describe('the last press', () => {
     }
   });
 
+  describe('that ended somewhere else than it began', () => {
+    // The browser gives the click to whatever holds both ends.
+    const card = {};
+    const inCard = (more: object = {}) => Object.assign(element({ top: 300 }), { closest: (selector: string) => (selector === 'dialog, article, section' ? card : null), contains: () => false }, more);
+    const holds = (tagName: string, id = '') => Object.assign(element({ tagName, id }), { contains: () => true });
+    const began = inCard();
+
+    it('is what the pointer went down on, when that stands in a card and the click fell outside it', () => {
+      // An option chosen with the button held down, words selected and let go in the margin, or between two cards.
+      for (const outside of [holds('BODY'), holds('MAIN', 'main'), holds('DIV')]) expect(noteOf(before, event('click', outside, { detail: 1 }), began)).toEqual({ on: began, top: 1300, bottom: 1340, scrolled: false });
+    });
+
+    it('is the click’s own place inside one card, and on an empty part of the page', () => {
+      const button = inCard({ contains: () => true });
+      expect(noteOf(before, event('click', button, { detail: 1 }), began)?.on).toBe(button);
+      const page = holds('BODY');
+      expect(noteOf(before, event('click', page, { detail: 1 }), page)?.on).toBe(page);
+    });
+
+    it('is never an older one: a key’s click has no pointer, and another card’s holds nothing of it', () => {
+      expect(noteOf(before, event('click', holds('BODY'), { detail: 0 }), began)?.on).not.toBe(began);
+      expect(noteOf(before, event('click', other, { detail: 0 }), began)?.on).toBe(other);
+      const elsewhere = Object.assign(element(), { contains: () => false });
+      expect(noteOf(before, event('click', elsewhere, { detail: 1 }), began)?.on).toBe(elsewhere);
+    });
+  });
+
   it('is never a click made by code, nor something that is no element', () => {
     expect(noteOf(before, event('click', other, { isTrusted: false }))).toBe(before);
     for (const none of [null, {}]) expect(noteOf(before, event('click', none))).toBe(before);
@@ -80,6 +107,12 @@ describe('mountLastPress', () => {
     expect(lastPress()).toEqual(before);
     heard(event('wheel', other));
     expect(lastPress()).toEqual(scrolled);
+    // The pointer goes down on a list's button and comes up on an option: the browser gives the click to the page.
+    const trigger = Object.assign(element({ top: 300 }), { closest: (selector: string) => (selector === 'dialog, article, section' ? {} : null) });
+    heard(event('pointerdown', trigger));
+    expect(lastPress()).toEqual(scrolled);
+    heard(event('click', Object.assign(element({ tagName: 'BODY' }), { contains: () => true }), { detail: 1 }));
+    expect(lastPress()?.on).toBe(trigger);
   });
 
   it('is started once, before the app is drawn', () => {
