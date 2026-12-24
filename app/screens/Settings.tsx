@@ -44,6 +44,8 @@ import { askConfirm } from '../confirm';
 import { askThenSave, closesSentence, dayStatus, passphraseStatus, passphraseWork, retentionSentence, retentionStatus, type PassphraseLine } from '../settings-confirm';
 import { asWhole, cadenceForm, followedCadence, followedNumber, followedTyped, readCadence, sameCadence, savedOnLeave, shownDelays, type CadenceForm, type TypedNumber } from '../settings-follow';
 import { spendRecords } from '../cap';
+import { useKeptFocus } from '../kept-focus';
+import { SAID_ROOM, showBoth } from '../said';
 import type { AppData } from '../data';
 import { fundingPagesAtMost } from '../sources';
 import { useApp } from '../state';
@@ -222,12 +224,31 @@ function KeyCard({ id }: { id: KeyId }) {
         return { tone: 'warning' as const, text: k.pasteFailed };
     }
   })();
+  const words = message && (
+    <Banner tone={message.tone} icon={message.tone === 'info' ? Check : TriangleAlert}>
+      {message.text}
+    </Banner>
+  );
+  // What Remove says stands under the title, which has the focus then: the button it was said beside is gone, and the
+  // card's end is more than a phone's screen away. The line for the ear is another one, and never drawn: a line that
+  // starts or stops taking room makes the browser lose the place of a user who scrolled on.
+  const atTitle = message !== null && outcome?.kind === 'removed';
+  // Test is off while it runs, and has the focus again after. Remove is gone with its key: the card's title takes it.
+  const title = useRef<HTMLHeadingElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const said = useRef<HTMLDivElement>(null);
+  const kept = useKeptFocus({ standIn: () => title.current, busy: testing, said: () => (message ? said.current : null) });
+  // The outcome whose words are on the page now, so nothing is brought on the screen before they are.
+  const spoken = message ? outcome : null;
+  useEffect(() => {
+    if (spoken) showBoth(spoken.kind === 'removed' ? title.current : form.current, said.current, form.current);
+  }, [spoken]);
 
   return (
     <Card aria-labelledby={titleId} className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 id={titleId} className="type-card-title">
+          <h2 id={titleId} ref={title} tabIndex={-1} className="type-card-title">
             {k.title(info.name)}
           </h2>
           {!provider && <Tag>{k.optional}</Tag>}
@@ -240,6 +261,11 @@ function KeyCard({ id }: { id: KeyId }) {
           </span>
         )}
       </div>
+      {atTitle && (
+        <div ref={said} aria-hidden="true" className={SAID_ROOM}>
+          {words}
+        </div>
+      )}
 
       {provider ? (
         // The FR-2.2 check results, so the user knows before getting a key (AC-2.2, D13).
@@ -284,6 +310,8 @@ function KeyCard({ id }: { id: KeyId }) {
         </p>
       ) : (
       <form
+        ref={form}
+        {...kept}
         className="flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault();
@@ -336,12 +364,13 @@ function KeyCard({ id }: { id: KeyId }) {
       </form>
       )}
 
-      <div role="status" aria-live="polite">
-        {message && (
-          <Banner tone={message.tone} icon={message.tone === 'info' ? Check : TriangleAlert}>
-            {message.text}
-          </Banner>
-        )}
+      {words && !atTitle && (
+        <div ref={said} aria-hidden="true" className={SAID_ROOM}>
+          {words}
+        </div>
+      )}
+      <div role="status" aria-live="polite" className="sr-only">
+        {words}
       </div>
 
       <div className="flex flex-col gap-1.5 rounded-tile bg-card-nested p-3">
@@ -430,8 +459,29 @@ function PassphraseCard() {
   const encrypted = keyLock === 'locked' || keyLock === 'unlocked';
   const line = message && (message.encrypted ?? encrypted) === encrypted ? message : null;
 
+  // Every button here is off while one of them works, and most are gone after it: the card's title takes the focus. What
+  // was done is said under it. What went wrong is said at the end, beside the button that has the focus again. The ear has
+  // its own line, as in the key cards.
+  const title = useRef<HTMLHeadingElement>(null);
+  const said = useRef<HTMLDivElement>(null);
+  const kept = useKeptFocus({ standIn: () => title.current, busy, said: () => (line ? said.current : null) });
+  const atTitle = line?.tone === 'info';
+  // Set by a press in this card: an outcome that comes after Settings was left and opened again never moves the page.
+  const pressedHere = useRef(false);
+  useEffect(() => {
+    if (!line || !pressedHere.current) return;
+    pressedHere.current = false;
+    showBoth(title.current, said.current, title.current?.closest('section'));
+  }, [line]);
+  const words = line && (
+    <Banner tone={line.tone} icon={line.tone === 'info' ? Check : TriangleAlert}>
+      {line.text}
+    </Banner>
+  );
+
   /** `after` tells whether the keys are encrypted once the work is done. */
   const run = (after: boolean, work: () => Promise<string>) => {
+    pressedHere.current = true;
     setMessage(null);
     // Refused silently while another passphrase action runs: every button that starts one is off then.
     void passphraseWork.run(async () => {
@@ -446,13 +496,18 @@ function PassphraseCard() {
   };
 
   return (
-    <Card aria-labelledby="passphrase-title" className="flex flex-col gap-4">
+    <Card aria-labelledby="passphrase-title" className="flex flex-col gap-4" {...kept}>
       <div className="flex flex-col gap-1">
-        <h2 id="passphrase-title" className="type-card-title">
+        <h2 id="passphrase-title" ref={title} tabIndex={-1} className="type-card-title">
           {p.title}
         </h2>
         <p className="max-w-[68ch] text-ink-2 type-small">{p.caption}</p>
       </div>
+      {atTitle && (
+        <div ref={said} aria-hidden="true" className={SAID_ROOM}>
+          {words}
+        </div>
+      )}
       <p className="max-w-[68ch] type-body">
         {keyLock === 'none' ? p.none : keyLock === 'locked' ? p.locked : keyLock === 'damaged' ? p.damaged : p.unlockedNote}
       </p>
@@ -478,6 +533,7 @@ function PassphraseCard() {
           className="flex flex-col gap-3"
           onSubmit={(event) => {
             event.preventDefault();
+            pressedHere.current = true;
             setMessage(null);
             void passphraseWork.run(async () => {
               try {
@@ -557,12 +613,13 @@ function PassphraseCard() {
         </form>
       )}
 
-      <div role="status" aria-live="polite">
-        {line && (
-          <Banner tone={line.tone} icon={line.tone === 'info' ? Check : TriangleAlert}>
-            {line.text}
-          </Banner>
-        )}
+      {words && !atTitle && (
+        <div ref={said} aria-hidden="true" className={SAID_ROOM}>
+          {words}
+        </div>
+      )}
+      <div role="status" aria-live="polite" className="sr-only">
+        {words}
       </div>
 
       <ul className="flex list-disc flex-col gap-1 pl-5">

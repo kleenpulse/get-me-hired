@@ -31,16 +31,16 @@ const inOrder = (code: string, ...marks: string[]) => {
 
 describe('bringing a sentence on the screen', () => {
   it('gives the focus first: a focus centres its own element, and would undo the scroll', () => {
-    inOrder(part(source('./said.ts'), 'export function focusAndShow(', '\n}'), 'target?.focus();', 'showBoth(target, sentence);');
+    inOrder(part(source('./said.ts'), 'export function focusAndShow(', '\n}'), 'const may = mayMove([target, sentence, pressed]);', "if (may === 'nothing') return;", 'target?.focus(', 'showBoth(target, sentence);');
   });
 
   it('the sentence comes last, so it is the one seen whole when both don’t fit', () => {
-    inOrder(part(source('./said.ts'), 'export function showBoth(', '\n}'), "target?.scrollIntoView({ block: 'nearest' });", "sentence?.scrollIntoView({ block: 'nearest' });");
+    inOrder(part(source('./said.ts'), 'export function showBoth(', '\n}'), 'const stayed = !focusLost(active, document.body) && pressed?.contains(active);', "(stayed ? active : target)?.scrollIntoView({ block: 'nearest' });", "sentence?.scrollIntoView({ block: 'nearest' });");
   });
 
   it('asks where the user is first, and is the only way a screen scrolls to its words', () => {
-    inOrder(part(source('./said.ts'), 'export function showBoth(', '\n}'), 'if (heldElsewhere(document.activeElement, document.body, [target, sentence])) return;', 'scrollIntoView');
-    for (const screen of [today, data, savedCv, entries, parts, skills]) expect(screen).not.toContain('scrollIntoView');
+    inOrder(part(source('./said.ts'), 'export function showBoth(', '\n}'), "if (mayMove([target, sentence, pressed]) !== 'focus and page') return;", 'scrollIntoView');
+    for (const screen of [today, data, savedCv, entries, parts, skills, source('./screens/Settings.tsx'), source('./screens/Applications.tsx')]) expect(screen).not.toContain('scrollIntoView');
   });
 
   it('the page knows its bottom bar on a phone: what is brought on the screen stops above it', () => {
@@ -94,12 +94,12 @@ describe('the saved CV: what a save says', () => {
 
 describe('the Bank’s entries: what a delete, a merge or a split says', () => {
   it('has one way out: the words are drawn, then the focus moves, then the words are brought on the screen', () => {
-    const finish = part(entries, 'const finish = (change: () => void, words?: string) => {', '\n  };');
-    inOrder(finish, 'flushSync(() => {', 'change();', 'setSaid(', '});', 'focusAndShow(document.getElementById(headingId) ?? addRole.current, saidLine.current);');
+    const finish = part(entries, 'const finish = (change: () => void, words?: string, pressed?: Element) => {', '\n  };');
+    inOrder(finish, 'flushSync(() => {', 'change();', 'setSaid(', '});', 'focusAndShow(document.getElementById(headingId) ?? addRole.current, saidLine.current, pressed);');
     expect(entries.match(/focusAndShow\(/g)).toHaveLength(1);
     // Beside `finish`, the words are only ever taken away.
     expect(entries.match(/setSaid\((?!null\))/g)).toHaveLength(1);
-    for (const caller of ['closeForm(into, mg.merged(', "closeForm('', w.entryRemoved(name));", 'finish(() => {}, w.factRemoved);', 'closeForm(id, mg.splitDone(']) expect(entries).toContain(caller);
+    for (const caller of ['closeForm(into, mg.merged(', "closeForm('', w.entryRemoved(name), origin);", 'finish(() => {}, w.factRemoved, origin);', 'closeForm(id, mg.splitDone(']) expect(entries).toContain(caller);
   });
 
   it('stands above the entry, or in the line at the top when none is left, which is there before the words are', () => {
@@ -118,7 +118,7 @@ describe('the CV parts: what a part says', () => {
 
   it('is drawn before the focus moves, after a save and after a delete', () => {
     inOrder(part(parts, 'const close = (section: Section, words?: string) => {', '\n  };'), 'flushSync(', 'focusAndShow(');
-    inOrder(parts, 'flushSync(() => setNotice({ part: section, text: p.removed[section] }));', 'focusAndShow(line, line);');
+    inOrder(parts, 'flushSync(() => setNotice({ part: section, text: p.removed[section] }));', 'focusAndShow(line, line, origin);');
     expect(parts).not.toContain('requestAnimationFrame');
   });
 

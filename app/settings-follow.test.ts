@@ -140,7 +140,10 @@ describe('Settings, while another tab saves', () => {
   it('a line that another tab made untrue is not drawn: a key added or removed, and how the keys are stored', () => {
     expect(settings).toContain("if (outcome.kind === (hasKey ? 'removed' : 'connected')) return null;");
     expect(settings).toContain('const line = message && (message.encrypted ?? encrypted) === encrypted ? message : null;');
-    expect(settings).toContain('{line && (');
+    // Drawn from the line and from nothing else, in both places it can stand.
+    const card = settings.slice(settings.indexOf('function PassphraseCard()'), settings.indexOf('export function Settings()'));
+    expect(card).toContain('  const words = line && (\n    <Banner tone={line.tone}');
+    expect(card).not.toMatch(/message\.(?:text|tone)/);
     // Each passphrase action says how the keys are stored once it is done.
     expect(settings.match(/run\(false, async \(\) => \(await actions\.(?:forgetKeys|removePassphrase)\(\)/g)).toHaveLength(3);
     expect(settings.match(/run\(true, async \(\) => \(await actions\.setPassphrase\(/g)).toHaveLength(1);

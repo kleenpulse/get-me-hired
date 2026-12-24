@@ -19,7 +19,8 @@ import { checkFirst, importDialogWords, importMessage, type Source } from '../fo
 import { focusLost } from '../focus';
 import { applyBlocks } from '../found';
 import { isAnswer } from '../question';
-import { focusAndShow, keyAfterLeave, SAID_ROOM } from '../said';
+import { useKeptFocus } from '../kept-focus';
+import { focusAndShow, keyAfterLeave, SAID_ROOM, showBoth } from '../said';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { stable } from '../stable';
@@ -61,6 +62,14 @@ function BlockCard() {
   // worked out from the list as it is now, so the words are never in both and never in neither.
   const lineAbove = line ? keyAfterLeave(line.left, data.doNotContact.map(entryKey)) : null;
   const said = useRef<HTMLDivElement>(null);
+  // Block is off once the field is empty again: the card's heading takes the focus. Only the form is looked after: an X
+  // below has its own rule.
+  const form = useRef<HTMLFormElement>(null);
+  const kept = useKeptFocus({ standIn: () => heading.current, said: () => (line ? said.current : null) });
+  // What the form says stands right under it, and is brought on the screen with it, whatever was pressed.
+  useEffect(() => {
+    if (message && !message.left) showBoth(form.current, said.current);
+  }, [message]);
   const lineWords = line && (
     <Banner tone={line.tone} icon={line.tone === 'info' ? Check : TriangleAlert}>
       {line.text}
@@ -103,6 +112,8 @@ function BlockCard() {
       </h2>
       <p className="max-w-[68ch] type-body">{k.body}</p>
       <form
+        ref={form}
+        {...kept}
         className="flex flex-col gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();

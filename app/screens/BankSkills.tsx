@@ -13,7 +13,8 @@ import { Button, Card, cx, Eyebrow, IconButton } from '@/components/ui';
 import { SKILL_GROUPS, type Bank as FactBank, type Skill, type SkillGroup } from '@/core/bank';
 import { addAlias, addSkill, removeAlias, removeSkill, renameSkill, setSkillGroup, skillReach } from '@/core/bank-edit';
 import { heldProblems, pruneHeld, removeSkillSentence, type CardMemory } from '../bank-screen';
-import { focusAndShow, SAID_ROOM } from '../said';
+import { useKeptFocus } from '../kept-focus';
+import { focusAndShow, SAID_ROOM, showBoth } from '../said';
 import { useApp } from '../state';
 import { strings } from '../strings';
 import { confirmedChange, useEdit, useLeaveGuard, type ProblemStore } from './BankEdit';
@@ -38,17 +39,27 @@ function NewSkill({ onAdding, onAdded }: { onAdding: () => void; onAdded: (name:
   const [name, setName] = useState('');
   const [group, setGroup] = useState<SkillGroup>('tool');
   useLeaveGuard(name.trim() !== '');
+  // The panel's line, right under this card, says what was added.
+  const said = () => document.getElementById(PANEL_STATUS);
+  // Add is off once the field is empty again: the card's title takes the focus. Never the field, which would open a touch
+  // keyboard over the words.
+  const kept = useKeptFocus({ standIn: () => document.getElementById(`${id}-title`), busy, said });
   const add = async () => {
     onAdding();
     const result = await run((current) => addSkill(current, { name, group }));
     if (result?.kind === 'ok') {
-      onAdded(name.trim().replace(/\s+/g, ' '), (result as { applicationsChanged?: number }).applicationsChanged ?? 0);
-      setName('');
+      flushSync(() => {
+        onAdded(name.trim().replace(/\s+/g, ' '), (result as { applicationsChanged?: number }).applicationsChanged ?? 0);
+        setName('');
+      });
+      // Added with Enter, the focus stays in the field, and the words are brought on the screen all the same.
+      const title = document.getElementById(`${id}-title`);
+      showBoth(title, said(), title?.parentElement);
     }
   };
   return (
-    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3">
-      <h2 id={`${id}-title`} className="type-card-title">
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-3" {...kept}>
+      <h2 id={`${id}-title`} tabIndex={-1} className="type-card-title">
         {s.addTitle}
       </h2>
       {/* A form, so Enter in the name field adds. The submit is the one path for Enter and the click alike; a

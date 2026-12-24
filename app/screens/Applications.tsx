@@ -61,6 +61,8 @@ import type { AppApplication } from '../data';
 import { focusFell } from '../focus';
 import { ageText, datedDay, freshness, roleText, shortDate } from '../format';
 import { setLeaveGuard } from '../router';
+import { useKeptFocus } from '../kept-focus';
+import { focusAndShow } from '../said';
 import { useApp, type ApplicationsView } from '../state';
 import type { ApplicationRecord } from '../storage';
 import { strings } from '../strings';
@@ -1155,8 +1157,11 @@ function BriefCard({
       setBusy(false);
     });
     if (result.outcome === 'saved') {
-      onRecord({ ...record, brief: next, writtenAt: result.writtenAt });
-      setProblem(null);
+      // Drawn before this answers, so what a removal gives the focus to is on the page.
+      flushSync(() => {
+        onRecord({ ...record, brief: next, writtenAt: result.writtenAt });
+        setProblem(null);
+      });
       return true;
     }
     if (result.outcome === 'stale') {
@@ -1186,24 +1191,36 @@ function BriefCard({
     }
   };
 
+  // Mark is off while it saves, and drops the focus: it has it again once it works. Only the box it stands in is looked
+  // after: an X has its own rule, below.
+  const kept = useKeptFocus({ standIn: () => document.getElementById(`${id}-title`), busy });
+
   // A requirement goes with its evidence, so a requirement marked later can never inherit its links or strength.
-  const remove = (which: 'requirements' | 'knockouts', index: number) =>
-    void save(
+  //
+  // Its X is gone with it. The focus goes to the words of the one at its place in the same list, never to that one's X: a
+  // second press would remove it unread, and nothing brings it back. With that list empty, to the card's title.
+  const remove = async (which: 'requirements' | 'knockouts', index: number, pressed: Element) => {
+    const next =
       which === 'requirements'
         ? removeRequirement(brief, brief.requirements[index]?.id ?? '')
-        : { ...brief, knockouts: brief.knockouts.filter((_, at) => at !== index) },
-    );
+        : { ...brief, knockouts: brief.knockouts.filter((_, at) => at !== index) };
+    if (!(await save(next))) return;
+    const at = Math.min(index, next[which].length - 1);
+    focusAndShow(document.getElementById(at < 0 ? `${id}-title` : `${id}-${which}-${at}`), null, pressed);
+  };
 
-  const item = (key: string, kindWord: string, text: string, quoteText: string, needsReview: boolean | undefined, onRemove: () => void, extra?: React.ReactNode) => (
+  const item = (key: string, wordsId: string, kindWord: string, text: string, quoteText: string, needsReview: boolean | undefined, onRemove: (pressed: Element) => void, extra?: React.ReactNode) => (
     <li key={key} className={cx('flex flex-col gap-2 rounded-tile p-4', needsReview ? 'on-tint bg-tint-peach' : 'bg-background')}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-ink-2 type-eyebrow">{kindWord}</span>
-          <span className="break-words type-body-strong">{text}</span>
+          <span id={wordsId} tabIndex={-1} className="break-words type-body-strong">
+            {text}
+          </span>
           {/* The post's own words, as text: a quote is data, never markup. */}
           <q className="break-words text-ink-2 type-small">{quoteText}</q>
         </div>
-        <IconButton icon={X} label={b.remove(text)} disabled={busy} onClick={onRemove} />
+        <IconButton icon={X} label={b.remove(text)} disabled={busy} onClick={(event) => onRemove(event.currentTarget)} />
       </div>
       {extra}
       {needsReview && (
@@ -1218,7 +1235,7 @@ function BriefCard({
   return (
     <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
-        <h2 id={`${id}-title`} className="type-card-title">
+        <h2 id={`${id}-title`} tabIndex={-1} className="type-card-title">
           {b.title}
         </h2>
         <p className="max-w-[68ch] text-ink-2 type-body">{b.intro}</p>
@@ -1231,7 +1248,7 @@ function BriefCard({
           {brief.knockouts.length > 0 && (
             <ul aria-label={b.knockouts} className="flex flex-col gap-2">
               {brief.knockouts.map((knockout, index) =>
-                item(`k${index}`, b.knockoutWord, b.knockoutKinds[knockout.kind], knockout.quote, knockout.needsReview, () => remove('knockouts', index)),
+                item(`k${index}`, `${id}-knockouts-${index}`, b.knockoutWord, b.knockoutKinds[knockout.kind], knockout.quote, knockout.needsReview, (pressed) => void remove('knockouts', index, pressed)),
               )}
             </ul>
           )}
@@ -1240,11 +1257,12 @@ function BriefCard({
               {brief.requirements.map((requirement, index) =>
                 item(
                   requirement.id,
+                  `${id}-requirements-${index}`,
                   b.requirementKinds[requirement.kind],
                   requirement.label,
                   requirement.quote,
                   requirement.needsReview,
-                  () => remove('requirements', index),
+                  (pressed) => void remove('requirements', index, pressed),
                   requirement.skills.length > 0 ? (
                     <div className="flex flex-wrap gap-2">
                       {requirement.skills.map((skill) => (
@@ -1261,7 +1279,7 @@ function BriefCard({
         </>
       )}
 
-      <div className="flex flex-col gap-3 rounded-tile bg-background p-4">
+      <div className="flex flex-col gap-3 rounded-tile bg-background p-4" {...kept}>
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${id}-quote`} className="type-body-strong">
             {b.quote}
@@ -1298,12 +1316,13 @@ function BriefCard({
           {isRequirementKind(kind) && <TextField label={b.label} help={b.labelHelp} value={label} onChange={setLabel} />}
         </div>
         {problem && (
-          <Reason key={problem.attempt} alert>
+          <Reason key={problem.attempt} alert takeLostFocus>
             {problem.text}
           </Reason>
         )}
         <div>
-          <Button icon={Plus} disabled={busy} onClick={() => void add()}>
+          {/* A double click marks once: its second click would come after the words are marked, and say there are none. */}
+          <Button icon={Plus} disabled={busy} onClick={(event) => void (event.detail < 2 && add())}>
             {b.add}
           </Button>
         </div>

@@ -5,6 +5,7 @@
 import { Circle, X } from 'lucide-react';
 import type { ButtonHTMLAttributes, ComponentProps, ComponentType, HTMLAttributes, ReactNode } from 'react';
 import { focusFell } from '@/app/focus';
+import { focusAndShow } from '@/app/said';
 
 export type Icon = ComponentType<{ size?: number; strokeWidth?: number; className?: string; 'aria-hidden'?: boolean }>;
 
@@ -190,10 +191,10 @@ export function Banner({
 
 /**
  * A Reason's ref with `takeLostFocus`: one function for every line, so React attaches it once per line drawn, not
- * again on each render of its holder.
+ * again on each render of its holder. A user who went on since the press stays where they are (app/said.ts).
  */
 function focusIfFell(node: HTMLParagraphElement | null) {
-  if (node && focusFell(document.activeElement, document.body)) node.focus();
+  if (node && focusFell(document.activeElement, document.body)) focusAndShow(node, node);
 }
 
 /**

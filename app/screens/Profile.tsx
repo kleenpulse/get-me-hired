@@ -29,6 +29,7 @@ import { PROVIDERS } from '@/core/providers';
 import { ChipField, FieldLabel, INPUT, TextField } from '@/components/fields';
 import { Banner, Button, Card, cx, IconButton, StatusPill } from '@/components/ui';
 import { mergeDraft, readCvFile } from '../cv-file';
+import { useKeptFocus } from '../kept-focus';
 import { creditsLine, portfolioAddress, readNote } from '../portfolio';
 import { followed, sameProfile } from '../profile-follow';
 import { isAnswer } from '../question';
@@ -557,6 +558,9 @@ export function Profile() {
     }
   }
   const dirty = saving || !sameProfile(draft, saved);
+  // Save is off once nothing is left to save: the line beside it, which says so, takes the focus.
+  const saveLine = useRef<HTMLParagraphElement>(null);
+  const kept = useKeptFocus({ standIn: () => saveLine.current, busy: saving });
   const missing = missingFields(cleanProfile(draft));
   const set = <K extends keyof ProfileData>(key: K) => (value: ProfileData[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -771,8 +775,8 @@ export function Profile() {
 
       {/* The save bar stays in view while the form scrolls. */}
       <div className="sticky bottom-[calc(64px+var(--gutter))] z-10 lg:bottom-gutter">
-        <div className="on-float flex items-center justify-between gap-3 rounded-pill py-2 pr-2 pl-5">
-          <p role="status" className="flex min-w-0 flex-1 items-center gap-2 type-body">
+        <div className="on-float flex items-center justify-between gap-3 rounded-pill py-2 pr-2 pl-5" {...kept}>
+          <p ref={saveLine} role="status" tabIndex={-1} className="flex min-w-0 flex-1 items-center gap-2 type-body outline-none">
             {/* A failed save is marked with the cross, never with coloured text. */}
             {message?.tone === 'failure' && <X size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />}
             {message?.text ?? (dirty ? t.unsaved : savingOff ? t.allSavedForNow : t.allSaved)}
