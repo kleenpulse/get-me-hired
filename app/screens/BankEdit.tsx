@@ -46,7 +46,8 @@ import {
 import { askConfirm, askLeave } from '../confirm';
 import { focusLost } from '../focus';
 import { setLeaveGuard } from '../router';
-import { focusAndShow, SAID_ROOM } from '../said';
+import { useKeptFocus } from '../kept-focus';
+import { focusAndShow, SAID_ROOM, showBoth } from '../said';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -636,21 +637,22 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   const addRole = useRef<HTMLButtonElement>(null);
   // The one way out of a change: what changed is drawn first, with what it says, and only then the focus moves and the
   // sentence is brought on the screen. Focus goes to the entry's heading, never to the page: with no entry left, to Add a
-  // role, which is always drawn. The sentence stands right beside either.
-  const finish = (change: () => void, words?: string) => {
+  // role, which is always drawn. The sentence stands right beside either. `pressed` is the Delete that was pressed:
+  // it can stay on the page as the next entry's.
+  const finish = (change: () => void, words?: string, pressed?: Element) => {
     flushSync(() => {
       change();
       // Counted, so the same sentence twice (a second fact deleted) is drawn anew and still read out.
       if (words !== undefined) setSaid((before) => ({ text: words, count: (before?.count ?? 0) + 1 }));
     });
-    focusAndShow(document.getElementById(headingId) ?? addRole.current, saidLine.current);
+    focusAndShow(document.getElementById(headingId) ?? addRole.current, saidLine.current, pressed);
   };
-  const closeForm = (entry?: string, words?: string) => {
+  const closeForm = (entry?: string, words?: string, pressed?: Element) => {
     formDirty.current = false;
     finish(() => {
       setForm(null);
       if (entry !== undefined) setSelected(entry);
-    }, words);
+    }, words, pressed);
   };
   const current = items.find((item) => item.id === selected) ?? items[0];
   // The entry the open form was opened on, and whether it is still in the bank.
@@ -700,7 +702,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
       change: (latest) => removeEntry(latest, id),
     });
     if (result?.kind !== 'ok') return;
-    closeForm('', w.entryRemoved(name));
+    closeForm('', w.entryRemoved(name), origin);
   };
   // The fact's card is gone with its buttons: the status line says so, and the entry's heading takes focus.
   const removeOne = async (fact: Fact, origin: Element) => {
@@ -713,7 +715,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
       change: (latest) => removeFact(latest, fact.id),
     });
     if (result?.kind !== 'ok') return;
-    finish(() => {}, w.factRemoved);
+    finish(() => {}, w.factRemoved, origin);
   };
 
   // A move disables both arrows while it is saved, and the one that was pressed drops the focus. The move only asks
@@ -963,6 +965,14 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   useLeaveGuard(dirty);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const saveRow = useRef<HTMLDivElement>(null);
+  const savedLine = useRef<HTMLParagraphElement>(null);
+  // Save is off while it saves, and drops the focus: it has it again once it works. "Saved." stands right above it.
+  const kept = useKeptFocus({ standIn: () => heading.current, busy, said: () => savedLine.current });
+  useEffect(() => {
+    if (saved) showBoth(saveRow.current, savedLine.current);
+  }, [saved]);
   const set = (change: Partial<Person>) => {
     setPerson((current) => ({ ...current, ...change }));
     setDirty(true);
@@ -988,7 +998,9 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
   return (
     <Card as="section" className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
-        <h2 className="type-card-title">{p.title}</h2>
+        <h2 ref={heading} tabIndex={-1} className="type-card-title">
+          {p.title}
+        </h2>
         <p className="max-w-[68ch] text-ink-2 type-body">{p.intro}</p>
       </div>
       <SaveForm onSave={save}>
@@ -1053,11 +1065,11 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
         </fieldset>
         {reason}
         {saved && (
-          <p role="status" className="type-small">
+          <p ref={savedLine} role="status" className={cx('type-small', SAID_ROOM)}>
             {p.saved}
           </p>
         )}
-        <div>
+        <div ref={saveRow} {...kept}>
           <Button type="submit" variant="primary" disabled={busy}>
             {w.save}
           </Button>

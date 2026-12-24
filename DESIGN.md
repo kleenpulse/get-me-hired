@@ -449,6 +449,10 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 
 **What a press says** stands right beside what takes the focus after it, and both are on the screen: above the card or the row that took the place of the one that went, under the heading of the part it was pressed in, in the card of the skill it is about. A line at the top of the page or at the end of a card is off the screen on a phone. When nothing is left to stand beside, it is said at the top.
 
+**A press never drops the focus.** A button that goes off while its change is saved has the focus again once it works. When it is gone, or stays off, the title of its card takes the focus, or the line that says what was done. When something was removed from a list for good, the words of the next one take it, never the next one's X: a second press would remove that one too. A focus the user moved in the meantime stays where they put it.
+
+**A late answer never takes the user back.** A key test takes seconds, and scrolling on meanwhile is the normal thing to do. The focus and the page move only while the press they answer is the last thing the user did. When they scrolled on and the place of the press has left the screen, the focus has its place again and the page stays still. When they pressed or went to something in another card, nothing moves. What was said is drawn, and read out, in every case.
+
 ### Pieces
 
 | Piece | Spec |

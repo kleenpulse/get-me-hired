@@ -4,6 +4,7 @@ import '@/styles/global.css';
 import { App } from './App';
 import { applyDisplay, readDisplayCopy } from './display';
 import { mountHeldEnter } from './held-enter';
+import { mountLastPress } from './last-press';
 import { registerServiceWorker } from './pwa';
 import { mountScrollbar } from './scrollbar';
 import { AppProvider } from './state';
@@ -22,6 +23,9 @@ mountScrollbar();
 
 // A held Enter presses a button once, wherever the focus goes next.
 mountHeldEnter();
+
+// What the user did last, so a late answer never takes them back to a place they left.
+mountLastPress();
 
 createRoot(root).render(
   <StrictMode>

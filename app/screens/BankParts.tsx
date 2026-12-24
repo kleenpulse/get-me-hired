@@ -486,7 +486,9 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     // Drawn before it is focused: an empty line is hidden, and can't take the focus.
     flushSync(() => setNotice({ part: section, text: p.removed[section] }));
     const line = document.getElementById(lineId(section));
-    focusAndShow(line, line);
+    // Rows of the same words (one school twice) are told apart by their place alone, so the button that was pressed can
+    // still stand there, for the next one.
+    focusAndShow(line, line, origin);
   };
   // A moved headline keeps the focus on the arrow that was pressed, as a moved fact does (EditableEntries): the move
   // disables the arrows while it is saved, so it only asks here, and the effect gives the focus once they work again.
