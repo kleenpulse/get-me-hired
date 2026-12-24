@@ -1047,7 +1047,7 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
                   })
                 }
               />
-              <IconButton icon={X} label={p.removeLink} onClick={() => set({ links: person.links.filter((_, at) => at !== index) })} />
+              <IconButton icon={X} label={p.removeLink} data-one-of={person.links.length} onClick={() => set({ links: person.links.filter((_, at) => at !== index) })} />
             </div>
           ))}
           <div>

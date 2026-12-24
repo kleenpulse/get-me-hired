@@ -7,6 +7,7 @@ import { mountHeldEnter } from './held-enter';
 import { mountLastPress } from './last-press';
 import { registerServiceWorker } from './pwa';
 import { mountScrollbar } from './scrollbar';
+import { mountSecondPress } from './second-press';
 import { AppProvider } from './state';
 
 // The theme and text size, before the first paint, so the page doesn't flash (see display.ts).
@@ -20,6 +21,9 @@ registerServiceWorker();
 
 // The overlay page scrollbar. The native one is hidden in global.css.
 mountScrollbar();
+
+// A double click never presses what slid under the pointer.
+mountSecondPress();
 
 // A held Enter presses a button once, wherever the focus goes next.
 mountHeldEnter();

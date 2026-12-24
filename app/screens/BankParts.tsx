@@ -366,7 +366,7 @@ function AvoidWords({ bank, headingId, said, saidId, onNotice }: { bank: FactBan
             {bank.voice.avoid.map((held, index) => (
               <li key={`${index}-${held}`} className="inline-flex min-h-9 max-w-full items-center gap-1 rounded-pill bg-card-nested pl-3">
                 <span className="min-w-0 break-words type-small">{held.trim() ? held : v.emptyWord}</span>
-                <IconButton icon={X} label={v.removeAvoid(held)} disabled={busy} onClick={() => void remove(index, held)} />
+                <IconButton icon={X} label={v.removeAvoid(held)} data-one-of={bank.voice.avoid.length} disabled={busy} onClick={() => void remove(index, held)} />
               </li>
             ))}
           </ul>

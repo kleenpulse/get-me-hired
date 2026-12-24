@@ -445,7 +445,9 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 
 **A question inside the page** (not a dialog), such as the one before a page address or a CV is sent: the focus goes to the question itself, never to one of its buttons. A dialog starts on the safe choice; here a second press of the key that opened the question would then turn it down unread.
 
-**A question's yes** takes no press in its first 0.6 seconds, inside the page or in a dialog, when it sends, changes or deletes something: a double click or a double tap can land on it. Nothing is shown for a press that came too soon, and the next one counts. Cancel, Escape and the backdrop work at once.
+**A question's yes** takes no press in its first 0.6 seconds, inside the page or in a dialog, when it sends, changes or deletes something: a double click or a double tap can land on it. Nothing is shown for a press that came too soon, and the next one counts. Cancel, Escape and the backdrop work at once, except for the second press of a double click (below).
+
+**A double click never presses what slid under it.** When a press changes what stands under the pointer (a row goes and the next takes its place, a dialog or a list of options opens or closes, a button becomes another), a second press there within 0.6 seconds and 24px does nothing: no click and no focus, on any control. The same button pressed twice, a neighbour that was there before, and the page's own scrollbar work as ever. So an X that removes with no Undo never takes two, and someone who clears a list quickly presses once in 0.6 seconds.
 
 **What a press says** stands right beside what takes the focus after it, and both are on the screen: above the card or the row that took the place of the one that went, under the heading of the part it was pressed in, in the card of the skill it is about. A line at the top of the page or at the end of a card is off the screen on a phone. When nothing is left to stand beside, it is said at the top.
 
