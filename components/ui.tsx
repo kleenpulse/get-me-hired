@@ -205,14 +205,15 @@ function focusIfFell(node: HTMLParagraphElement | null) {
  * `takeLostFocus`: when the focus has fallen to the page as the line appears, the
  * line takes it. A change drawn and then taken back may have taken the control
  * that was used with it, or a button went disabled while the change ran and
- * dropped the focus. It never moves a focus that is somewhere.
+ * dropped the focus. It never moves a focus that is somewhere. `focusable`: it takes
+ * none by itself, and its holder can give it one.
  */
-export function Reason({ id, alert, takeLostFocus, children }: { id?: string; alert?: boolean; takeLostFocus?: boolean; children: ReactNode }) {
+export function Reason({ id, alert, takeLostFocus, focusable, children }: { id?: string; alert?: boolean; takeLostFocus?: boolean; focusable?: boolean; children: ReactNode }) {
   return (
     <p
       id={id}
       role={alert ? 'alert' : undefined}
-      tabIndex={takeLostFocus ? -1 : undefined}
+      tabIndex={takeLostFocus || focusable ? -1 : undefined}
       ref={takeLostFocus ? focusIfFell : undefined}
       className="flex items-start gap-1.5 type-small wrap-anywhere"
     >

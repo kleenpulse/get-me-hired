@@ -10,6 +10,8 @@ const savedCv = source('./screens/SavedCvCard.tsx');
 const entries = source('./screens/BankEdit.tsx');
 const parts = source('./screens/BankParts.tsx');
 const skills = source('./screens/BankSkills.tsx');
+const profile = source('./screens/Profile.tsx');
+const leadCard = source('../components/LeadCard.tsx');
 
 /** The text from one mark up to the next one after it. */
 const part = (code: string, from: string, to: string) => {
@@ -85,8 +87,8 @@ describe('Data: the words of an entry taken off the list', () => {
 });
 
 describe('the saved CV: what a save says', () => {
-  it('stands right under the title that takes the focus, always present', () => {
-    inOrder(savedCv, 'ref={title}', '{s.intro}</p>', "<div role=\"status\" ref={doneBox} className={done ? SAID_ROOM : 'sr-only'}>", '{done.text}', "{state.kind === 'none'");
+  it('stands right under the title that takes the focus; the line for the ear is always there and never drawn', () => {
+    inOrder(savedCv, 'ref={title}', '{s.intro}</p>', '<p role="status" className="sr-only">', '{spoken.text}', 'ref={doneBox} aria-hidden="true" className={SAID_ROOM}>', '{done.text}', "{state.kind === 'none'");
     expect(savedCv).toContain('if (done) focusAndShow(title.current, doneBox.current);');
     expect(savedCv.match(/\{done\.text\}/g)).toHaveLength(1);
   });
@@ -147,5 +149,18 @@ describe('the skills: what a card’s change says', () => {
   it('is drawn before the focus moves', () => {
     for (const name of ['const addOne = async () => {', 'const removeOne = async (other: string) => {', 'const remove = async (']) inOrder(part(skills, name, '\n  };'), 'flushSync(', 'focusAndShow(');
     expect(skills).not.toContain('requestAnimationFrame');
+  });
+});
+
+describe('an answer that took seconds gives the focus back only to a user who waited for it', () => {
+  it('Profile: after a CV or a page was read, the button that started it and what the card says', () => {
+    inOrder(part(profile, "else if (step.kind === 'idle' && (from === 'working' || from === 'reading')) {", '\n    }'), "const back = lastSource.current === 'page' ? pageButton.current : chooseButton.current;", 'focusAndShow(back && !back.disabled ? back : title.current, said.current);');
+    expect(profile).toContain("<div ref={said} role=\"status\" className={cx(SAID_ROOM, 'empty:hidden')}>");
+    expect(profile).not.toContain('scrollIntoView');
+  });
+
+  it('a lead card: after a person was deleted, the people and what was said at their top', () => {
+    inOrder(part(leadCard, 'onDeleted={(message, failed, offer, left, done) => {', 'if (offer) onOffer(offer);'), 'flushSync(() => {', 'focusAndShow(people.current, failed || left || done ? notes.current : null);');
+    expect(leadCard).not.toContain('scrollIntoView');
   });
 });

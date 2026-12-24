@@ -74,9 +74,12 @@ describe('the Saved CV card', () => {
 
   it('one save at a time, and a save that wrote nothing says which, reading the record again when it moved', () => {
     expect(card).toContain('if (working.current) return;');
-    expect(card).toContain("if (result.outcome === 'stale') onReload();");
-    expect(card).toContain('refuse(s[refusalOf(result)]);');
-    expect(card).toContain('if (!made) {\n      refuse(s.changed);');
+    // Every save that can find the record moved says so to refuse(), which reads it again: a button's, an edit's, an Undo's.
+    expect(card).toContain('if (stale) onReload();');
+    expect(card.match(/onReload\(\)/g)).toHaveLength(1);
+    expect(card.match(/, result\.outcome === 'stale'\);/g)).toHaveLength(3);
+    expect(card).toContain("refuse(s[refusalOf(result)], { button }, result.outcome === 'stale');");
+    expect(card).toContain('if (!made) {\n      refuse(s.changed, { button });');
   });
 
   it('asks before Start again and Back to the master CV, in the plain tone, and never with the browser’s own confirm', () => {
@@ -86,8 +89,8 @@ describe('the Saved CV card', () => {
     expect(card).toContain('{ title: s.toMasterTitle, body, confirm: s.toMasterConfirm, keep: s.keepMine, origin }');
     expect(card).not.toMatch(/window\.confirm|\bconfirm\(/);
     // Save is the one write outside a confirm; the other two are written only inside the step run after a yes.
-    expect(card.match(/write\(\w+\)|write\('\w+'\)/g)).toEqual(["write('save')", 'write(offer)']);
-    expect(card.indexOf('write(offer)')).toBeGreaterThan(card.indexOf('askThenAct('));
+    expect(card.match(/await write\([^)]*\)/g)).toEqual(["await write('save', button)", 'await write(offer, origin)']);
+    expect(card.indexOf('write(offer, origin)')).toBeGreaterThan(card.indexOf('askThenAct('));
     // A yes is for one sentence about one copy of the record: either changed, and it is asked again.
     expect(card).toContain('if (now.body !== shown || now.readAt !== shownFor) {');
     // The sentence is worked out from the newest record and bank, in the step that saves too.
@@ -244,7 +247,7 @@ describe('edit mode (E2b1)', () => {
   });
 
   it('makes every change in the step that saves, from the newest record and bank, one at a time', () => {
-    expect(card).toContain('const press = (edit: CvEdit, focus: FocusAfter | \'undo\') =>\n    void run(async () => {\n      const now = latest.current;\n      const read = readOf(now.record);');
+    expect(card).toMatch(/const press = \(edit: CvEdit, focus: FocusAfter \| 'undo', row: string\) =>\n {4}void run\(async \(\) => \{\n(?:\s*\n)*\s*const pressedIn = [^\n]+\n\s*const at = [^\n]+\n\s*const now = latest\.current;\n\s*const read = readOf\(now\.record\);/);
     expect(card).toContain('const undo = () =>\n    void run(async () => {');
   });
 
@@ -256,14 +259,64 @@ describe('edit mode (E2b1)', () => {
 
   it('says every refusal through editSentence, and what was done through doneSentence', () => {
     // The edit's kind goes with every refusal of an edit, so a summary is never called a line (E2b2).
-    expect(card).toContain('refuse(editSentence(made.code, edit.edit))');
-    expect(card).toContain('refuse(editSentence(outcomeOfSave(result), edit.edit))');
-    expect(card.match(/refuse\(editSentence\(outcomeOfSave\(result\)\)\)/g)).toHaveLength(1);
+    expect(card).toContain('refuse(editSentence(made.code, edit.edit), at)');
+    expect(card).toContain("refuse(editSentence(outcomeOfSave(result), edit.edit), at, result.outcome === 'stale')");
+    expect(card.match(/refuse\(editSentence\(outcomeOfSave\(result\)\), 'title', result\.outcome === 'stale'\)/g)).toHaveLength(1);
     expect(card).toContain('text: doneSentence(edit, made.before, made.cv),');
-    expect(card).toContain('return refuse(e.undoChanged);');
+    expect(card).toContain("return refuse(e.undoChanged, 'title');");
     // Whatever comes of an Undo, its row is gone: the focus goes to the card's title, never to the page.
     // (code() takes the comment out, so the pin holds the code around it.)
-    expect(card).toContain('      setFocusAfter({ id: `${id}-title` });\n      if (!toSave) return refuse(e.undoChanged);');
+    expect(card).toContain("      setFocusAfter({ id: `${id}-title` });\n      if (!toSave) return refuse(e.undoChanged, 'title');");
+  });
+
+  it('says each refusal in one place: the row it was pressed in, under the title, or by the button', () => {
+    // An Undo's press, like an edit that was saved, takes the last refusal with it: nothing else says it is over.
+    expect(card).toMatch(/const toSave = undoToSave\([^)]*\);\s*setTicket\(null\);\s*setProblem\(null\);/);
+    // One element, drawn by say(), by the title's line or by the button's, and which one is worked out from what is drawn.
+    expect(card).toContain('const saying = pressedRow && editing && view && allowed ? rowSaying(pressedRow, editRows(view, allowed)) : null;');
+    expect(card).toContain('const say = (row: string) => (row === saying ? refusal : null);');
+    expect(card).toContain('{!button && saying === null && refusal}');
+    expect(card).toContain('{button && refusal}');
+    // Its uses: these three, and its own definition.
+    expect(card.match(/\brefusal\b/g)).toHaveLength(4);
+    expect(card.match(/<Reason /g)).toHaveLength(1);
+    // Closing edit mode takes the rows away, and what was said in one with them.
+    expect(card).toMatch(/setEditing\(false\);\s*setTicket\(null\);\s*setProblem\(null\);/);
+  });
+
+  it('an old refusal moves nothing: only its first drawing, and the one its own reading brings, are the answer', () => {
+    // The place of the refusal is worked out at every draw, and another tab can move its row at any time after.
+    expect(card).toContain('setProblem({ text, attempt: ++attempts.current, at, stale, reads: 0 });');
+    expect(card).toContain('if (record !== seen) {\n    setSeen(record);\n    setProblem((current) => current && { ...current, reads: current.reads + 1 });\n  }');
+    expect(card).toContain('const answering = problem !== null && problem.reads <= (problem.stale ? 1 : 0);');
+    // By then it moves only a focus that still waits in the row that was pressed, and it is no alert.
+    // Asked once for each answer and each place, not for each record that comes: the page would be moved again.
+    expect(card).toMatch(/showBoth\(beside, line, beside\);\s*\}, \[problem\?\.attempt, saying\]\);/);
+    const look = card.slice(card.indexOf('if (!problem) return;'), card.indexOf('}, [problem?.attempt, saying]);'));
+    expect(look).toContain('if (!answering && !pressedIn?.contains(document.activeElement)) return;');
+    expect(look.indexOf('if (!answering')).toBeLessThan(look.indexOf('focusAndShow('));
+    expect(card).not.toContain('takeLostFocus');
+  });
+
+  it('never moves the focus or the page by itself: every answer asks where the user is by now', () => {
+    expect(card).not.toMatch(/\.focus\(|scrollIntoView/);
+    expect(card).toContain('focusAndShow(target, null, focusAfter.pressedIn);');
+    // The row that was pressed is found before the save, and every way back is given it.
+    expect(card).toContain("const pressedIn = document.getElementById(ids.row(row));");
+    expect(card).toContain("if (focus !== 'undo') setFocusAfter({ ...focus, pressedIn });");
+    // A refusal is brought on the screen beside what was pressed; it takes the focus itself where that stands for
+    // something else now, and where the control under the focus left with the read after it (app/kept-focus.ts).
+    expect(card).toContain('if (pressedRow && saying !== pressedRow.key) return focusAndShow(line, line, pressedIn);');
+    expect(card).toContain('showBoth(beside, line, beside);');
+    expect(card).toContain('<Reason id={`${id}-refused`} alert={answering} focusable>');
+    expect(card).toContain('const kept = useKeptFocus({ standIn: () => document.getElementById(`${id}-refused`) });');
+    expect(card.match(/<Card [^\n]*/g)).toEqual(['<Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4" {...kept}>']);
+    expect(card).toContain('pressedIn={ticket.pressedIn}');
+    // What was done is read out from a line that is always there, the Undo row's words too: with the user elsewhere
+    // that row takes no focus, and has its 10 seconds.
+    expect(card).toContain('const spoken = ticket ?? done;');
+    expect(card).toContain('<p role="status" className="sr-only">');
+    expect(card.match(/role="status"/g)).toHaveLength(1);
   });
 
   it('the editor only names an edit: it saves nothing and reads no record', () => {
@@ -277,8 +330,10 @@ describe('the Undo row (components/UndoToast.tsx, E2b1)', () => {
 
   it('takes the focus only when asked, and only when it first shows: the boards’ toast never steals it', () => {
     // The card's own focus effect runs after the toast's, so on the card this is masked; the boards rely on it.
-    expect(toast).toContain('const focusOnShow = useRef(focusUndo);');
-    expect(toast).toContain('if (focusOnShow.current) undo.current?.focus();');
+    expect(toast).toContain('const focusOnShow = useRef(focusUndo ? { pressedIn } : null);');
+    // Through the gate: a user who went on while a slow change saved keeps the focus they have (app/said.ts).
+    expect(toast).toContain('if (focusOnShow.current) focusAndShow(undo.current, box.current, focusOnShow.current.pressedIn);');
+    expect(toast).not.toContain('.focus()');
     expect(toast).toContain('focusUndo = false,');
   });
 
@@ -301,10 +356,11 @@ describe('every control in edit mode is named by what it acts on (E2b2, A5)', ()
   const view = versionView(cv, bank, undefined);
   const allowed = offers(cv, bank);
   const press = () => undefined;
+  const say = () => null;
   const html = [
-    renderToStaticMarkup(createElement(CvSectionsBlock, { allowed, base: 'b', press })),
-    renderToStaticMarkup(createElement(CvSections, { cv: view.cv, words: strings.applications.savedCv, edit: cvEditSlots(view, allowed, 'b', press) })),
-    renderToStaticMarkup(createElement(CvEditLists, { view, allowed, base: 'b', press })),
+    renderToStaticMarkup(createElement(CvSectionsBlock, { allowed, base: 'b', press, say })),
+    renderToStaticMarkup(createElement(CvSections, { cv: view.cv, words: strings.applications.savedCv, edit: cvEditSlots(view, allowed, 'b', press, say) })),
+    renderToStaticMarkup(createElement(CvEditLists, { view, allowed, base: 'b', press, say })),
   ].join('');
   const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map(([, attributes = '', inner = '']) => ({
     name: /aria-label="([^"]*)"/.exec(attributes)?.[1]?.replace(/&#x27;/g, '’').replace(/&amp;/g, '&') ?? '',

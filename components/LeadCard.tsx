@@ -17,6 +17,7 @@ import type { LinkedFolder } from '@/app/folder';
 import { linkedFolder } from '@/app/linked-folder';
 import { isAnswer } from '@/app/question';
 import { isScrubbed } from '@/app/retention';
+import { focusAndShow } from '@/app/said';
 import type { PersonToFind } from '@/core/person-in-files';
 import { askConfirm } from '@/app/confirm';
 import { deleteStays } from '@/app/delete-dialog';
@@ -615,10 +616,9 @@ export function LeadCard({ lead, reason, as = 'article', className, onOutcome, o
                     setDoneNote(failed ? '' : (done ?? ''));
                   });
                   // The person's block is gone, so focus moves to the section it was in. The offer gives it back there.
-                  people.current?.focus();
                   // On a phone the section is taller than the screen and the focus shows its middle, so what was said at its
-                  // top would be read out and never seen.
-                  if (failed || left || done) notes.current?.scrollIntoView({ block: 'nearest' });
+                  // top is brought on the screen as well. Neither for a user who went on while it was being deleted.
+                  focusAndShow(people.current, failed || left || done ? notes.current : null);
                   if (offer) onOffer(offer);
                 }}
               />
