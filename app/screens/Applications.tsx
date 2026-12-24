@@ -1220,7 +1220,7 @@ function BriefCard({
           {/* The post's own words, as text: a quote is data, never markup. */}
           <q className="break-words text-ink-2 type-small">{quoteText}</q>
         </div>
-        <IconButton icon={X} label={b.remove(text)} disabled={busy} onClick={(event) => onRemove(event.currentTarget)} />
+        <IconButton icon={X} label={b.remove(text)} data-one-of={brief.requirements.length + brief.knockouts.length} disabled={busy} onClick={(event) => onRemove(event.currentTarget)} />
       </div>
       {extra}
       {needsReview && (

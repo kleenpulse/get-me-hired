@@ -134,6 +134,7 @@ function ProofLinks({
                   <IconButton
                     icon={X}
                     label={p.remove(number)}
+                    data-one-of={links.length}
                     onClick={() => {
                       onChange(links.filter((_, at) => at !== index));
                       setFocusRow(-1);
@@ -203,6 +204,7 @@ function Facts({ facts, onChange }: { facts: string[]; onChange: (facts: string[
               <IconButton
                 icon={X}
                 label={b.remove(index + 1)}
+                data-one-of={facts.length}
                 onClick={() => {
                   onChange(facts.filter((_, at) => at !== index));
                   setFocusRow(-1);
