@@ -43,7 +43,9 @@ function heldWork<T>(answer: T) {
   return { work, release: () => release(), runs: () => runs };
 }
 
-describe('a refused add keeps what was changed on the card while it ran', () => {
+// The card's own controls change nothing while its add runs (app/form-draft.test.ts). A refusal is still put on the card as
+// it is held then: whatever else reached it meanwhile stays.
+describe('a refused add keeps what changed on the card while it ran', () => {
   it('a decision, a typed name and an edit made during the add stay', async () => {
     const start = newSuggestion('s0', entry, null);
     const card = heldCard({ ...start, decisions: ['keep', 'edit'] });

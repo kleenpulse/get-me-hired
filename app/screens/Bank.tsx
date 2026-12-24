@@ -9,8 +9,8 @@
 // newest one in the data, so another tab's change is built on (FRD D24).
 
 import { Check, CircleDashed, Copy, FileText, Info, Link2, Plus, UserRound, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ChipField, ChoicePills, INPUT, TextField } from '@/components/fields';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ChipField, ChoicePills, FormSaving, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Banner, Button, Card, cx, Eyebrow, EmptyState, IconTile, Reason } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
@@ -293,16 +293,18 @@ export function Bank() {
           <ol className="flex flex-col gap-gutter">
             {pending.map((item) => (
               <li key={item.id}>
-                <SuggestionCard
-                  item={item}
-                  bank={bank}
-                  adding={cardAdd(item.id)}
-                  onChange={(update) => setPending((current) => current.map((known) => (known.id === item.id ? update(known) : known)))}
-                  onDone={(message, saved) => {
-                    setPending((current) => current.filter((known) => known.id !== item.id));
-                    announce(message, saved);
-                  }}
-                />
+                <FormSaving value={cardAdd(item.id).busy}>
+                  <SuggestionCard
+                    item={item}
+                    bank={bank}
+                    adding={cardAdd(item.id)}
+                    onChange={(update) => setPending((current) => current.map((known) => (known.id === item.id ? update(known) : known)))}
+                    onDone={(message, saved) => {
+                      setPending((current) => current.filter((known) => known.id !== item.id));
+                      announce(message, saved);
+                    }}
+                  />
+                </FormSaving>
               </li>
             ))}
           </ol>
@@ -323,7 +325,7 @@ export function Bank() {
                 cardStore(`${item.id}-${part}`).clear();
                 announce(message, saved);
               };
-              // Skills and links change by an update of the rows held then, so a choice made while an add waits stays.
+              // Skills and links change by an update of the rows held then, never of the rows as they were drawn.
               const changeSkills = (update: (rows: ImportExtras['skills']) => ImportExtras['skills']) =>
                 setExtras((current) => current.map((known) => (known.id === item.id ? { ...known, skills: update(known.skills) } : known)));
               const changeLinks = (update: (rows: ImportExtras['links']) => ImportExtras['links']) =>
@@ -612,7 +614,7 @@ function SuggestionCard({
   item: Suggestion;
   bank: FactBank | null;
   adding: CardAdd;
-  /** Changes the card as it is held then, never as it was drawn: an add may be running, and it ends later. */
+  /** Changes the card as it is held then, never as it was drawn. */
   onChange: (update: (held: Suggestion) => Suggestion) => void;
   onDone: (message: string, saved: boolean) => void;
 }) {
@@ -629,12 +631,16 @@ function SuggestionCard({
   const hasBankItems = bank !== null && bank.roles.length + bank.projects.length > 0;
   const kinds: TargetForm['kind'][] = hasBankItems ? ['project', 'role', 'existing'] : ['project', 'role'];
 
-  const changeForm = (update: (form: TargetForm) => TargetForm) => onChange((held) => ({ ...held, form: update(held.form), problem: null }));
+  // The card goes with its add, and so would a choice made meanwhile: while the add runs, the controls change nothing.
+  const choose = (update: (held: Suggestion) => Suggestion) => {
+    if (!adding.busy) onChange(update);
+  };
+  const changeForm = (update: (form: TargetForm) => TargetForm) => choose((held) => ({ ...held, form: update(held.form), problem: null }));
   const setForm = (change: Partial<TargetForm>) => changeForm((held) => ({ ...held, ...change }));
   const setProject = (change: Partial<TargetForm['project']>) => changeForm((held) => ({ ...held, project: { ...held.project, ...change } }));
   const setRole = (change: Partial<TargetForm['role']>) => changeForm((held) => ({ ...held, role: { ...held.role, ...change } }));
   const decide = (index: number, decision: Decision) =>
-    onChange((held) => ({ ...held, decisions: held.decisions.map((known, at) => (at === index ? decision : known)), problem: null }));
+    choose((held) => ({ ...held, decisions: held.decisions.map((known, at) => (at === index ? decision : known)), problem: null }));
 
   const refuse = (problem: string) => onChange((held) => refusedSuggestion(held, problem));
 
@@ -774,7 +780,7 @@ function SuggestionCard({
           {left > 0 && (
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-ink-2 type-small">{im.left(left)}</span>
-              <Button variant="quiet" onClick={() => onChange((held) => ({ ...held, decisions: held.decisions.map((known) => known ?? 'keep'), problem: null }))}>
+              <Button variant="quiet" onClick={() => choose((held) => ({ ...held, decisions: held.decisions.map((known) => known ?? 'keep'), problem: null }))}>
                 {im.keepRest}
               </Button>
             </div>
@@ -814,7 +820,7 @@ function SuggestionCard({
                   <EditBox
                     value={edits[index] ?? ''}
                     invalid={showErrors && emptyEdits[index] === true}
-                    onChange={(text) => onChange((held) => ({ ...held, edits: held.edits.map((known, at) => (at === index ? text : known)), problem: null }))}
+                    onChange={(text) => choose((held) => ({ ...held, edits: held.edits.map((known, at) => (at === index ? text : known)), problem: null }))}
                   />
                 )}
               </li>
@@ -843,6 +849,7 @@ function SuggestionCard({
 
 function EditBox({ value, invalid, onChange }: { value: string; invalid: boolean; onChange: (text: string) => void }) {
   const id = useId();
+  const saving = useContext(FormSaving);
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className="type-body-strong">
@@ -852,6 +859,7 @@ function EditBox({ value, invalid, onChange }: { value: string; invalid: boolean
         id={id}
         value={value}
         rows={3}
+        readOnly={saving}
         onChange={(event) => onChange(event.target.value)}
         aria-invalid={invalid || undefined}
         aria-describedby={`${id}-help`}

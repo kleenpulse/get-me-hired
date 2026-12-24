@@ -210,8 +210,8 @@ export function remark<Row extends SkillRow | LinkRow>(rows: readonly Row[], ban
  * now (`skill-taken`, `link-taken`), the rows are marked held against that bank and the user is told; with none left
  * to decide, the card closes and says so. `run` is useEdit's, which says any other refusal itself.
  *
- * The rows are marked through an update of the rows held when the add ends, never the click's: a choice made while
- * the add waited is kept. Whether all are held now is read from the click's rows, since it depends only on each row's
+ * The rows are marked through an update of the rows held when the add ends, never the click's: whatever changed them
+ * while the add waited stays (the card's own controls change nothing then, app/form-draft.ts). Whether all are held now is read from the click's rows, since it depends only on each row's
  * name or address and the bank, and nothing changes those while an add waits.
  */
 export async function addOrRemark<Row extends SkillRow | LinkRow>({

@@ -12,7 +12,7 @@
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { INPUT, TextField } from '@/components/fields';
+import { FormSaving, INPUT, TextField } from '@/components/fields';
 import { Button, Card, cx, IconButton, IconTile } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
 import { oneLine, type Bank as FactBank, type Education, type Summary } from '@/core/bank';
@@ -46,6 +46,7 @@ import {
 import { arrowAfterMove, beforeRowChange, linkableFacts, readLimitField, startingLinks, summaryMarks, type HeldProblem } from '../bank-screen';
 import { askConfirm, askLeave } from '../confirm';
 import { focusLost } from '../focus';
+import { useDraft } from '../form-draft';
 import { focusAndShow, SAID_ROOM, showBoth } from '../said';
 import { afterSending } from '../sent-field';
 import { strings } from '../strings';
@@ -96,6 +97,9 @@ function CheckFirst({ lines }: { lines: readonly string[] }) {
  * A form's frame: its title takes the focus when it opens, Cancel asks before dropping typed words. Its title is an
  * h3 under a section's h2, and an h4 under one of the voice's h3 parts. Enter in a one-line field saves, as Save
  * does: the submit is the one path for Enter and the click alike, and a disabled Save stops Enter too.
+ *
+ * Every form here closes once it is saved, so it stands still while it is (app/form-draft.ts), Cancel included: what is
+ * being saved can't be taken back.
  */
 function FormCard({ title, level = 'h3', dirty, busy, reason, onSave, onCancel, children }: { title: string; level?: 'h3' | 'h4'; dirty: boolean; busy: boolean; reason: ReactNode; onSave: () => void; onCancel: () => void; children: ReactNode }) {
   const id = useId();
@@ -115,13 +119,14 @@ function FormCard({ title, level = 'h3', dirty, busy, reason, onSave, onCancel, 
         }}
         className="flex flex-col gap-4"
       >
-        {children}
+        <FormSaving value={busy}>{children}</FormSaving>
         {reason}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" variant="primary" disabled={busy}>
             {w.save}
           </Button>
           <Button
+            disabled={busy}
             onClick={async (event) => {
               // Read before the ask: the event's target is gone once the handler has awaited.
               const origin = event.currentTarget;
@@ -137,18 +142,6 @@ function FormCard({ title, level = 'h3', dirty, busy, reason, onSave, onCancel, 
   );
 }
 
-/** A form's values, with whether the user has typed since it opened, told to the panel for its switch guard. */
-function useDraft<T extends object>(start: T, onDirty: (dirty: boolean) => void) {
-  const [value, setValue] = useState(start);
-  const [dirty, setDirty] = useState(false);
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
-  const set = (change: Partial<T>) => {
-    setValue((current) => ({ ...current, ...change }));
-    setDirty(true);
-  };
-  return { value, set, dirty, clean: () => setDirty(false) };
-}
-
 interface FormProps {
   onDone: (said: string) => void;
   onCancel: () => void;
@@ -157,8 +150,8 @@ interface FormProps {
 
 function HeadlineForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extract<Open, { section: 'headlines' }> }) {
   const editing = open.kind === 'edit' ? open : null;
-  const { run, busy, reason } = useEdit();
-  const draft = useDraft({ text: editing?.expected ?? '' }, onDirty);
+  const { run, busy, saving, reason } = useEdit();
+  const draft = useDraft({ text: editing?.expected ?? '' }, saving, onDirty);
   const save = async () => {
     const result = await run((current) => (editing ? editHeadline(current, editing.index, editing.expected, draft.value.text) : addHeadline(current, draft.value.text)));
     if (result?.kind !== 'ok') return;
@@ -175,14 +168,14 @@ function HeadlineForm({ open, onDone, onCancel, onDirty }: FormProps & { open: E
 function SummaryForm({ bank, open, onDone, onCancel, onDirty }: FormProps & { bank: FactBank; open: Extract<Open, { section: 'summaries' }> }) {
   const id = useId();
   const editing = open.kind === 'edit' ? open.summary : null;
-  const { run, busy, reason } = useEdit();
+  const { run, busy, saving, reason } = useEdit();
   // A fact marked not for CVs since it was linked can't stay linked: the form starts without it, and says so.
   const [start] = useState(() => startingLinks(bank, editing?.factIds ?? []));
-  const draft = useDraft({ text: editing?.text ?? '', factIds: start.kept }, onDirty);
+  const draft = useDraft({ text: editing?.text ?? '', factIds: start.kept }, saving, onDirty);
   const groups = linkableFacts(bank);
   // The marks as the summary would be saved now, so a number with no fact behind it shows before Save.
   const marks = draft.value.text.trim() ? summaryMarks(summaryProblems(bank, draft.value)) : [];
-  const toggle = (factId: string, on: boolean) => draft.set({ factIds: on ? [...draft.value.factIds, factId] : draft.value.factIds.filter((known) => known !== factId) });
+  const toggle = (factId: string, on: boolean) => draft.set((held) => ({ factIds: on ? [...held.factIds, factId] : held.factIds.filter((known) => known !== factId) }));
   const save = async () => {
     const input = { text: draft.value.text, factIds: draft.value.factIds };
     const result = await run((current): EditResult => (editing ? editSummary(current, editing.id, editing, input) : addSummary(current, input)));
@@ -200,6 +193,7 @@ function SummaryForm({ bank, open, onDone, onCancel, onDirty }: FormProps & { ba
           id={`${id}-text`}
           value={draft.value.text}
           rows={4}
+          readOnly={busy}
           onChange={(event) => draft.set({ text: event.target.value })}
           aria-describedby={`${id}-help`}
           className={cx(INPUT, 'min-h-24 rounded-tile py-2')}
@@ -239,8 +233,8 @@ function SummaryForm({ bank, open, onDone, onCancel, onDirty }: FormProps & { ba
 
 function EducationForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extract<Open, { section: 'education' }> }) {
   const editing = open.kind === 'edit' ? open : null;
-  const { run, busy, reason } = useEdit();
-  const draft = useDraft<EducationInput>(editing?.expected ?? { school: '', field: '', degree: '', start: '', end: '' }, onDirty);
+  const { run, busy, saving, reason } = useEdit();
+  const draft = useDraft<EducationInput>(editing?.expected ?? { school: '', field: '', degree: '', start: '', end: '' }, saving, onDirty);
   const save = async () => {
     const result = await run((current) => (editing ? editEducation(current, editing.index, editing.expected, draft.value) : addEducation(current, draft.value)));
     if (result?.kind !== 'ok') return;
@@ -265,8 +259,8 @@ function EducationForm({ open, onDone, onCancel, onDirty }: FormProps & { open: 
 
 function AwardForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extract<Open, { section: 'awards' }> }) {
   const editing = open.kind === 'edit' ? open : null;
-  const { run, busy, reason } = useEdit();
-  const draft = useDraft<AwardInput>(editing?.expected ?? { text: '', year: '' }, onDirty);
+  const { run, busy, saving, reason } = useEdit();
+  const draft = useDraft<AwardInput>(editing?.expected ?? { text: '', year: '' }, saving, onDirty);
   const save = async () => {
     const result = await run((current) => (editing ? editAward(current, editing.index, editing.expected, draft.value) : addAward(current, draft.value)));
     if (result?.kind !== 'ok') return;
@@ -285,8 +279,8 @@ function AwardForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extr
 
 function SampleForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extract<Open, { section: 'samples' }> }) {
   const editing = open.kind === 'edit' ? open : null;
-  const { run, busy, reason } = useEdit();
-  const draft = useDraft({ text: editing?.expected ?? '' }, onDirty);
+  const { run, busy, saving, reason } = useEdit();
+  const draft = useDraft({ text: editing?.expected ?? '' }, saving, onDirty);
   const save = async () => {
     const result = await run((current) => (editing ? editSample(current, editing.index, editing.expected, draft.value.text) : addSample(current, draft.value.text)));
     if (result?.kind !== 'ok') return;
@@ -302,9 +296,9 @@ function SampleForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Ext
 
 /** The character limit, saved over the value this form opened on: empty is the default (readLimitField). */
 function LimitForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extract<Open, { section: 'limit' }> }) {
-  const { run, busy, reason, refuse } = useEdit();
+  const { run, busy, saving, reason, refuse } = useEdit();
   // A limit the app would never save (from a file) starts the field empty, so Save puts back the default.
-  const draft = useDraft({ text: charLimit({ maxChars: open.expected }).kind === 'set' ? String(open.expected) : '' }, onDirty);
+  const draft = useDraft({ text: charLimit({ maxChars: open.expected }).kind === 'set' ? String(open.expected) : '' }, saving, onDirty);
   const save = async () => {
     const typed = readLimitField(draft.value.text);
     if (typed.kind !== 'ok') {
@@ -428,6 +422,11 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     if (refused) showBoth(trying.current.pressed, reasonBox.current);
   }, [refused]);
   const [open, setOpen] = useState<Open | null>(null);
+  // Each opening of a form has its number, so a form opened anew starts anew, and a save that lands after its own form was
+  // replaced (a switch asks about the words, and can't stop the save) closes no other one.
+  const [opening, setOpening] = useState(0);
+  const shownOpening = useRef(opening);
+  shownOpening.current = opening;
   const [notice, setNotice] = useState<{ part: Part; text: string } | null>(null);
   // Whether the open form holds words not yet saved: opening another asks first.
   const formDirty = useRef(false);
@@ -439,6 +438,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     formDirty.current = false;
     setNotice(null);
     setOpen(next);
+    setOpening((count) => count + 1);
   };
   // Each part's own line, right under its heading, where the focus goes: on one line for the whole tab it would stand
   // screens away. Always present, so it is read out when the words arrive.
@@ -457,10 +457,13 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
   );
   // A closed form gives the focus to its section's heading, never to the page.
   const close = (section: Section, words?: string) => {
+    const line = words ? { part: section, text: words } : null;
+    // `opening` is the one this was drawn with. With another form open by now, only the words are said.
+    if (opening !== shownOpening.current) return setNotice(line);
     formDirty.current = false;
     flushSync(() => {
       setOpen(null);
-      setNotice(words ? { part: section, text: words } : null);
+      setNotice(line);
     });
     focusAndShow(document.getElementById(heading(section)), document.getElementById(lineId(section)));
   };
@@ -557,7 +560,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
           {bank.headlines.map((text, index) => (
             <li key={`${index}-${text}`}>
               {open?.section === 'headlines' && editing('headlines', index) ? (
-                <HeadlineForm open={open} {...formProps('headlines')} />
+                <HeadlineForm key={opening} open={open} {...formProps('headlines')} />
               ) : (
                 <Card as="article" className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 break-words type-body-strong">{text}</span>
@@ -572,7 +575,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
             </li>
           ))}
         </ol>
-        {open?.section === 'headlines' && open.kind === 'new' && <HeadlineForm open={open} {...formProps('headlines')} />}
+        {open?.section === 'headlines' && open.kind === 'new' && <HeadlineForm key={opening} open={open} {...formProps('headlines')} />}
         {addButton('headlines', p.addHeadline)}
       </section>
 
@@ -587,7 +590,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
             return (
               <li key={summary.id}>
                 {open?.section === 'summaries' && open.kind === 'edit' && open.summary.id === summary.id ? (
-                  <SummaryForm bank={bank} open={open} {...formProps('summaries')} />
+                  <SummaryForm key={opening} bank={bank} open={open} {...formProps('summaries')} />
                 ) : (
                   <Card as="article" className="flex flex-col gap-3">
                     <p id={`${base}-summary-${summary.id}`} className="max-w-[68ch] break-words type-body">
@@ -619,7 +622,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
             );
           })}
         </ul>
-        {open?.section === 'summaries' && open.kind === 'new' && <SummaryForm bank={bank} open={open} {...formProps('summaries')} />}
+        {open?.section === 'summaries' && open.kind === 'new' && <SummaryForm key={opening} bank={bank} open={open} {...formProps('summaries')} />}
         {addButton('summaries', p.addSummary)}
       </section>
 
@@ -634,7 +637,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
             return (
               <li key={`${index}-${row.school}`}>
                 {open?.section === 'education' && editing('education', index) ? (
-                  <EducationForm open={open} {...formProps('education')} />
+                  <EducationForm key={opening} open={open} {...formProps('education')} />
                 ) : (
                   <Card as="article" className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-col gap-1">
@@ -652,7 +655,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
             );
           })}
         </ul>
-        {open?.section === 'education' && open.kind === 'new' && <EducationForm open={open} {...formProps('education')} />}
+        {open?.section === 'education' && open.kind === 'new' && <EducationForm key={opening} open={open} {...formProps('education')} />}
         {addButton('education', p.addEducation)}
       </section>
 
@@ -666,7 +669,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
             return (
               <li key={`${index}-${row.text}`}>
                 {open?.section === 'awards' && editing('awards', index) ? (
-                  <AwardForm open={open} {...formProps('awards')} />
+                  <AwardForm key={opening} open={open} {...formProps('awards')} />
                 ) : (
                   <Card as="article" className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-col gap-1">
@@ -683,7 +686,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
             );
           })}
         </ul>
-        {open?.section === 'awards' && open.kind === 'new' && <AwardForm open={open} {...formProps('awards')} />}
+        {open?.section === 'awards' && open.kind === 'new' && <AwardForm key={opening} open={open} {...formProps('awards')} />}
         {addButton('awards', p.addAward)}
       </section>
 
@@ -702,7 +705,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
           {partHead('limit', v.limit, v.limitHelp)}
           {said('limit')}
           {open?.section === 'limit' ? (
-            <LimitForm open={open} {...formProps('limit')} />
+            <LimitForm key={opening} open={open} {...formProps('limit')} />
           ) : (
             <Card className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex min-w-0 flex-col gap-1">
@@ -724,7 +727,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
             {bank.voice.samples.map((text, index) => (
               <li key={`${index}-${text}`}>
                 {open?.section === 'samples' && editing('samples', index) ? (
-                  <SampleForm open={open} {...formProps('samples')} />
+                  <SampleForm key={opening} open={open} {...formProps('samples')} />
                 ) : (
                   <Card as="article" className="flex flex-wrap items-center justify-between gap-2">
                     <span className="min-w-0 break-words type-body">{text}</span>
@@ -737,7 +740,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
               </li>
             ))}
           </ol>
-          {open?.section === 'samples' && open.kind === 'new' && <SampleForm open={open} {...formProps('samples')} />}
+          {open?.section === 'samples' && open.kind === 'new' && <SampleForm key={opening} open={open} {...formProps('samples')} />}
           {bank.voice.samples.length >= MAX_SAMPLES ? <p className="px-2 text-ink-2 type-body">{v.samplesFull(bank.voice.samples.length)}</p> : addButton('samples', v.addSample)}
         </section>
       </section>

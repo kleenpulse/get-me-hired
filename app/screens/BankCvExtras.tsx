@@ -44,7 +44,10 @@ const dt = pr.details;
 const groups = strings.bank.edit.groups;
 
 type Done = (message: string, saved: boolean) => void;
-/** A card's rows changed by an update of the rows held then, so a change made while an add waits is never lost. */
+/**
+ * A card's rows changed by an update of the rows held then. The controls change nothing while the card's add runs: the
+ * card goes with it, and so would a choice made meanwhile.
+ */
 type Update<Row> = (update: (rows: Row[]) => Row[]) => void;
 
 /** The rows that would be added once every one is decided: not held and not dropped. */
@@ -116,6 +119,7 @@ export function CvSkillsCard({ extras, adding, held, onChange, onDone }: CardPro
   const open = rows.map((row, index) => ({ row, index })).filter(({ row }) => !row.held);
   const left = open.filter(({ row }) => row.decision === null).length;
   const changeRows: Update<SkillRow> = (update) => {
+    if (adding.busy) return;
     held.clear();
     onChange(update);
   };
@@ -200,6 +204,7 @@ export function CvLinksCard({ extras, adding, held, onChange, onDone }: CardProp
   const open = rows.map((row, index) => ({ row, index })).filter(({ row }) => !row.held);
   const left = open.filter(({ row }) => row.decision === null).length;
   const changeRows: Update<LinkRow> = (update) => {
+    if (adding.busy) return;
     held.clear();
     onChange(update);
   };
@@ -245,8 +250,8 @@ export function CvLinksCard({ extras, adding, held, onChange, onDone }: CardProp
             />
             {row.decision !== 'drop' && (
               <div className="grid gap-4 sm:grid-cols-2">
-                <TextField label={ln.label} value={row.label} onChange={(label) => set(index, { label })} />
-                <TextField label={ln.show} value={row.show} onChange={(show) => set(index, { show })} />
+                <TextField readOnly={adding.busy} label={ln.label} value={row.label} onChange={(label) => set(index, { label })} />
+                <TextField readOnly={adding.busy} label={ln.show} value={row.show} onChange={(show) => set(index, { show })} />
               </div>
             )}
           </li>
@@ -326,6 +331,7 @@ export function ProfileDetailsCard({ extras, adding, held, onChange, onDone }: C
                 labels={labels}
                 value={row.decision ?? ('' as 'use')}
                 onChange={(decision) => {
+                  if (adding.busy) return;
                   held.clear();
                   onChange(rows.map((known, at) => (at === index ? { ...known, decision } : known)));
                 }}
