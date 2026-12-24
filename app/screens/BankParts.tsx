@@ -11,6 +11,7 @@
 
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { INPUT, TextField } from '@/components/fields';
 import { Button, Card, cx, IconButton, IconTile } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
@@ -42,9 +43,10 @@ import {
   type EditResult,
   type EducationInput,
 } from '@/core/bank-edit';
-import { arrowAfterMove, beforeRowChange, linkableFacts, readLimitField, startingLinks, summaryMarks } from '../bank-screen';
+import { arrowAfterMove, beforeRowChange, linkableFacts, readLimitField, startingLinks, summaryMarks, type HeldProblem } from '../bank-screen';
 import { askConfirm, askLeave } from '../confirm';
 import { focusLost } from '../focus';
+import { focusAndShow, SAID_ROOM, showBoth } from '../said';
 import { strings } from '../strings';
 import { useEdit, useLeaveGuard } from './BankEdit';
 
@@ -324,26 +326,29 @@ function LimitForm({ open, onDone, onCancel, onDirty }: FormProps & { open: Extr
  * The words to avoid: plain pills, each removed with one click of its X (a word is typed again in a moment, as a
  * skill's other name is), and one field to add the next. The field's typed words are guarded like a form's.
  */
-function AvoidWords({ bank, headingId, onNotice }: { bank: FactBank; headingId: string; onNotice: (text: string) => void }) {
+function AvoidWords({ bank, headingId, said, saidId, onNotice }: { bank: FactBank; headingId: string; said: ReactNode; saidId: string; onNotice: (text: string) => void }) {
   const id = useId();
   const { run, busy, reason } = useEdit();
   const [word, setWord] = useState('');
   useLeaveGuard(word.trim() !== '');
   // After an add the Add button is disabled, and after a removal its X is gone: the focus goes to the field, where the
-  // next word is typed, as a skill's other names do. The status line is still said (role="status").
-  const focusField = () => requestAnimationFrame(() => document.getElementById(`${id}-add`)?.querySelector('input')?.focus());
+  // next word is typed, as a skill's other names do. What was said stands right above it.
+  const say = (text: string, change?: () => void) => {
+    flushSync(() => {
+      change?.();
+      onNotice(text);
+    });
+    focusAndShow(document.getElementById(`${id}-add`)?.querySelector('input'), document.getElementById(saidId));
+  };
   const add = async () => {
     const result = await run((current) => addAvoid(current, word));
     if (result?.kind !== 'ok') return;
-    setWord('');
-    onNotice(v.avoidAdded(oneLine(word)));
-    focusField();
+    say(v.avoidAdded(oneLine(word)), () => setWord(''));
   };
   const remove = async (index: number, held: string) => {
     const result = await run((current) => removeAvoid(current, index, held));
     if (result?.kind !== 'ok') return;
-    onNotice(v.avoidRemoved(held));
-    focusField();
+    say(v.avoidRemoved(held));
   };
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
@@ -368,6 +373,7 @@ function AvoidWords({ bank, headingId, onNotice }: { bank: FactBank; headingId: 
         )}
         {/* The help sits under the row, so the Add button lines up with the field, not with the help. */}
         <div className="flex flex-col gap-1.5">
+          {said}
           {/* A form, so Enter in the field adds, as a chip field's does. The submit is the one path for Enter and
               the click alike; a disabled Add button stops Enter too. */}
           <form
@@ -394,14 +400,34 @@ function AvoidWords({ bank, headingId, onNotice }: { bank: FactBank; headingId: 
   );
 }
 
-/** The CV parts tab: five sections, one form open at a time, a status line for what was saved or deleted. */
+/** The part a line is about: a section with a form, or the words to avoid, which have only a field. */
+type Part = Section | 'avoid';
+
+/** The CV parts tab: five sections, one form open at a time, and in each part a status line for what was saved or deleted there. */
 export function PartsPanel({ bank }: { bank: FactBank }) {
   const base = useId();
-  const statusId = `${base}-status`;
+  const lineId = (part: Part) => `${base}-${part}-said`;
   const heading = (section: Section | 'voice' | 'avoid') => `${base}-${section}`;
-  const { run, busy, reason } = useEdit();
+  // A delete or a move refused is said in the part it was pressed in, with the part kept beside the words: another
+  // part's next try never carries an old line over to it. The control that was pressed may still hold the focus.
+  const trying = useRef<{ part: Part; pressed: Element | null }>({ part: 'headlines', pressed: null });
+  const [refused, setRefused] = useState<(HeldProblem & { part: Part }) | null>(null);
+  const { run, busy, reason } = useEdit({
+    problem: refused,
+    start: () => {},
+    refuse: (text) => {
+      const { part } = trying.current;
+      setRefused((current) => ({ part, text, attempt: (current?.attempt ?? 0) + 1 }));
+    },
+    clear: () => setRefused(null),
+    end: () => {},
+  });
+  const reasonBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (refused) showBoth(trying.current.pressed, reasonBox.current);
+  }, [refused]);
   const [open, setOpen] = useState<Open | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ part: Part; text: string } | null>(null);
   // Whether the open form holds words not yet saved: opening another asks first.
   const formDirty = useRef(false);
   const onDirty = useCallback((dirty: boolean) => {
@@ -413,14 +439,31 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     setNotice(null);
     setOpen(next);
   };
+  // Each part's own line, right under its heading, where the focus goes: on one line for the whole tab it would stand
+  // screens away. Always present, so it is read out when the words arrive.
+  const said = (part: Part) => (
+    <>
+      {/* In line with the part's heading. The words to avoid have theirs inside the card, in line with its field. */}
+      <p id={lineId(part)} role="status" tabIndex={-1} className={cx('break-words type-small outline-none empty:hidden', part !== 'avoid' && 'px-2', SAID_ROOM)}>
+        {notice?.part === part && notice.text}
+      </p>
+      {refused?.part === part && (
+        <div ref={reasonBox} className={cx('px-2', SAID_ROOM)}>
+          {reason}
+        </div>
+      )}
+    </>
+  );
   // A closed form gives the focus to its section's heading, never to the page.
-  const close = (section: Section, said?: string) => {
+  const close = (section: Section, words?: string) => {
     formDirty.current = false;
-    setOpen(null);
-    setNotice(said ?? null);
-    requestAnimationFrame(() => document.getElementById(heading(section))?.focus());
+    flushSync(() => {
+      setOpen(null);
+      setNotice(words ? { part: section, text: words } : null);
+    });
+    focusAndShow(document.getElementById(heading(section)), document.getElementById(lineId(section)));
   };
-  const formProps = (section: Section): FormProps => ({ onDone: (said) => close(section, said), onCancel: () => close(section), onDirty });
+  const formProps = (section: Section): FormProps => ({ onDone: (words) => close(section, words), onCancel: () => close(section), onDirty });
   // A delete or a move shifts the places an open edit form on that list names: close it first, asking if it holds words.
   const clearPlaces = async (section: Section): Promise<boolean> => {
     // beforeRowChange reads `open` before it asks; after the ask only setters run.
@@ -437,17 +480,21 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
     if (!(await clearPlaces(section))) return;
     const words = strings.confirm.removePart;
     if (!(await askConfirm({ title: words.title, body: p.removeConfirm(what), confirm: words.verb, tone: 'destructive', origin }))) return;
+    trying.current = { part: section, pressed: origin };
     const result = await run(change);
     if (result?.kind !== 'ok') return;
-    setNotice(p.removed[section]);
-    requestAnimationFrame(() => document.getElementById(statusId)?.focus());
+    // Drawn before it is focused: an empty line is hidden, and can't take the focus.
+    flushSync(() => setNotice({ part: section, text: p.removed[section] }));
+    const line = document.getElementById(lineId(section));
+    focusAndShow(line, line);
   };
   // A moved headline keeps the focus on the arrow that was pressed, as a moved fact does (EditableEntries): the move
   // disables the arrows while it is saved, so it only asks here, and the effect gives the focus once they work again.
   const arrowId = (index: number, way: 'up' | 'down') => `${base}-headline-${index}-${way}`;
   const [moved, setMoved] = useState<{ index: number; text: string; way: 'up' | 'down' } | null>(null);
-  const move = async (index: number, text: string, way: 'up' | 'down') => {
+  const move = async (index: number, text: string, way: 'up' | 'down', origin: Element) => {
     if (!(await clearPlaces('headlines'))) return;
+    trying.current = { part: 'headlines', pressed: origin };
     const result = await run((current) => moveHeadline(current, index, text, way));
     if (result?.kind !== 'ok') return;
     setNotice(null);
@@ -498,13 +545,10 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
   return (
     <div className="flex flex-col gap-gutter">
       <p className="max-w-[68ch] text-ink-2 type-body">{p.intro}</p>
-      <p id={statusId} role="status" tabIndex={-1} className="break-words type-small outline-none empty:hidden">
-        {notice}
-      </p>
-      {reason}
 
       <section aria-labelledby={heading('headlines')} className="flex flex-col gap-3">
         {sectionHead('headlines', p.headlines, p.headlinesHelp)}
+        {said('headlines')}
         {bank.headlines.length === 0 && empty(p.noHeadlines)}
         <ol className="flex flex-col gap-2">
           {bank.headlines.map((text, index) => (
@@ -516,8 +560,8 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
                   <span className="min-w-0 break-words type-body-strong">{text}</span>
                   <div className="flex flex-wrap gap-1">
                     <IconButton icon={Pencil} label={p.editLabel(text)} onClick={() => switchTo({ section: 'headlines', kind: 'edit', index, expected: text })} />
-                    <IconButton id={arrowId(index, 'up')} icon={ArrowUp} label={p.moveUp(text)} disabled={busy || index === 0} onClick={() => void move(index, text, 'up')} />
-                    <IconButton id={arrowId(index, 'down')} icon={ArrowDown} label={p.moveDown(text)} disabled={busy || index === bank.headlines.length - 1} onClick={() => void move(index, text, 'down')} />
+                    <IconButton id={arrowId(index, 'up')} icon={ArrowUp} label={p.moveUp(text)} disabled={busy || index === 0} onClick={(event) => void move(index, text, 'up', event.currentTarget)} />
+                    <IconButton id={arrowId(index, 'down')} icon={ArrowDown} label={p.moveDown(text)} disabled={busy || index === bank.headlines.length - 1} onClick={(event) => void move(index, text, 'down', event.currentTarget)} />
                     <IconButton icon={X} label={p.removeLabel(text)} disabled={busy} onClick={(event) => void remove(text, 'headlines', (current) => removeHeadline(current, index, text), event.currentTarget)} />
                   </div>
                 </Card>
@@ -531,6 +575,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
 
       <section aria-labelledby={heading('summaries')} className="flex flex-col gap-3">
         {sectionHead('summaries', p.summaries, p.summariesHelp)}
+        {said('summaries')}
         {bank.summaries.length === 0 && empty(p.noSummaries)}
         <ul className="flex flex-col gap-3">
           {bank.summaries.map((summary) => {
@@ -577,6 +622,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
 
       <section aria-labelledby={heading('education')} className="flex flex-col gap-3">
         {sectionHead('education', p.education)}
+        {said('education')}
         {bank.education.length === 0 && empty(p.noEducation)}
         <ul className="flex flex-col gap-2">
           {bank.education.map((row, index) => {
@@ -609,6 +655,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
 
       <section aria-labelledby={heading('awards')} className="flex flex-col gap-3">
         {sectionHead('awards', p.awards)}
+        {said('awards')}
         {bank.awards.length === 0 && empty(p.noAwards)}
         <ul className="flex flex-col gap-2">
           {bank.awards.map((row, index) => {
@@ -643,11 +690,14 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
         <AvoidWords
           bank={bank}
           headingId={heading('avoid')}
-          onNotice={setNotice}
+          said={said('avoid')}
+          saidId={lineId('avoid')}
+          onNotice={(text) => setNotice({ part: 'avoid', text })}
         />
 
         <section aria-labelledby={heading('limit')} className="flex flex-col gap-3">
           {partHead('limit', v.limit, v.limitHelp)}
+          {said('limit')}
           {open?.section === 'limit' ? (
             <LimitForm open={open} {...formProps('limit')} />
           ) : (
@@ -665,6 +715,7 @@ export function PartsPanel({ bank }: { bank: FactBank }) {
 
         <section aria-labelledby={heading('samples')} className="flex flex-col gap-3">
           {partHead('samples', v.samples, v.samplesHelp)}
+          {said('samples')}
           {bank.voice.samples.length === 0 && empty(v.noSamples)}
           <ol className="flex flex-col gap-2">
             {bank.voice.samples.map((text, index) => (

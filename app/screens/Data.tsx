@@ -2,12 +2,13 @@
 // the do-not-contact list (FR-5.7), sample mode, and "Delete everything"
 // behind a typed confirmation (FR-9.5).
 
+import { flushSync } from 'react-dom';
 import { Ban, Check, Download, FileUp, FolderOpen, HardDrive, Save, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import { writeBank, type Bank } from '@/core/bank';
 import { readTypedEntry, sameEntry, type BlockEntry } from '@/core/block';
 import { INPUT } from '@/components/fields';
-import { Banner, Button, Card, IconButton } from '@/components/ui';
+import { Banner, Button, Card, cx, IconButton } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
 import type { Incoming, ReadResult } from '../backup';
 import { canLinkFolder, pickFolder, readFolder, type FolderAccess, type LinkedFolder } from '../folder';
@@ -18,6 +19,7 @@ import { checkFirst, importDialogWords, importMessage, type Source } from '../fo
 import { focusLost } from '../focus';
 import { applyBlocks } from '../found';
 import { isAnswer } from '../question';
+import { focusAndShow, keyAfterLeave, SAID_ROOM } from '../said';
 import { browserName, shortDate } from '../format';
 import { useApp } from '../state';
 import { stable } from '../stable';
@@ -32,6 +34,8 @@ function describeEntry(entry: BlockEntry): string {
   if (entry.kind === 'domain') return k.kinds.domain(entry.value);
   return k.kinds.person(entry.value, entry.at);
 }
+
+const entryKey = (entry: BlockEntry) => `${entry.kind}:${entry.value}:${entry.kind === 'person' ? entry.at : ''}`;
 
 function BlockCard() {
   const { data, today, actions } = useApp();
@@ -48,22 +52,30 @@ function BlockCard() {
     // Nothing is left to ask about: the leads went in another tab. What was typed stays in the field.
     if (pending && removes === 0) dialog.current?.close();
   }, [pending, removes]);
-  const [message, setMessage] = useState<{ tone: 'info' | 'failure'; text: string; about?: { entry: BlockEntry; listed: boolean } } | null>(null);
+  const [message, setMessage] = useState<{ tone: 'info' | 'failure'; text: string; about?: { entry: BlockEntry; listed: boolean }; left?: { key: string; before: readonly string[] } } | null>(null);
   const listed = (entry: BlockEntry) => data.doNotContact.some((known) => sameEntry(known, entry));
   // A line about an entry goes once it is no longer true: another tab changed the list, or the change wasn't saved.
   const line = message && (!message.about || listed(message.about.entry) === message.about.listed) ? message : null;
   const heading = useRef<HTMLHeadingElement>(null);
-  const list = useRef<HTMLUListElement>(null);
+  // What an X said stands above the row at the place of the one that went, else in the line over the list: one value,
+  // worked out from the list as it is now, so the words are never in both and never in neither.
+  const lineAbove = line ? keyAfterLeave(line.left, data.doNotContact.map(entryKey)) : null;
+  const said = useRef<HTMLDivElement>(null);
+  const lineWords = line && (
+    <Banner tone={line.tone} icon={line.tone === 'info' ? Check : TriangleAlert}>
+      {line.text}
+    </Banner>
+  );
 
-  // The row and its X are gone: focus goes to the next row's X, the last one's when the last row went, or the
-  // card's heading when the list is empty. Never the text field, which would open a touch keyboard over the list.
-  const unblock = (entry: BlockEntry, index: number) => {
-    actions.unblock(entry);
-    setMessage({ tone: 'info', text: k.unblocked(entry.value), about: { entry, listed: false } });
-    requestAnimationFrame(() => {
-      const left = list.current?.querySelectorAll<HTMLButtonElement>('button') ?? [];
-      (left[Math.min(index, left.length - 1)] ?? heading.current)?.focus();
+  // The row and its X are gone: focus goes to the X of the row at its place, where the words are, or the card's heading
+  // when the list is empty. Never the text field, which would open a touch keyboard over the list.
+  const unblock = (entry: BlockEntry) => {
+    const left = { key: entryKey(entry), before: data.doNotContact.map(entryKey) };
+    flushSync(() => {
+      actions.unblock(entry);
+      setMessage({ tone: 'info', text: k.unblocked(entry.value), about: { entry, listed: false }, left });
     });
+    focusAndShow(said.current?.closest('li')?.querySelector('button') ?? heading.current, said.current);
   };
 
   /** False when the number of leads it removes isn't `shown` any more: nothing was blocked. */
@@ -118,26 +130,25 @@ function BlockCard() {
           </Button>
         </div>
       </form>
-      <div role="status">
-        {line && (
-          <Banner tone={line.tone} icon={line.tone === 'info' ? Check : TriangleAlert}>
-            {line.text}
-          </Banner>
-        )}
+      <div role="status" ref={lineAbove === null ? said : undefined} className={lineAbove === null ? SAID_ROOM : 'sr-only'}>
+        {lineWords}
       </div>
 
       {data.doNotContact.length === 0 ? (
         <p className="text-ink-2 type-small">{k.empty}</p>
       ) : (
-        <ul ref={list} aria-label={k.listLabel} className="flex flex-col gap-1">
-          {data.doNotContact.map((entry, index) => (
-            <li key={`${entry.kind}:${entry.value}:${entry.kind === 'person' ? entry.at : ''}`} className="flex items-center gap-2 rounded-pill bg-background py-1 pr-1 pl-4">
-              <span className="min-w-0 flex-1 break-words type-body">{describeEntry(entry)}</span>
-              <IconButton
-                icon={X}
-                label={k.unblock(entry.value)}
-                onClick={() => unblock(entry, index)}
-              />
+        <ul aria-label={k.listLabel} className="flex flex-col gap-1">
+          {data.doNotContact.map((entry) => (
+            <li key={entryKey(entry)} className="flex flex-col gap-1">
+              {lineAbove === entryKey(entry) && (
+                <div ref={said} aria-hidden="true" className={cx('py-1', SAID_ROOM)}>
+                  {lineWords}
+                </div>
+              )}
+              <div className="flex items-center gap-2 rounded-pill bg-background py-1 pr-1 pl-4">
+                <span className="min-w-0 flex-1 break-words type-body">{describeEntry(entry)}</span>
+                <IconButton icon={X} label={k.unblock(entry.value)} onClick={() => unblock(entry)} />
+              </div>
             </li>
           ))}
         </ul>

@@ -37,6 +37,7 @@ import { askConfirm, askThenAct } from '../confirm';
 import { doneSentence, editSentence, editToSave, entryKey, offers, outcomeOfSave, readOf, undoToSave, type CvEdit, type UndoTicket } from '../cv-edit-screen';
 import { differencesFor, refusalOf, savedCvState, versionForClick, type ButtonOffer } from '../cv-save';
 import { dayOfTime } from '../format';
+import { focusAndShow, SAID_ROOM } from '../said';
 import { useApp } from '../state';
 import type { ApplicationRecord } from '../storage';
 import { strings } from '../strings';
@@ -74,10 +75,12 @@ export function SavedCvCard({
     setDone(null);
     setProblem((current) => ({ text, attempt: (current?.attempt ?? 0) + 1 }));
   };
-  // After a save the button that was pressed is gone, so the card's heading takes the focus.
+  // After a save the button that was pressed is gone, so the card's heading takes the focus. What was done is said right
+  // under it: at the card's end it would stand below the whole CV, off the screen.
   const title = useRef<HTMLHeadingElement>(null);
+  const doneBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (done) title.current?.focus();
+    if (done) focusAndShow(title.current, doneBox.current);
   }, [done]);
 
   /** Saves what the card offers now, over the copy of the record read. True when it was saved. */
@@ -284,6 +287,13 @@ export function SavedCvCard({
         </h2>
         <p className="max-w-[68ch] text-ink-2 type-body">{s.intro}</p>
       </div>
+      <div role="status" ref={doneBox} className={done ? SAID_ROOM : 'sr-only'}>
+        {done && (
+          <Banner key={done.count} icon={Check}>
+            {done.text}
+          </Banner>
+        )}
+      </div>
       {state.kind === 'none' && <p className="text-ink-2 type-body">{s.none}</p>}
       {state.kind === 'unreadable' && (
         <Banner tone="warning" icon={TriangleAlert}>
@@ -377,13 +387,6 @@ export function SavedCvCard({
           {state.master && <Button onClick={(event) => void restart('master', event.currentTarget)}>{s.toMaster}</Button>}
         </div>
       )}
-      <div role="status">
-        {done && (
-          <Banner key={done.count} icon={Check}>
-            {done.text}
-          </Banner>
-        )}
-      </div>
       {problem && (
         <Reason key={problem.attempt} alert>
           {problem.text}

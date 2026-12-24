@@ -271,7 +271,7 @@ The diagrams below map areas. The box characters are not borders: nothing in the
 - **Rail (1024px and up):** 208px, a rounded panel (28px corners) set 8px in from the window edge, and it stays in view. Black in light, `#141414` in dark. The app's name, then Today, Board, Draft checker and History. At the foot: Profile, Data and Settings. Each item is an icon with a text label, at 70% white when idle. The active item is a white pill with black text, one shared pill that slides between items.
 - **Rail foot:** readouts for the key (`NO KEY`, `KEY SAVED` or `KEYS LOCKED`), the storage (`STORAGE KEPT`, or `STORAGE NOT KEPT` with the signal dot) and, when there is no connection, `OFFLINE` with the dot. The offline banner from FRD §10.2 still shows at the top of the screen.
 - **Screen:** fills the rest on the ground colour, 1600px wide at most. Each screen opens with its title and one line of help. Cards sit 16px apart. Space separates groups; nothing is ruled off.
-- **Under 1024px:** a bottom bar, 64px tall, on a `bg-card` strip: Today, Board, Draft checker and More, each an icon over a Tab-style label. More opens a floating menu with History, Profile, Data and Settings. The active item is an inverse tile.
+- **Under 1024px:** a bottom bar, 64px tall, on a `bg-card` strip: Today, Board, Draft checker and More, each an icon over a Tab-style label. More opens a floating menu with History, Profile, Data and Settings. The active item is an inverse tile. Nothing that takes the focus stands under the bar: the page keeps the bar's height and a gutter free below whatever the browser brings on the screen.
 - **Every screen works from 360px wide** (NFR-8).
 
 ### Grid
@@ -446,6 +446,8 @@ Sizes are minimums, so they grow with the Text size setting. Every interactive p
 **A question inside the page** (not a dialog), such as the one before a page address or a CV is sent: the focus goes to the question itself, never to one of its buttons. A dialog starts on the safe choice; here a second press of the key that opened the question would then turn it down unread.
 
 **A question's yes** takes no press in its first 0.6 seconds, inside the page or in a dialog, when it sends, changes or deletes something: a double click or a double tap can land on it. Nothing is shown for a press that came too soon, and the next one counts. Cancel, Escape and the backdrop work at once.
+
+**What a press says** stands right beside what takes the focus after it, and both are on the screen: above the card or the row that took the place of the one that went, under the heading of the part it was pressed in, in the card of the skill it is about. A line at the top of the page or at the end of a card is off the screen on a phone. When nothing is left to stand beside, it is said at the top.
 
 ### Pieces
 

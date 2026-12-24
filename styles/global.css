@@ -219,6 +219,13 @@
        native one there is no gutter, so the layout never jumps sideways. */
     scrollbar-width: none;
   }
+  /* On a phone the bottom bar (components/Shell.tsx) lies over the page's end: what the browser brings on the screen, a
+     focus included, stops above it. */
+  @media (width < 64rem) {
+    html {
+      scroll-padding-bottom: calc(4rem + var(--gutter));
+    }
+  }
   html::-webkit-scrollbar {
     display: none;
   }

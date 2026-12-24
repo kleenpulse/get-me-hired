@@ -36,7 +36,8 @@ describe('the block question, while another tab saves', () => {
 
   it('a line about an entry is drawn only while it is true', () => {
     expect(block).toContain('const line = message && (!message.about || listed(message.about.entry) === message.about.listed) ? message : null;');
-    expect(block).toContain('{line && (');
+    expect(block).toContain('const lineWords = line && (');
+    expect(block).not.toContain('message.text');
     for (const about of ['k.unblocked(entry.value), about: { entry, listed: false }', 'k.done(entry.value, shown), about: { entry, listed: true }', 'k.already, about: { entry: read.entry, listed: true }']) expect(block).toContain(about);
   });
 });
