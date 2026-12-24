@@ -47,6 +47,7 @@ import { arrowAfterMove, beforeRowChange, linkableFacts, readLimitField, startin
 import { askConfirm, askLeave } from '../confirm';
 import { focusLost } from '../focus';
 import { focusAndShow, SAID_ROOM, showBoth } from '../said';
+import { afterSending } from '../sent-field';
 import { strings } from '../strings';
 import { useEdit, useLeaveGuard } from './BankEdit';
 
@@ -343,7 +344,7 @@ function AvoidWords({ bank, headingId, said, saidId, onNotice }: { bank: FactBan
   const add = async () => {
     const result = await run((current) => addAvoid(current, word));
     if (result?.kind !== 'ok') return;
-    say(v.avoidAdded(oneLine(word)), () => setWord(''));
+    say(v.avoidAdded(oneLine(word)), () => setWord(afterSending(word)));
   };
   const remove = async (index: number, held: string) => {
     const result = await run((current) => removeAvoid(current, index, held));

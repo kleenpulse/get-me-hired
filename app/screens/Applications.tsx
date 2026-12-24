@@ -63,6 +63,7 @@ import { ageText, datedDay, freshness, roleText, shortDate } from '../format';
 import { setLeaveGuard } from '../router';
 import { useKeptFocus } from '../kept-focus';
 import { focusAndShow } from '../said';
+import { afterSending } from '../sent-field';
 import { useApp, type ApplicationsView } from '../state';
 import type { ApplicationRecord } from '../storage';
 import { strings } from '../strings';
@@ -1186,8 +1187,8 @@ function BriefCard({
       : addKnockout(brief, record.posting.text, { kind, quote });
     if (change.kind !== 'ok') return refuse(change.code === 'not-in-post' ? b.notInPost : change.problem);
     if (await save(change.brief)) {
-      setQuote('');
-      setLabel('');
+      setQuote(afterSending(quote));
+      setLabel(afterSending(label));
     }
   };
 

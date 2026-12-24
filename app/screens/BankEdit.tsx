@@ -48,6 +48,7 @@ import { focusLost } from '../focus';
 import { setLeaveGuard } from '../router';
 import { useKeptFocus } from '../kept-focus';
 import { focusAndShow, SAID_ROOM, showBoth } from '../said';
+import { afterSending } from '../sent-field';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -458,10 +459,11 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
     const result = await skillEdit.run((current) => addSkill(current, { name: skillName, group: skillGroup }));
     if (result?.kind === 'ok') {
       setSkills((current) => [...current, skillName.trim().replace(/\s+/g, ' ')]);
-      setSkillName('');
+      setSkillName(afterSending(skillName));
       setDirty(true);
-      // The button turns off once the name is cleared, so focus goes back to the name.
-      document.getElementById(`${id}-skills`)?.querySelector('input')?.focus();
+      // The button turns off once the name is cleared, so focus goes back to the name. Not from the fact's own text, where
+      // somebody may be typing again by now.
+      focusAndShow(document.getElementById(`${id}-skills`)?.querySelector('input'), null);
     }
   };
 
