@@ -5,10 +5,13 @@
 // `float` (the boards) stands over the page. `inline` (the Saved CV card in
 // edit mode) sits in the card's own flow, so it is reached from the CV it
 // changed; with `focusUndo` its Undo button takes the focus when it shows, so a
-// keyboard user can always reach it in time, and the time holds while there.
+// keyboard user can always reach it in time, and the time holds while there. A
+// user who went on while a slow change saved keeps the focus they have
+// (app/said.ts), and the time runs.
 
 import { RotateCcw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { focusAndShow } from '@/app/said';
 import { Button, cx, IconButton } from './ui';
 
 const SHOWN_MS = 10_000;
@@ -22,6 +25,7 @@ export function UndoToast({
   onDismiss = onClose,
   placement = 'float',
   focusUndo = false,
+  pressedIn,
 }: {
   message: string;
   undoLabel: string;
@@ -33,6 +37,8 @@ export function UndoToast({
   onDismiss?: () => void;
   placement?: 'float' | 'inline';
   focusUndo?: boolean;
+  /** With `focusUndo`: the control that was pressed, or its row. */
+  pressedIn?: Element | null;
 }) {
   const [paused, setPaused] = useState(false);
   const left = useRef(SHOWN_MS);
@@ -51,9 +57,9 @@ export function UndoToast({
   }, [paused, onClose]);
 
   // Only when it first shows: a later render never takes the focus back.
-  const focusOnShow = useRef(focusUndo);
+  const focusOnShow = useRef(focusUndo ? { pressedIn } : null);
   useEffect(() => {
-    if (focusOnShow.current) undo.current?.focus();
+    if (focusOnShow.current) focusAndShow(undo.current, box.current, focusOnShow.current.pressedIn);
   }, []);
 
   return (

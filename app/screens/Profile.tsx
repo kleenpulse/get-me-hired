@@ -36,6 +36,7 @@ import { isAnswer } from '../question';
 import { downloadText } from '../download';
 import { useOnline } from '../online';
 import { Link, setLeaveGuard } from '../router';
+import { focusAndShow, SAID_ROOM } from '../said';
 import { useApp } from '../state';
 import { strings } from '../strings';
 import { askLeave } from '../confirm';
@@ -264,6 +265,8 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
   const chooseButton = useRef<HTMLButtonElement>(null);
   const pageButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  /** What the card says about the last file or page. */
+  const said = useRef<HTMLDivElement>(null);
   const control = useRef<AbortController | null>(null);
   const lastStep = useRef<CvStep['kind']>('idle');
   const lastSource = useRef<CvSource['kind']>('file');
@@ -290,7 +293,8 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
     else if (step.kind === 'idle' && (from === 'working' || from === 'reading')) {
       // Either button is disabled while the keys are locked or the browser is offline.
       const back = lastSource.current === 'page' ? pageButton.current : chooseButton.current;
-      (back && !back.disabled ? back : title.current)?.focus();
+      // An answer takes seconds, and the form below can be filled in meanwhile: whoever types there by now keeps the focus.
+      focusAndShow(back && !back.disabled ? back : title.current, said.current);
     }
   }, [step.kind]);
   // Each opening starts its own time, once the question is drawn. So does each provider it names: another tab can change
@@ -520,7 +524,7 @@ function FromCv({ fill, decline }: { fill: (draft: ProfileDraft) => string[]; de
         </>
       )}
 
-      <div role="status" className="empty:hidden">
+      <div ref={said} role="status" className={cx(SAID_ROOM, 'empty:hidden')}>
         {note && (
           <Banner tone={note.tone} icon={note.tone === 'failure' ? X : note.tone === 'warning' ? TriangleAlert : Info}>
             {note.lines.join(' ')}

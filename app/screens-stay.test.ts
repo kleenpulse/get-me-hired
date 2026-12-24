@@ -87,15 +87,15 @@ describe('the offer to clear a folder’s copies', () => {
 
   it('comes after the focus went to the people section, where it gives it back', () => {
     const told = part(card, 'onDeleted={(message, failed, offer, left, done) => {', '\n                }}');
-    expect(told.indexOf('people.current?.focus();')).toBeGreaterThan(0);
-    expect(told.indexOf('people.current?.focus();')).toBeLessThan(told.indexOf('if (offer) onOffer(offer);'));
+    expect(told.indexOf('focusAndShow(people.current, ')).toBeGreaterThan(0);
+    expect(told.indexOf('focusAndShow(people.current, ')).toBeLessThan(told.indexOf('if (offer) onOffer(offer);'));
   });
 });
 
 describe('what a delete says', () => {
   it('is drawn, and then brought on the screen, since the focus shows the middle of a section taller than it', () => {
     const told = part(card, 'onDeleted={(message, failed, offer, left, done) => {', '\n                }}');
-    const order = ['flushSync(() => {', "setNotDeleted(failed ? message : '');", 'people.current?.focus();', "if (failed || left || done) notes.current?.scrollIntoView({ block: 'nearest' });", 'if (offer) onOffer(offer);'];
+    const order = ['flushSync(() => {', "setNotDeleted(failed ? message : '');", 'focusAndShow(people.current, failed || left || done ? notes.current : null);', 'if (offer) onOffer(offer);'];
     const places = order.map((line) => told.indexOf(line));
     expect(places[0]).toBeGreaterThan(0);
     expect(places).toEqual([...places].sort((a, b) => a - b));
