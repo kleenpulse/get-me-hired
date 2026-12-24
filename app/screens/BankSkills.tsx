@@ -6,12 +6,14 @@
 
 import { CircleDashed, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
-import { Button, Card, Eyebrow, IconButton } from '@/components/ui';
+import { Button, Card, cx, Eyebrow, IconButton } from '@/components/ui';
 import { SKILL_GROUPS, type Bank as FactBank, type Skill, type SkillGroup } from '@/core/bank';
 import { addAlias, addSkill, removeAlias, removeSkill, renameSkill, setSkillGroup, skillReach } from '@/core/bank-edit';
 import { heldProblems, pruneHeld, removeSkillSentence, type CardMemory } from '../bank-screen';
+import { focusAndShow, SAID_ROOM } from '../said';
 import { useApp } from '../state';
 import { strings } from '../strings';
 import { confirmedChange, useEdit, useLeaveGuard, type ProblemStore } from './BankEdit';
@@ -19,7 +21,16 @@ import { confirmedChange, useEdit, useLeaveGuard, type ProblemStore } from './Ba
 const w = strings.bank.edit;
 const s = strings.bank.skills;
 
-type Notice = (text: string | null) => void;
+/**
+ * What was said, and where it stands: in the card of the skill it is about, beside what takes the focus there (the
+ * skill's name, or the field for another name), or, about no card, in the panel's own line.
+ */
+interface Said {
+  text: string;
+  about: { name: string; beside: 'name' | 'names' } | null;
+}
+
+type Notice = (said: Said | null) => void;
 
 function NewSkill({ onAdding, onAdded }: { onAdding: () => void; onAdded: (name: string, applicationsChanged: number) => void }) {
   const id = useId();
@@ -70,6 +81,7 @@ function SkillCard({
   bank,
   skill,
   applicationsNaming,
+  said,
   notice,
   focusAsk,
   askFocus,
@@ -81,7 +93,8 @@ function SkillCard({
   bank: FactBank;
   skill: Skill;
   applicationsNaming: (name: string) => Promise<number>;
-  /** The panel's status line: it outlives this card, which goes on a rename or a delete. */
+  /** What the panel holds to say about this skill, drawn here: the card goes and comes back with a rename or a group. */
+  said: Said | null;
   notice: Notice;
   /** The panel's focus request for this card, 0 when there is none: a new number is a new request. */
   focusAsk: number;
@@ -101,9 +114,10 @@ function SkillCard({
   // The bank as this card holds it now, read after an await: the confirm is worked out from it.
   const shownBank = useRef(bank);
   shownBank.current = bank;
+  const saidLine = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (!focusAsk) return;
-    document.getElementById(`${id}-name`)?.focus();
+    focusAndShow(document.getElementById(`${id}-name`), saidLine.current);
     onFocused(focusAsk);
   }, [focusAsk, id, onFocused]);
   // A rename that was not saved draws this card again with no state of its own: it opens with the name typed.
@@ -113,39 +127,45 @@ function SkillCard({
   useLeaveGuard((renaming && newName.trim() !== skill.name) || alias.trim() !== '');
   const facts = skillReach(bank, skill.name).facts;
 
-  const after = (result: Awaited<ReturnType<typeof run>>) => {
+  // `name` is the one the bank holds now: after a rename the card is the new name's.
+  const after = (result: Awaited<ReturnType<typeof run>>, name: string, beside: 'name' | 'names') => {
     const changed = result && 'applicationsChanged' in result ? (result as { applicationsChanged?: number }).applicationsChanged ?? 0 : 0;
-    notice(changed > 0 ? s.requirementsChanged(changed) : null);
+    notice(changed > 0 ? { text: s.requirementsChanged(changed), about: { name, beside } } : null);
   };
+  const nameField = () => document.getElementById(`${id}-aliases`)?.querySelector('input');
   const rename = async () => {
     keepDraft(newName);
     const result = await run((current) => renameSkill(current, skill.name, newName));
     // By now the card a take-back drew has read it.
     keepDraft(null);
     if (result?.kind === 'ok') {
-      after(result);
+      const name = newName.trim().replace(/\s+/g, ' ');
+      after(result, name, 'name');
       setRenaming(false);
       // The card is keyed by name, so the renamed skill is a new card: it takes the focus. The same name is the same
       // card, and a new request still puts the focus on its name, since the form that held it is gone.
-      askFocus(newName.trim().replace(/\s+/g, ' '));
+      askFocus(name);
     }
   };
   const addOne = async () => {
     const result = await run((current) => addAlias(current, skill.name, alias));
     if (result?.kind === 'ok') {
-      setAlias('');
-      after(result);
-      document.getElementById(`${id}-aliases`)?.querySelector('input')?.focus();
+      flushSync(() => {
+        setAlias('');
+        after(result, skill.name, 'names');
+      });
+      focusAndShow(nameField(), saidLine.current);
     }
   };
   const removeOne = async (other: string) => {
-    after(await run((current) => removeAlias(current, skill.name, other)));
-    document.getElementById(`${id}-aliases`)?.querySelector('input')?.focus();
+    const result = await run((current) => removeAlias(current, skill.name, other));
+    flushSync(() => after(result, skill.name, 'names'));
+    focusAndShow(nameField(), saidLine.current);
   };
   const regroup = async (group: SkillGroup) => {
     const result = await run((current) => setSkillGroup(current, skill.name, group));
     if (result?.kind !== 'ok' || group === skill.group) return;
-    notice(s.movedTo(skill.name, w.groups[group]));
+    notice({ text: s.movedTo(skill.name, w.groups[group]), about: { name: skill.name, beside: 'name' } });
     // The card moves to its new group's section: there it takes the focus, so the keyboard doesn't lose its place.
     askFocus(skill.name);
   };
@@ -161,10 +181,18 @@ function SkillCard({
     });
     if (result?.kind !== 'ok') return;
     const changed = (result as { applicationsChanged?: number }).applicationsChanged ?? 0;
-    notice([s.removed(skill.name, facts), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '));
-    // On the next frame: the line is empty, and hidden, until the notice renders. The card itself is gone.
-    requestAnimationFrame(() => document.getElementById(PANEL_STATUS)?.focus());
+    // Drawn before it is focused: an empty line is hidden, and can't take the focus. The card itself is gone.
+    flushSync(() => notice({ text: [s.removed(skill.name, facts), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '), about: null }));
+    const line = document.getElementById(PANEL_STATUS);
+    focusAndShow(line, line);
   };
+  // The panel's status line is the one read out, so a card drawn again with its words never has to be.
+  const words = (beside: 'name' | 'names') =>
+    said?.about?.beside === beside && (
+      <p ref={saidLine} aria-hidden="true" className={cx('type-small', SAID_ROOM)}>
+        {said.text}
+      </p>
+    );
 
   return (
     <Card as="article" aria-labelledby={`${id}-name`} className="flex flex-col gap-3">
@@ -181,6 +209,7 @@ function SkillCard({
           </span>
         )}
       </div>
+      {words('name')}
 
       {renaming ? (
         // A form, so Enter in the field saves, as Save does. The submit is the one path for Enter and the click alike.
@@ -229,6 +258,7 @@ function SkillCard({
             ))}
           </ul>
         )}
+        {words('names')}
         {/* A form, so Enter in the field adds, as a chip field's does. The submit is the one path for Enter and the
             click alike; a disabled Add button stops Enter too. */}
         <form
@@ -279,7 +309,7 @@ const PANEL_STATUS = 'bank-skills-status';
 /** The Skills tab: skills by group, each editable, and a form to add one. */
 export function SkillsPanel({ bank }: { bank: FactBank }) {
   const { actions } = useApp();
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Said | null>(null);
   // Which card takes the focus, once. A card is keyed by its name alone: it mounts again only when it moved itself
   // (a new name, or a new group's section), never because another card moved, so no card loses what the user typed
   // in it. A request is used once, so a card that mounts later (the same name added again) never takes the focus,
@@ -300,6 +330,9 @@ export function SkillsPanel({ bank }: { bank: FactBank }) {
   const attempts = useRef(0);
   const inFlight = useRef(new Set<string>());
   const names = bank.skills.map((skill) => skill.name);
+  // The skill whose card draws the words now, or null: the panel's line does. One value, worked out from the bank as it
+  // is: another tab can delete or rename the skill while the words are up.
+  const saidOn = notice?.about && names.includes(notice.about.name) ? notice.about.name : null;
   const shownNames = useRef(names);
   shownNames.current = names;
   useEffect(() => {
@@ -336,10 +369,11 @@ export function SkillsPanel({ bank }: { bank: FactBank }) {
         // add starts, since the new card is drawn inside the edit's commit (flushSync), and its effect may run there,
         // before the add resolves.
         onAdding={() => setFocus(null)}
-        onAdded={(name, changed) => setNotice([s.added(name), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '))}
+        onAdded={(name, changed) => setNotice({ text: [s.added(name), changed > 0 ? s.requirementsChanged(changed) : ''].filter(Boolean).join(' '), about: null })}
       />
-      <p id={PANEL_STATUS} role="status" tabIndex={-1} className="type-small empty:hidden">
-        {notice}
+      {/* Always present, so it is read out when the words arrive. For the ear only while a card draws them. */}
+      <p id={PANEL_STATUS} role="status" tabIndex={-1} className={saidOn === null ? cx('type-small empty:hidden', SAID_ROOM) : 'sr-only'}>
+        {notice?.text}
       </p>
       {groups.length === 0 ? (
         <p className="px-2 text-ink-2 type-body">{s.none}</p>
@@ -355,6 +389,7 @@ export function SkillsPanel({ bank }: { bank: FactBank }) {
                   bank={bank}
                   skill={skill}
                   applicationsNaming={actions.applicationsNaming}
+                  said={saidOn === skill.name ? notice : null}
                   notice={setNotice}
                   focusAsk={focus?.name === skill.name ? focus.ask : 0}
                   askFocus={askFocus}

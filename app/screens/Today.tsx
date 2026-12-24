@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { daysBetween } from '@/core/dates';
 import { missingFields } from '@/core/profile';
 import { buildToday, type TodayGroup } from '@/core/ranking';
@@ -25,6 +25,7 @@ import { useClearOffer } from '@/components/ClearOffer';
 import { LeadCard, type CardOutcome } from '@/components/LeadCard';
 import { focusAfterLeave, outcomeForToday } from '../card-leave';
 import { focusFell, focusLeft } from '../focus';
+import { keyAfterLeave, SAID_ROOM, showBoth } from '../said';
 import { Banner, Button, Card, cx, EmptyState, SignalDot, StatusPill, type Icon } from '@/components/ui';
 import { capAllowsStart, capState, type CapState } from '../cap';
 import { clockTime, usd } from '../format';
@@ -195,18 +196,39 @@ export function Today() {
   const focusedCard = useRef<string | null>(null);
   // The keys as last drawn: a card's outcome arrives after the commit that decided whether the card stays.
   const drawnKeys = useRef<ReadonlySet<string>>(new Set());
+  // The list as each card that left was last drawn in it: its place is worked out from that.
+  const lists = useRef(new Map<string, readonly string[]>());
   // The outcome of a card that left: its sentence and notes, shown until the next one or until Today is left.
-  const [gone, setGone] = useState<CardOutcome | null>(null);
-  const show = (outcome: CardOutcome) => {
+  const [gone, setGone] = useState<{ outcome: CardOutcome; key: string; before: readonly string[] } | null>(null);
+  const show = (key: string, outcome: CardOutcome) => {
     // Emptied first, so the same sentence twice is still read out.
     setGone(null);
-    requestAnimationFrame(() => setGone(outcome));
+    requestAnimationFrame(() => setGone({ outcome, key, before: lists.current.get(key) ?? [] }));
   };
+  // Where those words stand now: above the card at the place of the one that left, or in the line at the top. One value,
+  // so they are never in both and never in neither.
+  const goneAbove = keyAfterLeave(gone, shown.map((entry) => entry.lead.key));
+  const goneBox = useRef<HTMLDivElement>(null);
+  // The words come a frame after the focus and push the card under them down, its title with it.
+  useEffect(() => {
+    if (gone) showBoth(goneBox.current?.closest('li')?.querySelector('[data-lead-title]'), goneBox.current);
+  }, [gone]);
+  const goneWords = gone && (
+    <>
+      <Banner icon={Check}>{gone.outcome.done ? `${gone.outcome.said} ${gone.outcome.done}` : gone.outcome.said}</Banner>
+      {gone.outcome.left && (
+        <Banner tone="warning" icon={Info}>
+          {gone.outcome.left}
+        </Banner>
+      )}
+    </>
+  );
   const clearing = useClearOffer();
   useLayoutEffect(() => {
     const keys = shown.map((entry) => entry.lead.key);
     const before = [...drawnKeys.current];
     drawnKeys.current = new Set(keys);
+    for (const key of before) if (!keys.includes(key)) lists.current.set(key, before);
     const fell = focusFell(document.activeElement, document.body);
     const target = focusAfterLeave(focusedCard.current, before, keys, fell);
     // Its card is gone, or a change made elsewhere replaced the button that held the focus: no blur tells of either.
@@ -331,18 +353,10 @@ export function Today() {
         <p role="status" className="sr-only">
           {hunt.running ? '' : (hunt.message ?? '')}
         </p>
-        {/* A card that left Today's list: what it would have shown. Always present, so it is read out when it arrives. */}
-        <div role="status" className={gone ? 'flex flex-col gap-3' : 'sr-only'}>
-          {gone && (
-            <Banner icon={Check}>
-              {gone.done ? `${gone.said} ${gone.done}` : gone.said}
-            </Banner>
-          )}
-          {gone?.left && (
-            <Banner tone="warning" icon={Info}>
-              {gone.left}
-            </Banner>
-          )}
+        {/* A card that left Today's list: what it would have shown. Always present, so it is read out when it arrives.
+            For the ear only while the same words stand in the list, where the card was. */}
+        <div role="status" ref={goneAbove === null ? goneBox : undefined} className={gone && goneAbove === null ? cx('flex flex-col gap-3', SAID_ROOM) : 'sr-only'}>
+          {goneWords}
         </div>
         {clearing.dialog}
         {!hunt.running && hunt.message && (
@@ -498,13 +512,20 @@ export function Today() {
                 onBlur={(event) => {
                   if (focusLeft(event.target, document.activeElement)) focusedCard.current = null;
                 }}
+                className="flex flex-col gap-gutter"
               >
+                {/* Inside the next card's own item, so the list keeps its count and that card is never made again. */}
+                {goneAbove === entry.lead.key && (
+                  <div ref={goneBox} aria-hidden="true" className={cx('flex flex-col gap-3', SAID_ROOM)}>
+                    {goneWords}
+                  </div>
+                )}
                 <LeadCard
                   lead={entry.lead}
                   reason={entry.reason}
                   onOutcome={(outcome) => {
                     const taken = outcomeForToday(entry.lead.key, outcome, drawnKeys.current);
-                    if (taken) show(taken);
+                    if (taken) show(entry.lead.key, taken);
                   }}
                   onOffer={clearing.offer}
                 />

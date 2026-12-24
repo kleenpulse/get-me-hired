@@ -7,6 +7,7 @@
 
 import { ArrowDown, ArrowUp, Merge, Pencil, Plus, Split, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { ChipField, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Button, Card, cx, Eyebrow, IconButton, Reason } from '@/components/ui';
@@ -45,6 +46,7 @@ import {
 import { askConfirm, askLeave } from '../confirm';
 import { focusLost } from '../focus';
 import { setLeaveGuard } from '../router';
+import { focusAndShow, SAID_ROOM } from '../said';
 import { useApp } from '../state';
 import { strings } from '../strings';
 
@@ -612,7 +614,8 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     | null
   >(null);
   // What the last merge or split moved, in the newest data: a stale screen's count may differ (part 2c).
-  const [said, setSaid] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ text: string; count: number } | null>(null);
+  const saidLine = useRef<HTMLParagraphElement>(null);
   const [mergeTarget, setMergeTarget] = useState('');
   const { run, busy, reason, refuse } = useEdit();
   const headingId = `${useId()}-entry`;
@@ -630,19 +633,24 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     if (entry !== undefined) setSelected(entry);
     return true;
   };
-  // Emptied first, so the same sentence twice (a second fact deleted) is still read out.
-  const sayRemoved = (text: string) => {
-    setSaid(null);
-    requestAnimationFrame(() => setSaid(text));
-  };
   const addRole = useRef<HTMLButtonElement>(null);
-  // Focus goes to the entry's heading, never to the page: with no entry left, to Add a role, which is always drawn.
-  const focusEntry = () => requestAnimationFrame(() => (document.getElementById(headingId) ?? addRole.current)?.focus());
-  const closeForm = (entry?: string) => {
+  // The one way out of a change: what changed is drawn first, with what it says, and only then the focus moves and the
+  // sentence is brought on the screen. Focus goes to the entry's heading, never to the page: with no entry left, to Add a
+  // role, which is always drawn. The sentence stands right beside either.
+  const finish = (change: () => void, words?: string) => {
+    flushSync(() => {
+      change();
+      // Counted, so the same sentence twice (a second fact deleted) is drawn anew and still read out.
+      if (words !== undefined) setSaid((before) => ({ text: words, count: (before?.count ?? 0) + 1 }));
+    });
+    focusAndShow(document.getElementById(headingId) ?? addRole.current, saidLine.current);
+  };
+  const closeForm = (entry?: string, words?: string) => {
     formDirty.current = false;
-    setForm(null);
-    if (entry !== undefined) setSelected(entry);
-    focusEntry();
+    finish(() => {
+      setForm(null);
+      if (entry !== undefined) setSelected(entry);
+    }, words);
   };
   const current = items.find((item) => item.id === selected) ?? items[0];
   // The entry the open form was opened on, and whether it is still in the bank.
@@ -677,8 +685,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     });
     if (result?.kind !== 'ok') return;
     // The count is what moved in the newest data, not what this screen showed.
-    setSaid(mg.merged(result.count ?? 0, target.name));
-    closeForm(into);
+    closeForm(into, mg.merged(result.count ?? 0, target.name));
   };
   const removeThis = async (origin: Element) => {
     if (!current) return;
@@ -693,8 +700,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
       change: (latest) => removeEntry(latest, id),
     });
     if (result?.kind !== 'ok') return;
-    sayRemoved(w.entryRemoved(name));
-    closeForm('');
+    closeForm('', w.entryRemoved(name));
   };
   // The fact's card is gone with its buttons: the status line says so, and the entry's heading takes focus.
   const removeOne = async (fact: Fact, origin: Element) => {
@@ -707,8 +713,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
       change: (latest) => removeFact(latest, fact.id),
     });
     if (result?.kind !== 'ok') return;
-    sayRemoved(w.factRemoved);
-    focusEntry();
+    finish(() => {}, w.factRemoved);
   };
 
   // A move disables both arrows while it is saved, and the one that was pressed drops the focus. The move only asks
@@ -735,6 +740,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     target?.focus();
   });
 
+  const words = said && <span key={said.count}>{said.text}</span>;
   const fields: [string, string][] = role
     ? [
         [e.fields.dates, e.dates(role.start, role.end)],
@@ -763,8 +769,9 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
           {w.addProject}
         </Button>
       </div>
-      <p role="status" className="type-small empty:hidden">
-        {said}
+      {/* What was said when no entry is left. Always present, empty until then, so it is read out when it arrives. */}
+      <p ref={current ? undefined : saidLine} role="status" className={cx('type-small empty:hidden', SAID_ROOM)}>
+        {!current && words}
       </p>
       {adding && (
         <EntryForm
@@ -801,6 +808,10 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
             </ul>
           </section>
           <div className="flex min-w-0 flex-col gap-3">
+            {/* Above the entry whose heading takes the focus: on a phone the whole list stands between it and the top. */}
+            <p ref={saidLine} role="status" className={cx('px-2 type-small empty:hidden', SAID_ROOM)}>
+              {words}
+            </p>
             {formEntryGone && (
               <p role="status" className="max-w-[68ch] type-small">
                 {w.entryGone}
@@ -814,8 +825,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
                 bank={bank}
                 split={{ from: form.entry, name: form.entryName, facts: formEntryGone ? [] : facts }}
                 onDone={(id, count) => {
-                  setSaid(mg.splitDone(count ?? 0));
-                  closeForm(id);
+                  closeForm(id, mg.splitDone(count ?? 0));
                 }}
                 onCancel={() => closeForm()}
                 onDirty={onDirty}
