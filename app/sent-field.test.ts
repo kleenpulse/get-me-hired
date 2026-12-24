@@ -15,6 +15,10 @@ describe('a field once what was typed in it is saved', () => {
     expect(afterSending('Go')('')).toBe('');
   });
 
+  it('a new skill in a fact’s form: its name is part of a draft, and is asked there', () => {
+    expect(readFileSync(new URL('./screens/BankEdit.tsx', import.meta.url), 'utf8')).toContain('newOne.set((held) => ({ name: afterSending(name)(held.name) }));');
+  });
+
   it('and the focus goes back to a fact’s New skill field only from there: its text may be typed in by then', () => {
     const form = readFileSync(new URL('./screens/BankEdit.tsx', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
     expect(form).toContain("focusAndShow(document.getElementById(`${id}-skills`)?.querySelector('input'), null);");
@@ -26,7 +30,6 @@ describe('a field once what was typed in it is saved', () => {
     ['Add a skill', './screens/BankSkills.tsx', 'setName(afterSending(name));'],
     ['another name of a skill', './screens/BankSkills.tsx', 'setAlias(afterSending(alias));'],
     ['a word to avoid', './screens/BankParts.tsx', 'setWord(afterSending(word))'],
-    ['a new skill in a fact’s form', './screens/BankEdit.tsx', 'setSkillName(afterSending(skillName));'],
     ['the quote to mark', './screens/Applications.tsx', 'setQuote(afterSending(quote));'],
     ['its label', './screens/Applications.tsx', 'setLabel(afterSending(label));'],
     ['a key', './screens/Settings.tsx', 'setKey(afterSending(key));'],

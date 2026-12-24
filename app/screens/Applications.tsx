@@ -59,6 +59,7 @@ import { webAddress } from '@/core/web-address';
 import { isClosed, isStatus, matchesSearch, nextActionLine } from '../applications-board';
 import type { AppApplication } from '../data';
 import { focusFell } from '../focus';
+import { useDraft } from '../form-draft';
 import { ageText, datedDay, freshness, roleText, shortDate } from '../format';
 import { setLeaveGuard } from '../router';
 import { useKeptFocus } from '../kept-focus';
@@ -517,11 +518,11 @@ function NewApplication({
   const f = t.form;
   // What the form opened with. Only what the user typed since counts as work to lose.
   const [opened] = useState(() => (lead ? { ...EMPTY_FORM, ...fromLead(lead), foundVia: 'get-me-hired' as FoundVia } : EMPTY_FORM));
-  const [form, setForm] = useState(opened);
+  const working = useRef(false);
+  const { value: form, set } = useDraft(opened, working);
   const [showErrors, setShowErrors] = useState(false);
   const [problem, setProblem] = useState<{ text: string; attempt: number } | null>(null);
   const [busy, setBusy] = useState(false);
-  const working = useRef(false);
   const typed = form.company !== opened.company || form.role !== opened.role || form.link !== opened.link || form.text !== '';
   // What the tie will be if the form is saved now, by the rule the save itself uses (tiedSourceUrl).
   const tie = leadKey === undefined ? null : !lead ? 'gone' : tiedSourceUrl(lead, form.company) ? 'tied' : tiedSourceUrl(lead, lead.company) ? 'untiedCompany' : 'untiedNoLink';
@@ -567,7 +568,7 @@ function NewApplication({
     if (result.kind === 'invalid') return refuse(result.problem);
     if (result.kind === 'not-saved') return refuse(t.notSaved);
     if (result.kind === 'not-read') return refuse(strings.bank.import.notApplied);
-    setForm(opened);
+    set(opened);
     onCreated(result.folder, form.company.trim(), result.lead);
   };
 
@@ -587,11 +588,12 @@ function NewApplication({
           </p>
         </div>
       )}
+      {/* It goes once the application is started, so it stands still while it is being saved (form-draft.ts). */}
       <Card as="div" className="flex flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label={f.company} required value={form.company} onChange={(company) => setForm({ ...form, company })} error={shown.company ?? undefined} autoComplete="off" />
-          <TextField label={f.role} required value={form.role} onChange={(role) => setForm({ ...form, role })} error={shown.role ?? undefined} autoComplete="off" />
-          <TextField label={f.link} type="url" value={form.link} onChange={(link) => setForm({ ...form, link })} help={f.linkHelp} error={shown.link ?? undefined} />
+          <TextField readOnly={busy} label={f.company} required value={form.company} onChange={(company) => set({ company })} error={shown.company ?? undefined} autoComplete="off" />
+          <TextField readOnly={busy} label={f.role} required value={form.role} onChange={(role) => set({ role })} error={shown.role ?? undefined} autoComplete="off" />
+          <TextField readOnly={busy} label={f.link} type="url" value={form.link} onChange={(link) => set({ link })} help={f.linkHelp} error={shown.link ?? undefined} />
           <div className="flex flex-col gap-1.5">
             <label htmlFor={`${id}-found`} className="type-body-strong">
               {f.foundVia}
@@ -601,7 +603,7 @@ function NewApplication({
               label={f.foundVia}
               value={form.foundVia}
               options={FOUND_VIA.map((value) => ({ value, label: t.foundVia[value] }))}
-              onChange={(foundVia) => setForm({ ...form, foundVia })}
+              onChange={(foundVia) => set({ foundVia })}
               className="w-full"
             />
           </div>
@@ -614,7 +616,8 @@ function NewApplication({
             id={`${id}-text`}
             value={form.text}
             rows={14}
-            onChange={(event) => setForm({ ...form, text: event.target.value })}
+            readOnly={busy}
+            onChange={(event) => set({ text: event.target.value })}
             aria-required
             aria-invalid={shown.text ? true : undefined}
             aria-describedby={`${id}-text-help`}
@@ -643,11 +646,12 @@ function NewApplication({
             {f.start}
           </Button>
           <Button
+            disabled={busy}
             onClick={async (event) => {
               // Read before the ask: the event's target is gone once the handler has awaited.
               const origin = event.currentTarget;
               if (typed && !(await askLeave(f.leave, origin, 'discard'))) return;
-              setForm(opened);
+              set(opened);
               onCancel();
             }}
           >

@@ -2,7 +2,7 @@
 // it, a caption for help, and lists of items shown as chips (FR-3.4).
 
 import { Check, Plus, X } from 'lucide-react';
-import { useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { createContext, useContext, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { addItems, splitItems } from '@/core/profile';
 import { focusAndShow } from '@/app/said';
@@ -30,6 +30,12 @@ export function FieldLabel({ htmlFor, id, required, children }: { htmlFor?: stri
   );
 }
 
+/**
+ * True inside a form while it is being saved: its text fields are read-only, so the caret and the focus stay and no key is
+ * taken in. What stops the change itself is the form's draft (app/form-draft.ts).
+ */
+export const FormSaving = createContext(false);
+
 interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> {
   label: string;
   help?: string;
@@ -40,6 +46,7 @@ interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'on
 
 export function TextField({ label, help, error, required, value, onChange, className, ...props }: TextFieldProps) {
   const id = useId();
+  const saving = useContext(FormSaving);
   const described = [help && `${id}-help`, error && `${id}-error`].filter(Boolean).join(' ') || undefined;
   return (
     <div className={cx('flex flex-col gap-1.5', className)}>
@@ -53,6 +60,7 @@ export function TextField({ label, help, error, required, value, onChange, class
         aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={described}
+        readOnly={saving}
         className={INPUT}
         {...props}
       />
@@ -89,21 +97,32 @@ export function ChipField({ label, help, required, values, onChange, examples = 
   const id = useId();
   const [text, setText] = useState('');
   const [announcement, setAnnouncement] = useState('');
+  // The words not yet a chip are this field's own, so it asks as well.
+  const saving = useContext(FormSaving);
   const has = (item: string) => values.some((value) => value.toLowerCase() === item.toLowerCase());
   const ideas = examples.filter((example) => !has(example));
   const box = useRef<HTMLDivElement>(null);
   const all = (what: 'chip' | 'idea') => box.current?.querySelectorAll<HTMLElement>(`[data-${what}]`) ?? [];
 
   const add = (raw: string) => {
+    if (saving) return;
     const items = splitItems(raw).filter((item) => !has(item));
     if (items.length === 0) return;
     onChange(addItems(values, items));
     setAnnouncement(items.map(c.added).join(' '));
   };
 
+  /** Enter, or leaving the field: the words in it become chips. While the form is being saved they stay as they are. */
+  const take = () => {
+    if (saving) return;
+    add(text);
+    setText('');
+  };
+
   // What was pressed goes with its change, and would take the focus along. After an X the words of the chip at its place
   // have it, never that chip's own X: a second press would remove that one unread. With none left, the field has it.
   const remove = (item: string) => {
+    if (saving) return;
     const at = values.indexOf(item);
     flushSync(() => {
       onChange(values.filter((value) => value !== item));
@@ -116,6 +135,7 @@ export function ChipField({ label, help, required, values, onChange, examples = 
   // An example only adds, and its X takes it off again, so the next example may have the focus: who adds three presses
   // Enter three times. After the last one the words of the chip it became have it: the field would open a phone's keyboard.
   const addIdea = (idea: string) => {
+    if (saving) return;
     const at = ideas.indexOf(idea);
     flushSync(() => add(idea));
     const left = all('idea');
@@ -155,6 +175,7 @@ export function ChipField({ label, help, required, values, onChange, examples = 
         aria-required={required || undefined}
         aria-describedby={`${id}-help`}
         enterKeyHint="done"
+        readOnly={saving}
         onChange={(event) => {
           // A comma ends an item, so pasting "React, Vue" adds both.
           const parts = event.target.value.split(',');
@@ -168,13 +189,9 @@ export function ChipField({ label, help, required, values, onChange, examples = 
         onKeyDown={(event) => {
           if (event.key !== 'Enter') return;
           event.preventDefault();
-          add(text);
-          setText('');
+          take();
         }}
-        onBlur={() => {
-          add(text);
-          setText('');
-        }}
+        onBlur={take}
         className={INPUT}
       />
       <p id={`${id}-help`} className="max-w-[68ch] text-ink-2 type-small">

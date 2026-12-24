@@ -8,7 +8,7 @@
 import { ArrowDown, ArrowUp, Merge, Pencil, Plus, Split, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { ChipField, INPUT, TextField } from '@/components/fields';
+import { ChipField, FormSaving, INPUT, TextField } from '@/components/fields';
 import { Select } from '@/components/Select';
 import { Button, Card, cx, Eyebrow, IconButton, Reason } from '@/components/ui';
 import { Checkbox } from '@/components/Checkbox';
@@ -45,6 +45,7 @@ import {
 } from '../bank-screen';
 import { askConfirm, askLeave } from '../confirm';
 import { focusLost } from '../focus';
+import { useDraft } from '../form-draft';
 import { setLeaveGuard } from '../router';
 import { useKeptFocus } from '../kept-focus';
 import { focusAndShow, SAID_ROOM, showBoth } from '../said';
@@ -134,7 +135,7 @@ export function useEdit(held?: ProblemStore) {
       {problem.text}
     </Reason>
   ) : null;
-  return { run, busy, reason, refuse: store.refuse };
+  return { run, busy, saving: working, reason, refuse: store.refuse };
 }
 
 type Change = (bank: FactBank, reserved: ReadonlySet<string>) => EditResult;
@@ -195,6 +196,8 @@ interface EntryDraft {
   date: string;
   link: string;
   stack: string[];
+  /** The facts picked for a split. Nothing is picked until the user picks it. */
+  picks: string[];
 }
 
 const emptyDraft = (): EntryDraft => ({
@@ -209,6 +212,7 @@ const emptyDraft = (): EntryDraft => ({
   date: '',
   link: '',
   stack: [],
+  picks: [],
 });
 
 /**
@@ -216,8 +220,10 @@ const emptyDraft = (): EntryDraft => ({
  * submit is the one path for Enter and the click alike, and a disabled Save stops Enter too. `noValidate`: the app
  * gives the reason, never the browser's bubble. A held Enter saves once: the Person form stays open after a save, so
  * each key repeat would write again (or refuse again), and only the first press is a submit.
+ *
+ * `closes`: the form closes once it is saved, so it stands still while it is (app/form-draft.ts).
  */
-function SaveForm({ onSave, children }: { onSave: () => Promise<void>; children: ReactNode }) {
+function SaveForm({ onSave, busy, closes = true, children }: { onSave: () => Promise<void>; busy: boolean; closes?: boolean; children: ReactNode }) {
   return (
     <form
       noValidate
@@ -230,7 +236,7 @@ function SaveForm({ onSave, children }: { onSave: () => Promise<void>; children:
       }}
       className="flex flex-col gap-4"
     >
-      {children}
+      <FormSaving value={closes && busy}>{children}</FormSaving>
     </form>
   );
 }
@@ -255,12 +261,10 @@ function EntryForm({
   onDirty: (dirty: boolean) => void;
 }) {
   const id = useId();
-  // Nothing is picked until the user picks it.
-  const [picks, setPicks] = useState<string[]>([]);
-  const { run, busy, reason } = useEdit();
+  const { run, busy, saving, reason } = useEdit();
   const role = editing ? bank.roles.find((item) => item.id === editing) : undefined;
   const project = editing ? bank.projects.find((item) => item.id === editing) : undefined;
-  const [draft, setDraft] = useState<EntryDraft>(() =>
+  const start = (): EntryDraft =>
     role
       ? {
           ...emptyDraft(),
@@ -282,17 +286,11 @@ function EntryForm({
             link: project.link ?? '',
             stack: project.stack,
           }
-        : emptyDraft(),
-  );
-  const [dirty, setDirty] = useState(false);
+        : emptyDraft();
+  const { value: draft, dirty, set, clean } = useDraft(start, saving, onDirty);
   useLeaveGuard(dirty);
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
   // An opened form takes focus at its title.
   useEffect(() => document.getElementById(`${id}-title`)?.focus(), [id]);
-  const set = (change: Partial<EntryDraft>) => {
-    setDraft((current) => ({ ...current, ...change }));
-    setDirty(true);
-  };
   const twice = kind === 'role' && draft.employer.trim() && draft.title.trim() && roleTwice(bank, draft, editing);
 
   const save = async () => {
@@ -314,7 +312,7 @@ function EntryForm({
     };
     const result = await run((current) =>
       split
-        ? splitEntry(current, split.from, picks, kind === 'role' ? roleInput : projectInput)
+        ? splitEntry(current, split.from, draft.picks, kind === 'role' ? roleInput : projectInput)
         : kind === 'role'
           ? editing
             ? editRole(current, editing, roleInput)
@@ -324,7 +322,7 @@ function EntryForm({
             : addProject(current, projectInput),
     );
     if (result?.kind === 'ok') {
-      setDirty(false);
+      clean();
       onDone(result.id ?? editing ?? '', result.count);
     }
   };
@@ -334,7 +332,7 @@ function EntryForm({
       <h2 id={`${id}-title`} tabIndex={-1} className="type-card-title">
         {split ? mg.splitTitle(split.name) : editing ? (kind === 'role' ? w.editRole : w.editProject) : kind === 'role' ? w.addRole : w.addProject}
       </h2>
-      <SaveForm onSave={save}>
+      <SaveForm onSave={save} busy={busy}>
         {split && (
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1 type-body-strong">{mg.splitPick}</legend>
@@ -342,10 +340,10 @@ function EntryForm({
             {split.facts.map((fact) => (
               <label key={fact.id} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-tile bg-background p-3 type-body">
                 <Checkbox
-                  checked={picks.includes(fact.id)}
+                  checked={draft.picks.includes(fact.id)}
                   onChange={(event) => {
-                    setPicks((current) => (event.target.checked ? [...current, fact.id] : current.filter((known) => known !== fact.id)));
-                    setDirty(true);
+                    const on = event.target.checked;
+                    set((held) => ({ picks: on ? [...held.picks, fact.id] : held.picks.filter((known) => known !== fact.id) }));
                   }}
                   top
                 />
@@ -401,12 +399,14 @@ function EntryForm({
           <Button type="submit" variant="primary" disabled={busy}>
             {w.save}
           </Button>
+          {/* Off with Save: what is being saved can't be taken back by a Cancel. */}
           <Button
+            disabled={busy}
             onClick={async (event) => {
               // Read before the ask: the event's target is gone once the handler has awaited.
               const origin = event.currentTarget;
               if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
-              setDirty(false);
+              clean();
               onCancel();
             }}
           >
@@ -422,28 +422,21 @@ function EntryForm({
 function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: FactBank; parent: string; fact?: Fact; onDone: () => void; onCancel: () => void; onDirty: (dirty: boolean) => void }) {
   const id = useId();
   const skillForm = `${id}-new-skill`;
-  const { run, busy, reason } = useEdit();
+  const { run, busy, saving, reason } = useEdit();
   // The new-skill row has its own reason, shown beside it.
   const skillEdit = useEdit();
   const working = busy || skillEdit.busy;
-  const [text, setText] = useState(fact?.text ?? '');
-  const [proof, setProof] = useState(fact?.proof ?? '');
-  const [skills, setSkills] = useState<string[]>(fact?.skills ?? []);
-  const [notForCv, setNotForCv] = useState(Boolean(fact?.flags.notForCv));
-  const [alwaysShow, setAlwaysShow] = useState(Boolean(fact?.flags.alwaysShow));
-  const [dirty, setDirty] = useState(false);
-  const [skillName, setSkillName] = useState('');
-  const [skillGroup, setSkillGroup] = useState<SkillGroup>('tool');
+  const { value, dirty, set, clean } = useDraft(
+    () => ({ text: fact?.text ?? '', proof: fact?.proof ?? '', skills: fact?.skills ?? [], notForCv: Boolean(fact?.flags.notForCv), alwaysShow: Boolean(fact?.flags.alwaysShow) }),
+    saving,
+    onDirty,
+  );
+  const { text, proof, skills, notForCv, alwaysShow } = value;
+  // Typed for the bank, not for the fact, so it alone is no work to lose. It closes with the form all the same.
+  const newOne = useDraft({ name: '', group: 'tool' as SkillGroup }, saving);
   useLeaveGuard(dirty);
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
   // An opened form takes focus at its title.
   useEffect(() => document.getElementById(`${id}-title`)?.focus(), [id]);
-  const touch =
-    <T,>(setter: (value: T) => void) =>
-    (value: T) => {
-      setter(value);
-      setDirty(true);
-    };
   // A fact from a file keeps its source only while its numbers stay the same (FRD D24).
   const ownsNow = fact && fact.from.kind !== 'self' && numbersOf(text).sort().join('|') !== [...fact.numbers].sort().join('|');
 
@@ -451,16 +444,16 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
     const input = { text, proof, skills, notForCv, alwaysShow };
     const result = await run((current, reserved) => (fact ? editFact(current, fact.id, input) : addFact(current, parent, input, reserved)));
     if (result?.kind === 'ok') {
-      setDirty(false);
+      clean();
       onDone();
     }
   };
   const newSkill = async () => {
-    const result = await skillEdit.run((current) => addSkill(current, { name: skillName, group: skillGroup }));
+    const { name, group } = newOne.value;
+    const result = await skillEdit.run((current) => addSkill(current, { name, group }));
     if (result?.kind === 'ok') {
-      setSkills((current) => [...current, skillName.trim().replace(/\s+/g, ' ')]);
-      setSkillName(afterSending(skillName));
-      setDirty(true);
+      set((held) => ({ skills: [...held.skills, name.trim().replace(/\s+/g, ' ')] }));
+      newOne.set((held) => ({ name: afterSending(name)(held.name) }));
       // The button turns off once the name is cleared, so focus goes back to the name. Not from the fact's own text, where
       // somebody may be typing again by now.
       focusAndShow(document.getElementById(`${id}-skills`)?.querySelector('input'), null);
@@ -472,7 +465,7 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
       <h3 id={`${id}-title`} tabIndex={-1} className="type-card-title">
         {fact ? w.editFact : w.addFact}
       </h3>
-      <SaveForm onSave={save}>
+      <SaveForm onSave={save} busy={busy}>
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${id}-text`} className="type-body-strong">
             {w.factText}
@@ -481,7 +474,8 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
             id={`${id}-text`}
             value={text}
             rows={3}
-            onChange={(event) => touch(setText)(event.target.value)}
+            readOnly={busy}
+            onChange={(event) => set({ text: event.target.value })}
             aria-describedby={`${id}-help`}
             className={cx(INPUT, 'min-h-20 rounded-tile py-2')}
           />
@@ -490,7 +484,7 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
           </p>
           {ownsNow && fact.from.kind !== 'self' && <p className="max-w-[68ch] type-small">{w.becomesYours(fact.from.kind)}</p>}
         </div>
-        <TextField label={w.proof} type="url" value={proof} onChange={touch(setProof)} help={w.proofHelp} />
+        <TextField label={w.proof} type="url" value={proof} onChange={(proof) => set({ proof })} help={w.proofHelp} />
         <fieldset id={`${id}-skills`} className="flex flex-col gap-2">
           <legend className="mb-1 type-body-strong">{w.skills}</legend>
           {bank.skills.length === 0 ? (
@@ -504,7 +498,7 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
                     key={skill.name}
                     type="button"
                     aria-pressed={on}
-                    onClick={() => touch(setSkills)(on ? skills.filter((name) => name !== skill.name) : [...skills, skill.name])}
+                    onClick={() => set((held) => ({ skills: on ? held.skills.filter((name) => name !== skill.name) : [...held.skills, skill.name] }))}
                     className={cx('inline-flex min-h-9 cursor-pointer items-center rounded-pill px-3 type-button', on ? 'bg-inverse text-inverse-foreground' : 'bg-card-nested hover:brightness-95')}
                   >
                     {skill.name}
@@ -517,7 +511,7 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
               the name adds a skill and never saves the fact. A disabled Add button stops Enter too. The group Select's
               trigger is type="button", so it never submits. */}
           <div className="flex flex-wrap items-end gap-2">
-            <TextField form={skillForm} label={w.newSkill} value={skillName} onChange={setSkillName} className="min-w-0 flex-1 basis-48" />
+            <TextField form={skillForm} label={w.newSkill} value={newOne.value.name} onChange={(name) => newOne.set({ name })} className="min-w-0 flex-1 basis-48" />
             <div className="flex flex-col gap-1.5">
               <label htmlFor={`${id}-group`} className="type-body-strong">
                 {w.group}
@@ -525,16 +519,16 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
               <Select<SkillGroup>
                 id={`${id}-group`}
                 label={w.group}
-                value={skillGroup}
+                value={newOne.value.group}
                 options={SKILL_GROUPS.map((value) => ({
                   value,
                   label: w.groups[value],
                 }))}
-                onChange={setSkillGroup}
+                onChange={(group) => newOne.set({ group })}
                 className="w-40"
               />
             </div>
-            <Button type="submit" form={skillForm} icon={Plus} disabled={working || !skillName.trim()}>
+            <Button type="submit" form={skillForm} icon={Plus} disabled={working || !newOne.value.name.trim()}>
               {w.addSkill}
             </Button>
           </div>
@@ -542,11 +536,11 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
         </fieldset>
         <div className="flex flex-col gap-1">
           <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-            <Checkbox checked={notForCv} onChange={(event) => touch(setNotForCv)(event.target.checked)} />
+            <Checkbox checked={notForCv} onChange={(event) => set({ notForCv: event.target.checked })} />
             {e.notForCv}
           </label>
           <label className="flex min-h-11 cursor-pointer items-center gap-3 type-body-strong">
-            <Checkbox checked={alwaysShow} onChange={(event) => touch(setAlwaysShow)(event.target.checked)} />
+            <Checkbox checked={alwaysShow} onChange={(event) => set({ alwaysShow: event.target.checked })} />
             {e.alwaysShow}
           </label>
         </div>
@@ -556,11 +550,12 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
             {w.save}
           </Button>
           <Button
+            disabled={busy}
             onClick={async (event) => {
               // Read before the ask: the event's target is gone once the handler has awaited.
               const origin = event.currentTarget;
               if (dirty && !(await askLeave(w.leave, origin, 'discard'))) return;
-              setDirty(false);
+              clean();
               onCancel();
             }}
           >
@@ -575,7 +570,7 @@ function FactForm({ bank, parent, fact, onDone, onCancel, onDirty }: { bank: Fac
         hidden
         onSubmit={(event) => {
           event.preventDefault();
-          if (skillName.trim()) void newSkill();
+          if (newOne.value.name.trim()) void newSkill();
         }}
       />
     </Card>
@@ -616,6 +611,11 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     | ({ kind: 'split' } & OnEntry)
     | null
   >(null);
+  // Each opening of a form has its number, so a form opened anew starts anew, and a save that lands after its own form was
+  // replaced (a switch asks about the words, and can't stop the save) closes no other one.
+  const [opening, setOpening] = useState(0);
+  const shownOpening = useRef(opening);
+  shownOpening.current = opening;
   // What the last merge or split moved, in the newest data: a stale screen's count may differ (part 2c).
   const [said, setSaid] = useState<{ text: string; count: number } | null>(null);
   const saidLine = useRef<HTMLParagraphElement>(null);
@@ -633,6 +633,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
     formDirty.current = false;
     setSaid(null);
     setForm(next);
+    setOpening((count) => count + 1);
     if (entry !== undefined) setSelected(entry);
     return true;
   };
@@ -641,15 +642,20 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
   // sentence is brought on the screen. Focus goes to the entry's heading, never to the page: with no entry left, to Add a
   // role, which is always drawn. The sentence stands right beside either. `pressed` is the Delete that was pressed:
   // it can stay on the page as the next entry's.
+  const say = (words?: string) => {
+    // Counted, so the same sentence twice (a second fact deleted) is drawn anew and still read out.
+    if (words !== undefined) setSaid((before) => ({ text: words, count: (before?.count ?? 0) + 1 }));
+  };
   const finish = (change: () => void, words?: string, pressed?: Element) => {
     flushSync(() => {
       change();
-      // Counted, so the same sentence twice (a second fact deleted) is drawn anew and still read out.
-      if (words !== undefined) setSaid((before) => ({ text: words, count: (before?.count ?? 0) + 1 }));
+      say(words);
     });
     focusAndShow(document.getElementById(headingId) ?? addRole.current, saidLine.current, pressed);
   };
   const closeForm = (entry?: string, words?: string, pressed?: Element) => {
+    // `opening` is the one this was drawn with. With another form open by now, only the words are said.
+    if (opening !== shownOpening.current) return say(words);
     formDirty.current = false;
     finish(() => {
       setForm(null);
@@ -779,6 +785,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
       </p>
       {adding && (
         <EntryForm
+          key={opening}
           kind={form.kind === 'add-role' ? 'role' : 'project'}
           bank={bank}
           onDone={(id) => closeForm(id)}
@@ -822,9 +829,10 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
               </p>
             )}
             {form?.kind === 'edit-entry' ? (
-              <EntryForm kind={form.entryKind} bank={bank} editing={form.entry} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
+              <EntryForm key={opening} kind={form.entryKind} bank={bank} editing={form.entry} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
             ) : form?.kind === 'split' ? (
               <EntryForm
+                key={opening}
                 kind={form.entryKind}
                 bank={bank}
                 split={{ from: form.entry, name: form.entryName, facts: formEntryGone ? [] : facts }}
@@ -910,7 +918,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
               {facts.map((fact, index) => (
                 <li key={fact.id}>
                   {form?.kind === 'edit-fact' && form.id === fact.id ? (
-                    <FactForm bank={bank} parent={current.id} fact={fact} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
+                    <FactForm key={opening} bank={bank} parent={current.id} fact={fact} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
                   ) : (
                     <Card as="article" className="flex flex-col gap-2">
                       {renderFact(fact)}
@@ -928,7 +936,7 @@ export function EditableEntries({ bank, renderFact, empty }: { bank: FactBank; r
               ))}
             </ol>
             {form?.kind === 'add-fact' ? (
-              <FactForm bank={bank} parent={form.entry} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
+              <FactForm key={opening} bank={bank} parent={form.entry} onDone={() => closeForm()} onCancel={() => closeForm()} onDirty={onDirty} />
             ) : (
               <div>
                 <Button icon={Plus} onClick={() => switchTo(on('add-fact'))}>
@@ -949,9 +957,11 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
   const p = w.person;
   const start = bank?.person;
   const { run, busy, reason } = useEdit();
-  const [person, setPerson] = useState<Person>(
-    () =>
-      start ?? {
+  // This form stays open, so its fields work while it is being saved, and what is typed then is unsaved.
+  const never = useRef(false);
+  const { value, dirty, set: change, clean } = useDraft<{ person: Person; years: string }>(
+    () => ({
+      person: start ?? {
         name: '',
         email: '',
         phone: '',
@@ -962,9 +972,13 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
         yearsOfExperience: 0,
         links: [],
       },
+      years: String(start?.yearsOfExperience ?? 0),
+    }),
+    never,
   );
-  const [years, setYears] = useState(String(start?.yearsOfExperience ?? 0));
-  const [dirty, setDirty] = useState(false);
+  const { person, years } = value;
+  const shown = useRef(value);
+  shown.current = value;
   const [saved, setSaved] = useState(false);
   useLeaveGuard(dirty);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -975,21 +989,22 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
   useEffect(() => {
     if (saved) showBoth(saveRow.current, savedLine.current);
   }, [saved]);
-  const set = (change: Partial<Person>) => {
-    setPerson((current) => ({ ...current, ...change }));
-    setDirty(true);
+  const set = (part: Partial<Person>) => {
+    change((held) => ({ person: { ...held.person, ...part } }));
     setSaved(false);
   };
   const save = async () => {
-    const value = Number(years.trim() || '0');
+    const sent = value;
+    const count = Number(years.trim() || '0');
     const result = await run((current) =>
       updatePerson(current, {
         ...person,
-        yearsOfExperience: Number.isFinite(value) ? value : -1,
+        yearsOfExperience: Number.isFinite(count) ? count : -1,
       }),
     );
-    if (result?.kind === 'ok') {
-      setDirty(false);
+    // Saved only when it still holds what was sent: the words typed since are asked about on the way out.
+    if (result?.kind === 'ok' && shown.current === sent) {
+      clean(sent);
       setSaved(true);
     }
   };
@@ -1005,7 +1020,7 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
         </h2>
         <p className="max-w-[68ch] text-ink-2 type-body">{p.intro}</p>
       </div>
-      <SaveForm onSave={save}>
+      <SaveForm onSave={save} busy={busy} closes={false}>
         <div className="grid gap-4 sm:grid-cols-2">
           {field('name')}
           {field('email')}
@@ -1014,7 +1029,7 @@ export function PersonForm({ bank }: { bank: FactBank | null }) {
           {field('timeZone')}
           {field('overlap', p.overlapHelp)}
           {field('workStatus', p.workStatusHelp)}
-          <TextField label={p.years} inputMode="numeric" value={years} onChange={(value) => (setYears(value), setDirty(true), setSaved(false))} help={p.yearsHelp} />
+          <TextField label={p.years} inputMode="numeric" value={years} onChange={(years) => (change({ years }), setSaved(false))} help={p.yearsHelp} />
         </div>
         <fieldset className="flex flex-col gap-3">
           <legend className="mb-1 type-body-strong">{p.links}</legend>

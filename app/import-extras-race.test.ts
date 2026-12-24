@@ -6,8 +6,9 @@ import { addSkills } from '@/core/cv-import';
 import { addOrRemark, type LinkRow, type SkillRow } from './bank-screen';
 import { strings } from './strings';
 
-// A card's rows as the screen holds them. onChange takes rows or an update, so a choice made while an add waits
-// lands on the rows held then, as React's state would.
+// A card's rows as the screen holds them. onChange takes rows or an update, so a change that comes while an add waits
+// lands on the rows held then, as React's state would. The card's own controls make none (app/form-draft.test.ts); the
+// update stays all the same, for whatever else reaches the rows meanwhile.
 function cardState<Row>(start: Row[]) {
   let rows = start;
   const changes: number[] = [];
@@ -42,8 +43,8 @@ const withSkill = (name: string): Bank => ({ ...sampleBank(), skills: [...sample
 
 const skill = (name: string, group: SkillRow['group'], decision: SkillRow['decision'] = 'keep'): SkillRow => ({ name, group, held: false, decision });
 
-describe('an add refused as taken keeps what was chosen while it waited', () => {
-  it('skills: a Keep or Drop and a group changed during the add stay, and the taken row is held', async () => {
+describe('an add refused as taken keeps what changed on the rows while it waited', () => {
+  it('skills: a decision and a group changed during the add stay, and the taken row is held', async () => {
     const card = cardState<SkillRow>([skill('Zig', 'language'), skill('Elixir', 'language'), skill('Blender', 'tool')]);
     const clicked = card.rows;
     const { run, release } = heldRun(withSkill('Zig'));
@@ -71,7 +72,7 @@ describe('an add refused as taken keeps what was chosen while it waited', () => 
     expect([notes, done]).toEqual([[strings.bank.import.remarked], []]);
   });
 
-  it('links: a label and a Keep or Drop changed during the add stay', async () => {
+  it('links: a label and a decision changed during the add stay', async () => {
     const link = (url: string): LinkRow => ({ url, show: url, label: '', held: false, decision: 'keep' });
     const card = cardState<LinkRow>([link('https://kofi.example/work'), link('https://blog.example/kofi')]);
     const clicked = card.rows;
